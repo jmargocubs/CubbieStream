@@ -1,0 +1,1824 @@
+import SwiftUI
+import AVKit
+import UIKit
+import Observation
+
+struct CubbieStreamRootView: View {
+    @State private var model = AppViewModel()
+    @State private var playback = PlaybackCoordinator()
+    @State private var iptv = IPTVService()
+    @State private var miniPlayerCenter: CGPoint?
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        Group {
+        if model.libraryService.isAuthenticated {
+        TabView(selection: $model.selectedTab) {
+            ForEach(AppTab.allCases) { tab in
+                NavigationStack { destination(for: tab).navigationTitle(tab.rawValue).toolbarTitleDisplayMode(.large) }
+                    .tabItem { Label(tab.rawValue, systemImage: tab.icon) }.tag(tab)
+            }
+        }
+        .toolbarBackground(AppPalette.background, for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
+        .overlay {
+            if playback.mountsVideo(.mini), let session = playback.session {
+                GeometryReader { geo in
+                    let frame = MiniPlayerLayout.frame(
+                        container: geo.size, topSafeArea: geo.safeAreaInsets.top,
+                        bottomSafeArea: geo.safeAreaInsets.bottom,
+                        leadingSafeArea: geo.safeAreaInsets.leading,
+                        trailingSafeArea: geo.safeAreaInsets.trailing,
+                        center: miniPlayerCenter)
+                    MiniPlayerView(model: session, playback: playback, center: $miniPlayerCenter,
+                                   container: geo.size, topSafeArea: geo.safeAreaInsets.top,
+                                   bottomSafeArea: geo.safeAreaInsets.bottom,
+                                   leadingSafeArea: geo.safeAreaInsets.leading,
+                                   trailingSafeArea: geo.safeAreaInsets.trailing)
+                        .frame(width: frame.width, height: frame.height)
+                        .position(x: frame.midX, y: frame.midY)
+                }
+                .ignoresSafeArea()
+            }
+            if playback.mountsVideo(.pictureInPictureHost), let session = playback.session {
+                session.engine?.surface
+                    .frame(width: 2, height: 2)
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        } else {
+            ConnectionView(model: model)
+        }
+        }
+        .environment(playback)
+        .fullScreenCover(isPresented: Binding(
+            get: { playback.presentation == .fullscreen },
+            set: { if !$0 { playback.dismissFullscreen() } }
+        )) {
+            if let session = playback.session {
+                FullScreenPlaybackView(model: session, playback: playback, service: model.libraryService)
+            }
+        }
+        .onChange(of: model.libraryService.isAuthenticated) { _, authenticated in
+            if !authenticated { playback.close() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .inactive { playback.prepareForAutomaticPictureInPicture() }
+        }
+        .task { await model.libraryService.restoreSavedSessionIfNeeded() }
+        .tint(AppPalette.accent)
+        .preferredColorScheme(.dark)
+    }
+
+    @ViewBuilder private func destination(for tab: AppTab) -> some View {
+        switch tab {
+        case .home: HomeView(model: model)
+        case .movies: MediaGridView(title: "Movies", items: model.libraryService.movies, service: model.libraryService)
+        case .shows: MediaGridView(title: "TV Shows", items: model.libraryService.shows, service: model.libraryService)
+        case .live: LiveTVView(service: iptv)
+        case .search: SearchView(model: model)
+        case .settings: SettingsView(model: model)
+        }
+    }
+}
+
+struct HomeView: View {
+    let model: AppViewModel
+    private var service: LibraryService { model.libraryService }
+    private var featured: MediaItem? {
+        service.featuredItem ?? service.movies.first ?? service.shows.first
+    }
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 30) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("CUBBIESTREAM").font(.caption.bold()).tracking(3).foregroundStyle(AppPalette.accent)
+                    Text("Watch something great.").font(.largeTitle.bold())
+                    Text("Your Silo library, made for tonight.")
+                        .font(.subheadline).foregroundStyle(.white.opacity(0.6))
+                }.padding(.horizontal, 20).padding(.top, 12)
+                if let featured {
+                    FeaturedBanner(item: featured, service: service)
+                } else if service.isLoading {
+                    ProgressView("Loading your library…").frame(maxWidth: .infinity, minHeight: 250)
+                } else {
+                    VStack(spacing: 14) {
+                        EmptyState(title: "Your library is empty", message: service.errorMessage ?? "Refresh your library to check for media.", icon: "film.stack")
+                        Button("Refresh library", action: model.connect).buttonStyle(.borderedProminent)
+                    }.padding(.horizontal, 20)
+                }
+                ForEach(service.discoveryRows) { row in
+                    DiscoveryContentRow(row: row, service: service)
+                }
+                if service.discoveryRows.isEmpty && service.isLoading && featured != nil {
+                    ProgressView("Finding more to watch…").frame(maxWidth: .infinity)
+                }
+            }.padding(.bottom, 30)
+        }
+        .background(AppPalette.background)
+        .scrollIndicators(.hidden)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+struct MediaGridView: View {
+    let title: String; let items: [MediaItem]; let service: LibraryService
+    @State private var sort: LibrarySort = .title
+    @State private var genre = "All genres"
+    @State private var watchFilter: LibraryWatchFilter = .all
+    private var kind: MediaKind { title == "Movies" ? .movie : .series }
+    private var total: Int { kind == .movie ? service.movieTotal : service.showTotal }
+    private var isLoadingMore: Bool { kind == .movie ? service.isLoadingMoreMovies : service.isLoadingMoreShows }
+    private var queryKey: String { "\(sort.rawValue)|\(genre)|\(watchFilter.rawValue)" }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                LibraryHeading(title: title, count: total)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Menu {
+                            Picker("Sort", selection: $sort) {
+                                ForEach(LibrarySort.allCases) { option in Text(option.rawValue).tag(option) }
+                            }
+                        } label: { FilterPill(title: sort.rawValue, icon: "arrow.up.arrow.down") }
+                        if kind == .movie {
+                            Menu {
+                                Button("All genres") { genre = "All genres" }
+                                ForEach(service.availableMovieGenres, id: \.self) { option in
+                                    Button(option) { genre = option }
+                                }
+                            } label: { FilterPill(title: genre, icon: "square.grid.2x2") }
+                        }
+                        Menu {
+                            Picker("Watched", selection: $watchFilter) {
+                                ForEach(LibraryWatchFilter.allCases) { option in Text(option.rawValue).tag(option) }
+                            }
+                        } label: { FilterPill(title: watchFilter.rawValue, icon: "eye") }
+                    }
+                }
+                if items.isEmpty {
+                    if service.isLoading || isLoadingMore {
+                        ProgressView("Loading \(title.lowercased())…").frame(maxWidth: .infinity, minHeight: 220)
+                    } else {
+                        EmptyState(title: "Nothing here yet", message: service.errorMessage ?? "Try another filter or refresh your library.", icon: "rectangle.stack")
+                    }
+                } else {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 24) {
+                        ForEach(items) { item in
+                            MediaCard(item: item, service: service)
+                                .onAppear {
+                                    if item.id == items.last?.id && items.count < total {
+                                        Task { await loadNext() }
+                                    }
+                                }
+                        }
+                    }
+                    if isLoadingMore { ProgressView().frame(maxWidth: .infinity) }
+                }
+            }.padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 30)
+        }
+        .id(queryKey)
+        .background(AppPalette.background)
+        .scrollIndicators(.hidden)
+        .toolbar(.hidden, for: .navigationBar)
+        .task(id: queryKey) {
+            await service.loadLibraryPage(kind: kind, sort: sort, genre: genre == "All genres" ? nil : genre,
+                                          watchFilter: watchFilter, reset: true)
+        }
+        .onChange(of: service.isLoading) { _, loading in
+            if !loading && queryKey != "Title|All genres|All" {
+                Task {
+                    await service.loadLibraryPage(kind: kind, sort: sort,
+                                                  genre: genre == "All genres" ? nil : genre,
+                                                  watchFilter: watchFilter, reset: true)
+                }
+            }
+        }
+    }
+
+    private func loadNext() async {
+        await service.loadLibraryPage(kind: kind, sort: sort, genre: genre == "All genres" ? nil : genre,
+                                      watchFilter: watchFilter, reset: false)
+    }
+}
+
+struct SearchView: View {
+    let model: AppViewModel
+    @State private var query = ""
+    @State private var results: [MediaItem] = []
+    @State private var total = 0
+    @State private var isSearching = false
+    @State private var isLoadingMore = false
+    @State private var searchError: String?
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                LibraryHeading(title: "Search", count: query.isEmpty ? nil : total)
+                HStack(spacing: 12) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(AppPalette.accent)
+                    TextField("Search movies and shows", text: $query)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .accessibilityLabel("Clear search")
+                    }
+                }
+                .padding(16).background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 16))
+                if isSearching && results.isEmpty {
+                    ProgressView("Searching your library…").frame(maxWidth: .infinity, minHeight: 220)
+                } else if results.isEmpty {
+                    EmptyState(title: query.isEmpty ? "Find your next watch" : "No matches",
+                               message: searchError ?? (query.isEmpty ? "Search your movies and TV shows." : "Try a different title."),
+                               icon: "magnifyingglass")
+                } else {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 24) {
+                        ForEach(results) { item in
+                            MediaCard(item: item, service: model.libraryService)
+                                .onAppear {
+                                    if item.id == results.last?.id && results.count < total {
+                                        Task { await loadMore() }
+                                    }
+                                }
+                        }
+                    }
+                    if isLoadingMore { ProgressView().frame(maxWidth: .infinity) }
+                }
+            }.padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 30)
+        }
+        .background(AppPalette.background)
+        .scrollIndicators(.hidden)
+        .toolbar(.hidden, for: .navigationBar)
+        .task(id: query) {
+            results = []; total = 0; searchError = nil
+            let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !term.isEmpty else { isSearching = false; return }
+            isSearching = true
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            do {
+                let page = try await model.libraryService.search(query: term)
+                guard !Task.isCancelled else { return }
+                results = page.items; total = page.totalCount
+            } catch {
+                if !Task.isCancelled { searchError = error.localizedDescription }
+            }
+            isSearching = false
+        }
+    }
+
+    private func loadMore() async {
+        guard !isLoadingMore, results.count < total, !query.isEmpty else { return }
+        isLoadingMore = true
+        defer { isLoadingMore = false }
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let start = results.count
+        do {
+            let page = try await model.libraryService.search(query: term, startIndex: start)
+            guard term == query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+            results += page.items; total = page.totalCount
+        } catch { searchError = error.localizedDescription }
+    }
+}
+
+struct SettingsView: View {
+    @Bindable var model: AppViewModel
+    @Environment(PlaybackCoordinator.self) private var playback
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                LibraryHeading(title: "Settings", count: nil)
+                VStack(alignment: .leading, spacing: 14) {
+                    Label("CONNECTED TO SILO", systemImage: "checkmark.circle.fill")
+                        .font(.caption.bold()).foregroundStyle(AppPalette.accent)
+                    Text(model.libraryService.serverInfo?.serverName ?? "Silo").font(.title2.bold())
+                    Text(model.libraryService.serverURL.absoluteString)
+                        .font(.caption).foregroundStyle(.white.opacity(0.6)).textSelection(.enabled)
+                    HStack(spacing: 18) {
+                        Label("\(model.libraryService.movieTotal) movies", systemImage: "film")
+                        Label("\(model.libraryService.showTotal) shows", systemImage: "tv")
+                    }.font(.caption).foregroundStyle(.white.opacity(0.75))
+                    Button(action: model.connect) {
+                        Label(model.libraryService.isLoading ? "Refreshing…" : "Refresh library", systemImage: "arrow.clockwise")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent).tint(AppPalette.accent)
+                    .disabled(model.libraryService.isLoading)
+                }
+                .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("PLAYBACK", systemImage: "play.rectangle.fill")
+                        .font(.caption.bold()).foregroundStyle(AppPalette.accent)
+                    Text("Powered by AetherEngine").font(.headline)
+                    Text("One playback session follows you between fullscreen, the mini-player, and Picture in Picture.")
+                        .font(.subheadline).foregroundStyle(.white.opacity(0.65))
+                }
+                .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+                if let error = model.libraryService.errorMessage {
+                    Text(error).font(.subheadline).foregroundStyle(.red)
+                }
+                Button(role: .destructive) { playback.close(); model.libraryService.logout() } label: {
+                    Label("Log out", systemImage: "rectangle.portrait.and.arrow.right")
+                        .frame(maxWidth: .infinity)
+                }.buttonStyle(.bordered)
+            }.padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 30)
+        }
+        .background(AppPalette.background)
+        .scrollIndicators(.hidden)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+struct ConnectionView: View {
+    let model: AppViewModel
+    @State private var username = ""
+    @State private var password = ""
+    @State private var server = "https://jellyfin.jmargocubs.us"
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 26) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Image(systemName: "play.rectangle.on.rectangle.fill")
+                        .font(.system(size: 46)).foregroundStyle(AppPalette.accent)
+                    Text("CubbieStream").font(.largeTitle.bold())
+                    Text("Your Silo library, ready to watch.")
+                        .font(.title3).foregroundStyle(.white.opacity(0.7))
+                }.padding(.top, 64)
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("CONNECT TO SILO").font(.caption.bold()).tracking(2).foregroundStyle(AppPalette.accent)
+                    TextField("Jellyfin server URL", text: $server)
+                        .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .padding(14).background(AppPalette.background, in: RoundedRectangle(cornerRadius: 12))
+                    TextField("Username", text: $username)
+                        .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .padding(14).background(AppPalette.background, in: RoundedRectangle(cornerRadius: 12))
+                    SecureField("Password", text: $password)
+                        .textContentType(.password)
+                        .padding(14).background(AppPalette.background, in: RoundedRectangle(cornerRadius: 12))
+                    Button {
+                        if let url = URL(string: server) { model.libraryService.serverURL = url }
+                        Task { await model.libraryService.login(username: username, password: password) }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if model.libraryService.isLoading { ProgressView().tint(.black) }
+                            Text(model.libraryService.isLoading ? "Connecting…" : "Sign in")
+                            Spacer()
+                        }
+                        .font(.headline).foregroundStyle(.black)
+                        .padding(16).background(AppPalette.accent, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .disabled(username.isEmpty || password.isEmpty || model.libraryService.isLoading)
+                    .opacity(username.isEmpty || password.isEmpty ? 0.5 : 1)
+                    if let error = model.libraryService.errorMessage {
+                        Text(error).font(.subheadline).foregroundStyle(.red)
+                    }
+                }
+                .padding(20).background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+            }.padding(.horizontal, 22).padding(.bottom, 32)
+        }
+        .background(AppPalette.background)
+        .onAppear { server = model.libraryService.serverURL.absoluteString }
+    }
+}
+
+private enum AppPalette {
+    static let background = Color(red: 0.035, green: 0.055, blue: 0.09)
+    static let surface = Color(red: 0.09, green: 0.12, blue: 0.18)
+    static let accent = Color(red: 0.48, green: 0.84, blue: 1)
+}
+
+private struct LibraryHeading: View {
+    let title: String
+    let count: Int?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("YOUR LIBRARY").font(.caption.bold()).tracking(2).foregroundStyle(AppPalette.accent)
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.largeTitle.bold())
+                Spacer()
+                if let count { Text("\(count) titles").font(.caption).foregroundStyle(.white.opacity(0.55)) }
+            }
+        }
+    }
+}
+
+private struct FilterPill: View {
+    let title: String
+    let icon: String
+    var body: some View {
+        Label(title, systemImage: icon)
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(AppPalette.surface, in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.1)))
+    }
+}
+
+struct FeaturedBanner: View {
+    let item: MediaItem
+    let service: LibraryService
+    var body: some View {
+        NavigationLink(destination: MediaDetailView(item: item, service: service)) {
+            ZStack(alignment: .bottomLeading) {
+                BackdropArtworkView(item: item, service: service)
+                    .frame(height: 330).clipped()
+                    .overlay(LinearGradient(colors: [.clear, .black.opacity(0.35), .black.opacity(0.95)], startPoint: .top, endPoint: .bottom))
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("FEATURED  ·  \(item.kind == .movie ? "MOVIE" : "SERIES")")
+                        .font(.caption.bold()).tracking(2).foregroundStyle(AppPalette.accent)
+                    Text(item.title).font(.title.bold()).lineLimit(2)
+                    Text(item.subtitle).font(.subheadline).foregroundStyle(.white.opacity(0.75))
+                    Label("View details", systemImage: "arrow.up.right")
+                        .font(.subheadline.bold()).padding(.top, 6)
+                }.padding(22)
+            }
+            .frame(height: 330)
+            .clipShape(RoundedRectangle(cornerRadius: 24))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20)
+    }
+}
+
+private struct BackdropArtworkView: View {
+    let item: MediaItem
+    let service: LibraryService
+    @State private var image: UIImage?
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                LinearGradient(colors: [AppPalette.surface, AppPalette.background], startPoint: .top, endPoint: .bottom)
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .clipped()
+                }
+            }
+        }
+        .task(id: item.backdropURL ?? item.imageURL) {
+            image = nil
+            if let url = item.backdropURL ?? item.imageURL,
+               let data = await service.artworkData(at: url) {
+                image = UIImage(data: data)
+            }
+        }
+    }
+}
+
+private struct DiscoveryContentRow: View {
+    let row: DiscoveryRow
+    let service: LibraryService
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(row.kind.rawValue).font(.title2.bold())
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.white.opacity(0.4))
+            }.padding(.horizontal, 20)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(row.items) { item in
+                        DiscoveryCard(item: item, service: service, showsProgress: row.kind == .continueWatching)
+                    }
+                    if row.hasMore {
+                        ProgressView()
+                            .frame(width: 50, height: 165)
+                            .onAppear { Task { await service.loadMoreDiscovery(row.kind) } }
+                    }
+                }.padding(.horizontal, 20)
+            }
+        }
+    }
+}
+
+private struct DiscoveryCard: View {
+    let item: MediaItem
+    let service: LibraryService
+    let showsProgress: Bool
+    private var progress: Double {
+        guard let minutes = item.runtimeMinutes, minutes > 0 else { return 0 }
+        return min(1, Double(item.resumePositionTicks) / Double(minutes * 60 * 10_000_000))
+    }
+    var body: some View {
+        NavigationLink(destination: MediaDetailView(item: item, service: service)) {
+            VStack(alignment: .leading, spacing: 8) {
+                ArtworkView(item: item, service: service)
+                    .frame(width: 245, height: 138).clipped()
+                    .overlay(alignment: .bottom) {
+                        if showsProgress && progress > 0 {
+                            GeometryReader { geometry in
+                                Rectangle().fill(AppPalette.accent)
+                                    .frame(width: geometry.size.width * progress, height: 3)
+                            }.frame(height: 3)
+                        }
+                    }
+                Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(item.subtitle).font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+            }.frame(width: 245, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+    }
+}
+struct MediaCard: View {
+    let item: MediaItem
+    let service: LibraryService
+
+    var body: some View {
+        NavigationLink(destination: MediaDetailView(item: item, service: service)) {
+        VStack(alignment: .leading, spacing: 8) {
+            ArtworkView(item: item, service: service)
+                .aspectRatio(2 / 3, contentMode: .fit)
+                .overlay(alignment: .topTrailing) {
+                    if item.isPlayed {
+                        Image(systemName: "checkmark.circle.fill")
+                            .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.7))
+                            .padding(8).accessibilityLabel("Watched")
+                    } else if let count = item.unplayedItemCount, count > 0 {
+                        Text("\(count)").font(.caption.bold()).padding(7)
+                            .background(AppPalette.accent, in: Circle()).foregroundStyle(.black)
+                            .padding(7).accessibilityLabel("\(count) unwatched episodes")
+                    }
+                }
+            Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+            Text(item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .buttonStyle(.plain)
+        }
+    }
+
+}
+struct ArtworkView: View {
+    let item: MediaItem
+    let service: LibraryService
+    @State private var artwork: UIImage?
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [.indigo.opacity(0.8), .black], startPoint: .top, endPoint: .bottom)
+            if let artwork { Image(uiImage: artwork).resizable().scaledToFill() }
+            else { Image(systemName: item.kind.icon).font(.largeTitle).foregroundStyle(.white.opacity(0.6)) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .task(id: item.imageURL) {
+            artwork = nil
+            if let data = await service.artworkData(for: item) { artwork = UIImage(data: data) }
+        }
+    }
+}
+
+struct FullScreenPlaybackView: View {
+    @State private var model: PlaybackViewModel
+    let playback: PlaybackCoordinator
+    let service: LibraryService?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var controls = PlayerControlState()
+    @State private var selectedSettingsCategory: PlaybackSettingsCategory = .info
+    @State private var showSettings = false
+    @State private var isScrubbing = false
+    @State private var scrubPosition: Double = 0
+    @State private var seekFeedback: Int?
+    @State private var feedbackTask: Task<Void, Never>?
+    @State private var indicatorSide: AdjustmentSide?
+    @State private var indicatorTask: Task<Void, Never>?
+    @State private var adjustmentSide: AdjustmentSide?
+    @State private var adjustmentStart: Double?
+    @State private var adjustmentRejected = false
+    @State private var brightnessSession = BrightnessSession()
+    @State private var brightnessLevel = 1.0
+    @State private var nextEpisodeItem: MediaItem?
+    @State private var isPreparingNextEpisode = false
+    @State private var nextEpisodeError: String?
+
+    init(model: PlaybackViewModel, playback: PlaybackCoordinator, service: LibraryService? = nil) {
+        _model = State(initialValue: model)
+        self.playback = playback
+        self.service = service
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if playback.mountsVideo(.fullscreen) {
+                    model.engine?.surface.ignoresSafeArea()
+                }
+                videoGestureSurface(size: geometry.size)
+
+                // Dimmer and Controls
+                if controls.isLocked {
+                    Button { controls.unlock() } label: {
+                        Label("Unlock player", systemImage: "lock.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 11)
+                            .background(.black.opacity(0.42), in: Capsule())
+                            .overlay(Capsule().stroke(.white.opacity(0.22), lineWidth: 1))
+                    }
+                    .accessibilityLabel("Unlock player controls")
+                } else if controls.isVisible && !showSettings {
+                    // Soft bottom gradient
+                    VStack {
+                        Spacer()
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: .black.opacity(0.35), location: 0.35),
+                                .init(color: .black.opacity(0.85), location: 0.8),
+                                .init(color: .black.opacity(0.95), location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: min(geometry.size.height * 0.65, 320))
+                        .allowsHitTesting(false)
+                    }
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+
+                    // Minimal top controls & Cinematic bottom controls
+                    VStack(spacing: 0) {
+                        minimalTopBar
+                        Spacer()
+                        cinematicBottomControls
+                    }
+                    .transition(.opacity)
+                }
+
+                if model.showSpinner {
+                    ProgressView()
+                        .tint(.white)
+                        .scaleEffect(1.4)
+                        .offset(y: -50)
+                        .allowsHitTesting(false)
+                }
+                if model.showVideoRecovery {
+                    VStack(spacing: 12) {
+                        Text("Video isn’t available. Audio is still playing.")
+                            .font(.subheadline)
+                            .multilineTextAlignment(.center)
+                        Button("Retry") { Task { await model.retry() } }
+                            .buttonStyle(.borderedProminent)
+                    }
+                    .padding(24)
+                    .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 16))
+                    .padding(.horizontal, 28)
+                }
+
+                // Seek feedback
+                if let seekFeedback {
+                    HStack(spacing: 8) {
+                        Image(systemName: seekFeedback < 0 ? "gobackward.10" : "goforward.10")
+                            .font(.headline.weight(.bold))
+                        Text(seekFeedback < 0 ? "10 seconds" : "10 seconds")
+                            .font(.headline.weight(.semibold))
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                    .background(Color.black.opacity(0.78), in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1))
+                    .foregroundStyle(.white)
+                    .position(x: geometry.size.width * (seekFeedback < 0 ? 0.28 : 0.72), y: geometry.size.height / 2)
+                    .allowsHitTesting(false)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                }
+
+                // Volume / Brightness indicator
+                if let indicatorSide, geometry.size.width > geometry.size.height {
+                    adjustmentIndicator(for: indicatorSide)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity,
+                               alignment: indicatorSide == .brightness ? .leading : .trailing)
+                        .padding(.horizontal, 28)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+
+                // Settings Panel Overlay
+                if showSettings {
+                    // Tap scrim to dismiss
+                    Color.black.opacity(0.001)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            showSettings = false
+                            controls.setSettingsOpen(false)
+                        }
+
+                    HStack(spacing: 0) {
+                        Spacer()
+                        PlaybackSettingsPanel(
+                            model: model,
+                            playback: playback,
+                            selectedCategory: $selectedSettingsCategory
+                        ) {
+                            showSettings = false
+                            controls.setSettingsOpen(false)
+                        }
+                        .frame(width: min(390, max(320, geometry.size.width * 0.46)))
+                        .padding(.trailing, geometry.safeAreaInsets.trailing > 0 ? geometry.safeAreaInsets.trailing : 16)
+                        .padding(.vertical, 12)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
+            }
+            .animation(.easeOut(duration: 0.22), value: controls.isVisible)
+            .animation(.easeOut(duration: 0.18), value: seekFeedback)
+            .animation(.easeOut(duration: 0.2), value: indicatorSide)
+            .animation(.easeInOut(duration: 0.25), value: showSettings)
+        }
+        .onChange(of: model.diagnostics.currentTime) { _, newValue in
+            if !isScrubbing { scrubPosition = newValue }
+        }
+        .onChange(of: model.isPlaying) { _, playing in
+            controls.setPaused(!playing)
+        }
+        .onChange(of: model.diagnostics.state) { _, state in
+            switch state {
+            case .paused, .failed:
+                controls.setPaused(true)
+                playback.refreshPictureInPicture()
+            case .playing:
+                controls.setPaused(false)
+                controls.activity()
+                playback.refreshPictureInPicture()
+            case .ready:
+                playback.refreshPictureInPicture()
+            default:
+                break
+            }
+        }
+        .onChange(of: model.errorMessage) { _, error in
+            if error != nil { controls.setPaused(true) }
+        }
+        .onChange(of: isScrubbing) { _, scrubbing in
+            controls.setScrubbing(scrubbing)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                brightnessSession.begin(current: Double(UIScreen.main.brightness))
+                brightnessLevel = Double(UIScreen.main.brightness)
+            } else if let original = brightnessSession.end() {
+                UIScreen.main.brightness = CGFloat(original)
+            }
+        }
+        .task {
+            controls.activity()
+            brightnessSession.begin(current: Double(UIScreen.main.brightness))
+            brightnessLevel = Double(UIScreen.main.brightness)
+            playback.refreshPictureInPicture()
+            playback.fullscreenDidAppear()
+            await checkNextEpisode()
+        }
+        .onDisappear {
+            controls.cancelTimer()
+            feedbackTask?.cancel()
+            indicatorTask?.cancel()
+            if let original = brightnessSession.end() {
+                UIScreen.main.brightness = CGFloat(original)
+            }
+        }
+    }
+
+    private var minimalTopBar: some View {
+        HStack {
+            Button {
+                controls.cancelTimer()
+                if playback.isLive { playback.returnToLiveGuide() }
+                else { playback.dismissFullscreen() }
+            } label: {
+                Image(systemName: playback.isLive ? "list.bullet" : "xmark")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 42, height: 42)
+                    .background(Color.black.opacity(0.52), in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+            }
+            .accessibilityLabel(playback.isLive ? "Return to guide" : "Close player")
+
+            Spacer()
+
+            Button {
+                showSettings = false
+                controls.toggleLock()
+            } label: {
+                Image(systemName: controls.isLocked ? "lock.fill" : "lock.open")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 42, height: 42)
+                    .background(Color.black.opacity(0.34), in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 1))
+            }
+            .accessibilityLabel(controls.isLocked ? "Unlock player controls" : "Lock player controls")
+
+            if playback.isPictureInPictureAvailable {
+                Button {
+                    controls.activity()
+                    playback.startPictureInPicture()
+                } label: {
+                    Image(systemName: "pip.enter")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 42, height: 42)
+                        .background(Color.black.opacity(0.52), in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                }
+                .accessibilityLabel("Start Picture in Picture")
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 14)
+    }
+
+    private var cinematicBottomControls: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Error notice if any
+            if let error = model.errorMessage ?? model.diagnostics.lastError {
+                Text(error)
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+                    .padding(12)
+                    .frame(maxWidth: .infinity)
+                    .background(Color.red.opacity(0.85), in: RoundedRectangle(cornerRadius: 12))
+            }
+            if let error = nextEpisodeError {
+                Text("Next episode unavailable: \(error)")
+                    .font(.caption)
+                    .padding(8)
+                    .background(Color.red.opacity(0.7), in: RoundedRectangle(cornerRadius: 8))
+            }
+
+            // Content Information
+            VStack(alignment: .leading, spacing: 5) {
+                if model.source.isLive {
+                    Text("LIVE")
+                        .font(.caption2.weight(.bold)).tracking(1.2)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(.red, in: Capsule())
+                }
+                if let item = model.mediaItem ?? playback.currentItem, item.kind == .episode {
+                    HStack(spacing: 8) {
+                        if let series = item.seriesName {
+                            Text(series.uppercased())
+                                .font(.caption2.weight(.bold))
+                                .tracking(1.4)
+                                .foregroundStyle(.cyan)
+                        }
+                        if let s = item.seasonNumber, let e = item.episodeNumber {
+                            Text("S\(s):E\(e)")
+                                .font(.caption2.weight(.bold))
+                                .tracking(1)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                }
+                Text((model.mediaItem ?? playback.currentItem)?.title ?? playback.title ?? "Now Playing")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+
+                let metaItems: [String] = {
+                    var items: [String] = []
+                    if let year = (model.mediaItem ?? playback.currentItem)?.year { items.append(String(year)) }
+                    if let runtime = (model.mediaItem ?? playback.currentItem)?.runtimeMinutes {
+                        items.append("\(runtime) min")
+                    } else if model.diagnostics.duration > 0 {
+                        items.append(PlayerTimeFormatter.formatElapsed(model.diagnostics.duration))
+                    }
+                    if !model.source.resolution.isEmpty && model.source.resolution != "—" { items.append(model.source.resolution) }
+                    if !model.source.videoCodec.isEmpty { items.append(model.source.videoCodec.uppercased()) }
+                    if !model.source.audioCodec.isEmpty { items.append(model.source.audioCodec.uppercased()) }
+                    return items
+                }()
+                if !metaItems.isEmpty {
+                    Text(metaItems.joined(separator: "  ·  "))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+            }
+
+            // Timeline Scrubber
+            if !model.source.isLive {
+            HStack(spacing: 12) {
+                Text(PlayerTimeFormatter.formatElapsed(isScrubbing ? scrubPosition : model.diagnostics.currentTime))
+                    .font(.caption.monospacedDigit().weight(.medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .frame(width: 48, alignment: .leading)
+
+                if model.diagnostics.duration > 0 {
+                    PlayerScrubberView(
+                        currentTime: model.diagnostics.currentTime,
+                        duration: model.diagnostics.duration,
+                        bufferedDuration: model.diagnostics.bufferedDuration,
+                        isScrubbing: $isScrubbing,
+                        scrubPosition: $scrubPosition
+                    ) { target in
+                        controls.setScrubbing(false)
+                        controls.activity()
+                        Task { await model.seek(to: target) }
+                    }
+                } else {
+                    Capsule().fill(.white.opacity(0.18)).frame(height: 3)
+                }
+
+                Text(PlayerTimeFormatter.formatRemaining(
+                    current: isScrubbing ? scrubPosition : model.diagnostics.currentTime,
+                    duration: model.diagnostics.duration
+                ))
+                .font(.caption.monospacedDigit().weight(.medium))
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(width: 54, alignment: .trailing)
+            }
+            }
+
+            // Playback Controls Row
+            HStack(spacing: 0) {
+                // Leading: Minimize
+                Button {
+                    controls.cancelTimer()
+                    playback.minimize()
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Color.black.opacity(0.55), in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                }
+                .accessibilityLabel("Minimize player")
+
+                Spacer()
+
+                // Center cluster: Rewind, Play/Pause, Forward, Next Episode
+                HStack(spacing: 26) {
+                    Button {
+                        controls.activity()
+                        if model.source.isLive { playback.previousLiveChannel() }
+                        else {
+                            showSeekFeedback(-1)
+                            Task { await model.skip(by: -10) }
+                        }
+                    } label: {
+                        Image(systemName: model.source.isLive ? "backward.end.fill" : "gobackward.10")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 46, height: 46)
+                            .background(Color.black.opacity(0.55), in: Circle())
+                            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                    }
+                    .accessibilityLabel(model.source.isLive ? "Previous channel" : "Rewind 10 seconds")
+
+                    Button {
+                        model.togglePlayPause()
+                        controls.setPaused(!model.isPlaying)
+                        if model.isPlaying { controls.activity() }
+                    } label: {
+                        Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 28, weight: .bold))
+                            .foregroundStyle(Color.black)
+                            .frame(width: 68, height: 68)
+                            .background(Color.white, in: Circle())
+                            .shadow(color: Color.black.opacity(0.4), radius: 6)
+                    }
+                    .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
+
+                    Button {
+                        controls.activity()
+                        if model.source.isLive { playback.nextLiveChannel() }
+                        else {
+                            showSeekFeedback(1)
+                            Task { await model.skip(by: 10) }
+                        }
+                    } label: {
+                        Image(systemName: model.source.isLive ? "forward.end.fill" : "goforward.10")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 46, height: 46)
+                            .background(Color.black.opacity(0.55), in: Circle())
+                            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                    }
+                    .accessibilityLabel(model.source.isLive ? "Next channel" : "Forward 10 seconds")
+
+                    if let next = nextEpisodeItem {
+                        Button {
+                            controls.activity()
+                            startNextEpisode(next)
+                        } label: {
+                            Image(systemName: isPreparingNextEpisode ? "hourglass" : "forward.end.fill")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 46, height: 46)
+                                .background(Color.black.opacity(0.55), in: Circle())
+                                .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                        }
+                        .disabled(isPreparingNextEpisode)
+                        .accessibilityLabel("Next Episode: \(next.title)")
+                    }
+                }
+
+                Spacer()
+
+                // Trailing cluster: Audio/Subtitle shortcut, Settings
+                HStack(spacing: 12) {
+                    Button {
+                        controls.activity()
+                        selectedSettingsCategory = .subtitles
+                        showSettings.toggle()
+                        controls.setSettingsOpen(showSettings)
+                    } label: {
+                        Image(systemName: "captions.bubble.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Color.black.opacity(0.55), in: Circle())
+                            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                    }
+                    .accessibilityLabel("Audio and Subtitles")
+
+                    Button {
+                        controls.activity()
+                        selectedSettingsCategory = .info
+                        showSettings.toggle()
+                        controls.setSettingsOpen(showSettings)
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Color.black.opacity(0.55), in: Circle())
+                            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                    }
+                    .accessibilityLabel("Playback Settings")
+                }
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 20)
+    }
+
+    private func checkNextEpisode() async {
+        guard let service,
+              let item = model.mediaItem ?? playback.currentItem,
+              item.kind == .episode else {
+            nextEpisodeItem = nil
+            return
+        }
+        if let next = await service.nextEpisode(after: item) {
+            nextEpisodeItem = next
+        }
+    }
+
+    private func startNextEpisode(_ next: MediaItem) {
+        guard let service, !isPreparingNextEpisode else { return }
+        isPreparingNextEpisode = true
+        Task {
+            defer { isPreparingNextEpisode = false }
+            do {
+                let source = try await service.playbackSource(for: next)
+                playback.start(source: source, itemID: next.id, title: next.title, item: next)
+            } catch {
+                nextEpisodeError = error.localizedDescription
+            }
+        }
+    }
+
+    private func videoGestureSurface(size: CGSize) -> some View {
+        Color.clear.contentShape(Rectangle())
+            .gesture(
+                SpatialTapGesture(count: 2).onEnded { value in
+                    guard !controls.isLocked else { return }
+                    guard !model.source.isLive else { controls.toggle(); return }
+                    let direction = value.location.x < size.width / 2 ? -1 : 1
+                    controls.activity()
+                    showSeekFeedback(direction)
+                    Task { await model.skip(by: Double(direction * 10)) }
+                }
+                .exclusively(before: SpatialTapGesture().onEnded { _ in
+                    guard !controls.isLocked else { return }
+                    controls.toggle()
+                })
+            )
+            .simultaneousGesture(verticalGesture(size: size))
+    }
+
+    private enum AdjustmentSide: Equatable { case brightness, volume, minimize }
+
+    private func verticalGesture(size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 12).onChanged { value in
+            guard model.engine != nil, !controls.isLocked, !adjustmentRejected else { return }
+            if adjustmentSide == nil {
+                let landscape = size.width > size.height
+                if !landscape || value.startLocation.y < 50 {
+                    adjustmentSide = .minimize
+                } else {
+                    adjustmentSide = value.startLocation.x < size.width / 2 ? .brightness : .volume
+                    adjustmentStart = adjustmentSide == .brightness
+                        ? Double(UIScreen.main.brightness) : model.volume
+                }
+            }
+            if abs(value.translation.width) >= 12 && abs(value.translation.width) >= abs(value.translation.height) {
+                adjustmentRejected = true
+                return
+            }
+            guard let adjustmentSide, let adjustmentStart else { return }
+            indicatorSide = adjustmentSide
+            controls.setVerticalDragging(true)
+            indicatorTask?.cancel()
+            if adjustmentSide == .brightness {
+                brightnessLevel = PlayerGestureMath.brightness(
+                    from: adjustmentStart, translation: value.translation.height, height: size.height)
+                UIScreen.main.brightness = CGFloat(brightnessLevel)
+            } else {
+                model.volume = PlayerGestureMath.volume(
+                    from: adjustmentStart, translation: value.translation.height, height: size.height)
+            }
+        }.onEnded { _ in
+            adjustmentSide = nil
+            adjustmentStart = nil
+            adjustmentRejected = false
+            guard controls.isVerticalDragging else { return }
+            controls.setVerticalDragging(false)
+            controls.activity()
+            indicatorTask?.cancel()
+            indicatorTask = Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { return }
+                indicatorSide = nil
+            }
+        }
+    }
+
+    private func adjustmentIndicator(for side: AdjustmentSide) -> some View {
+        let level = side == .brightness ? brightnessLevel : model.volume
+        return VStack(spacing: 9) {
+            Image(systemName: side == .brightness ? "sun.max.fill" :
+                    level < 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+            Capsule().fill(.white.opacity(0.25)).frame(width: 8, height: 105)
+                .overlay(alignment: .bottom) {
+                    Capsule().fill(.white).frame(width: 8, height: 105 * level)
+                }
+            Text("\(Int((level * 100).rounded()))%")
+                .font(.caption.monospacedDigit().weight(.semibold))
+        }
+        .foregroundStyle(.white)
+        .padding(14)
+        .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func showSeekFeedback(_ direction: Int) {
+        feedbackTask?.cancel()
+        seekFeedback = direction
+        feedbackTask = Task {
+            try? await Task.sleep(for: .milliseconds(850))
+            guard !Task.isCancelled else { return }
+            seekFeedback = nil
+        }
+    }
+}
+
+struct PlayerScrubberView: View {
+    let currentTime: TimeInterval
+    let duration: TimeInterval
+    let bufferedDuration: TimeInterval
+    @Binding var isScrubbing: Bool
+    @Binding var scrubPosition: Double
+    let onScrubEnded: (Double) -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            let total = max(1, duration)
+            let progress = min(1, max(0, (isScrubbing ? scrubPosition : currentTime) / total))
+            let buffered = min(1, max(0, (currentTime + bufferedDuration) / total))
+            let width = geo.size.width
+
+            ZStack(alignment: .leading) {
+                // Background track
+                Capsule()
+                    .fill(Color.white.opacity(0.24))
+                    .frame(height: isScrubbing ? 6 : 3)
+
+                // Buffered track
+                Capsule()
+                    .fill(Color.white.opacity(0.42))
+                    .frame(width: max(0, width * CGFloat(buffered)), height: isScrubbing ? 6 : 3)
+
+                // Progress track
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: max(0, width * CGFloat(progress)), height: isScrubbing ? 6 : 3)
+
+                // Thumb
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: isScrubbing ? 16 : 12, height: isScrubbing ? 16 : 12)
+                    .shadow(color: Color.black.opacity(0.5), radius: 3)
+                    .offset(x: max(0, min(width - (isScrubbing ? 16 : 12), width * CGFloat(progress) - (isScrubbing ? 8 : 6))))
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if !isScrubbing {
+                            isScrubbing = true
+                        }
+                        let ratio = min(1, max(0, value.location.x / width))
+                        scrubPosition = Double(ratio) * total
+                    }
+                    .onEnded { value in
+                        let ratio = min(1, max(0, value.location.x / width))
+                        let finalPos = Double(ratio) * total
+                        scrubPosition = finalPos
+                        isScrubbing = false
+                        onScrubEnded(finalPos)
+                    }
+            )
+        }
+        .frame(height: isScrubbing ? 48 : 30)
+    }
+}
+
+enum PlaybackSettingsCategory: String, CaseIterable, Identifiable {
+    case info = "Info"
+    case stats = "Stats"
+    case video = "Video"
+    case audio = "Audio"
+    case subtitles = "Subtitles"
+
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .info: "info.circle"
+        case .stats: "chart.xyaxis.line"
+        case .video: "tv"
+        case .audio: "speaker.wave.2"
+        case .subtitles: "captions.bubble"
+        }
+    }
+}
+
+struct PlaybackSettingsPanel: View {
+    @Bindable var model: PlaybackViewModel
+    let playback: PlaybackCoordinator
+    @Binding var selectedCategory: PlaybackSettingsCategory
+    let onDismiss: () -> Void
+
+    @State private var subtitleSize: String = "Standard"
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Header
+            HStack {
+                Text("Playback Settings")
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+                .accessibilityLabel("Close settings")
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+
+            // Category Bar
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(PlaybackSettingsCategory.allCases) { cat in
+                        Button {
+                            selectedCategory = cat
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: cat.icon)
+                                Text(cat.rawValue)
+                            }
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(
+                                selectedCategory == cat
+                                    ? AnyShapeStyle(Color.white)
+                                    : AnyShapeStyle(Color.white.opacity(0.14)),
+                                in: Capsule()
+                            )
+                            .foregroundStyle(selectedCategory == cat ? Color.black : Color.white)
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+            .padding(.bottom, 14)
+
+            Divider().background(.white.opacity(0.15))
+
+            // Body
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    switch selectedCategory {
+                    case .info:
+                        infoSection
+                    case .stats:
+                        statsSection
+                    case .video:
+                        videoSection
+                    case .audio:
+                        audioSection
+                    case .subtitles:
+                        subtitlesSection
+                    }
+                }
+                .padding(20)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 24)
+                .fill(Color(white: 0.12).opacity(0.92))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24)
+                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                )
+        )
+    }
+
+    private var infoSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            sectionHeader("MEDIA INFORMATION")
+            if let item = model.mediaItem ?? playback.currentItem {
+                if let series = item.seriesName {
+                    infoRow("Series", series)
+                    if let s = item.seasonNumber, let e = item.episodeNumber {
+                        infoRow("Episode", "Season \(s), Episode \(e)")
+                    }
+                }
+                infoRow("Title", item.title)
+                if let year = item.year {
+                    infoRow("Release Year", String(year))
+                }
+            } else {
+                infoRow("Title", playback.title ?? "Now Playing")
+            }
+            infoRow("Runtime", model.diagnostics.duration > 0 ? PlayerTimeFormatter.formatElapsed(model.diagnostics.duration) : "Live / Indefinite")
+            infoRow("Playback Mode", model.source.mode.rawValue)
+            infoRow("Container", model.source.container.uppercased())
+            infoRow("Video Codec", model.source.videoCodec.uppercased())
+            infoRow("Audio Codec", model.source.audioCodec.uppercased())
+            infoRow("Resolution", model.source.resolution)
+            infoRow("Stream Route", model.source.httpHeaders.isEmpty ? "Direct File Route" : "Authenticated Silo Route")
+        }
+    }
+
+    private var statsSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            sectionHeader("REAL-TIME PLAYBACK METRICS")
+            infoRow("Playback State", model.diagnostics.state.label)
+            infoRow("Current Position", PlayerTimeFormatter.formatElapsed(model.diagnostics.currentTime))
+            infoRow("Duration", PlayerTimeFormatter.formatElapsed(model.diagnostics.duration))
+            infoRow("Buffered", String(format: "%.1f seconds", model.diagnostics.bufferedDuration))
+            infoRow("Buffer Health", model.diagnostics.isLikelyToKeepUp ? "Optimal" : "Buffering")
+            infoRow("Stall Count", "\(model.diagnostics.stallCount)")
+            infoRow("Bitrate", (model.engine?.streamBitrate ?? 0) > 0 ? "\((model.engine?.streamBitrate ?? 0) / 1000) kbps" : "Dynamic / VBR")
+            infoRow("Decoder", model.engine?.decoderInfo ?? "AetherEngine")
+            infoRow("Dropped Frames", model.engine?.droppedFrames.map(String.init) ?? "0 (Hardware VideoToolbox)")
+            if let error = model.diagnostics.lastError {
+                infoRow("Last Notice", error)
+            }
+        }
+    }
+
+    private var videoSection: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            sectionHeader("ASPECT RATIO")
+            HStack(spacing: 12) {
+                fitButton("Fit (Letterbox)", gravity: .resizeAspect)
+                fitButton("Fill (Crop)", gravity: .resizeAspectFill)
+            }
+
+            sectionHeader("PLAYBACK SPEED")
+            HStack(spacing: 8) {
+                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { speed in
+                    speedButton(Float(speed))
+                }
+            }
+
+            sectionHeader("VIDEO STREAM DETAILS")
+            infoRow("Codec", model.source.videoCodec.uppercased())
+            infoRow("Resolution", model.source.resolution)
+            infoRow("Engine", model.engine?.name ?? "AetherEngine")
+            infoRow("Decoder Pipeline", model.engine?.decoderInfo ?? "Hardware")
+        }
+    }
+
+    private func fitButton(_ title: String, gravity: AVLayerVideoGravity) -> some View {
+        Button {
+            model.setVideoGravity(gravity)
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .background(
+                    model.currentGravity == gravity
+                        ? AnyShapeStyle(Color.white)
+                        : AnyShapeStyle(Color.white.opacity(0.12)),
+                    in: RoundedRectangle(cornerRadius: 12)
+                )
+                .foregroundStyle(model.currentGravity == gravity ? Color.black : Color.white)
+        }
+    }
+
+    private func speedButton(_ speed: Float) -> some View {
+        let isSelected = abs(model.playbackSpeed - speed) < 0.05
+        return Button {
+            model.setPlaybackSpeed(speed)
+        } label: {
+            Text(speed == 1.0 ? "1x" : "\(String(format: "%.2g", speed))x")
+                .font(.caption.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(
+                    isSelected
+                        ? AnyShapeStyle(Color.white)
+                        : AnyShapeStyle(Color.white.opacity(0.12)),
+                    in: RoundedRectangle(cornerRadius: 10)
+                )
+                .foregroundStyle(isSelected ? Color.black : Color.white)
+        }
+    }
+
+    private var audioSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            sectionHeader("AUDIO TRACK SELECTION")
+            if model.audioTracks.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Stream Default Audio")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                    Text([model.source.audioCodec.uppercased(), "Embedded Mux"].joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+            } else {
+                ForEach(model.audioTracks) { track in
+                    let isSelected = model.activeAudioTrackID == track.id
+                    Button {
+                        model.selectAudioTrack(id: track.id)
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(track.displayTitle)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                Text(track.details)
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.65))
+                            }
+                            Spacer()
+                            if isSelected {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.headline)
+                                    .foregroundStyle(.cyan)
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.06),
+                            in: RoundedRectangle(cornerRadius: 14)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var subtitlesSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            sectionHeader("SUBTITLE TRACKS")
+            // Off Option
+            let isOff = model.activeSubtitleTrackID == nil
+            Button {
+                model.selectSubtitleTrack(id: nil)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Off")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Text("Subtitles disabled")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.65))
+                    }
+                    Spacer()
+                    if isOff {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.headline)
+                            .foregroundStyle(.cyan)
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    isOff ? Color.white.opacity(0.14) : Color.white.opacity(0.06),
+                    in: RoundedRectangle(cornerRadius: 14)
+                )
+            }
+            .buttonStyle(.plain)
+
+            if model.subtitleTracks.isEmpty {
+                Text("No embedded subtitle tracks discovered in this stream.")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .padding(.horizontal, 4)
+            } else {
+                ForEach(model.subtitleTracks) { track in
+                    let isSelected = model.activeSubtitleTrackID == track.id
+                    Button {
+                        model.selectSubtitleTrack(id: track.id)
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(track.displayTitle)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                Text(track.details)
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.65))
+                            }
+                            Spacer()
+                            if isSelected {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.headline)
+                                    .foregroundStyle(.cyan)
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.06),
+                            in: RoundedRectangle(cornerRadius: 14)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            sectionHeader("APPEARANCE")
+            HStack(spacing: 8) {
+                ForEach(["Standard", "Large", "Extra Large"], id: \.self) { size in
+                    Button {
+                        subtitleSize = size
+                    } label: {
+                        Text(size)
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(
+                                subtitleSize == size ? Color.white : Color.white.opacity(0.12),
+                                in: RoundedRectangle(cornerRadius: 10)
+                            )
+                            .foregroundStyle(subtitleSize == size ? Color.black : Color.white)
+                    }
+                }
+            }
+
+            infoRow("Subtitle Sync", "0.0s (Embedded Stream Alignment)")
+        }
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.caption2.weight(.bold))
+            .tracking(1.2)
+            .foregroundStyle(.cyan)
+    }
+
+    private func infoRow(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .top) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.65))
+            Spacer()
+            Text(value)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+@MainActor @Observable
+final class PlaybackViewModel {
+    let source: PlaybackSource
+    let mediaItem: MediaItem?
+    private(set) var engine: (any StreamPlaybackEngine)?
+    var diagnostics = PlayerDiagnostics()
+    var errorMessage: String?
+    private(set) var currentSpeed: Float = 1.0
+    private(set) var currentGravity: AVLayerVideoGravity = .resizeAspect
+    private(set) var selectedAudioID: Int?
+    private(set) var selectedSubtitleID: Int?
+    private(set) var isSubtitleOn: Bool = false
+    private var wantsToPlay = true
+    private var isTerminated = false
+    private var didStartTransport = false
+    private var volumeLevel = 1.0
+    private var lastSkipTarget: Double?
+    private var lastSkipAt: ContinuousClock.Instant?
+    private(set) var showSpinner = false
+    private(set) var showVideoRecovery = false
+    private var bufferingStarted: Date?
+    var isPlaying: Bool { wantsToPlay }
+    var volume: Double {
+        get { volumeLevel }
+        set {
+            volumeLevel = min(1, max(0, newValue))
+            engine?.volume = Float(volumeLevel)
+        }
+    }
+
+    var audioTracks: [PlaybackTrackItem] {
+        engine?.audioTracks ?? []
+    }
+
+    var subtitleTracks: [PlaybackTrackItem] {
+        engine?.subtitleTracks ?? []
+    }
+
+    var activeAudioTrackID: Int? {
+        selectedAudioID ?? engine?.activeAudioTrackID
+    }
+
+    var activeSubtitleTrackID: Int? {
+        isSubtitleOn ? (selectedSubtitleID ?? engine?.activeSubtitleTrackID) : nil
+    }
+
+    var videoGravity: AVLayerVideoGravity {
+        get { currentGravity }
+        set {
+            currentGravity = newValue
+            engine?.videoGravity = newValue
+        }
+    }
+
+    var playbackSpeed: Float {
+        get { currentSpeed }
+        set {
+            currentSpeed = newValue
+            engine?.playbackSpeed = newValue
+        }
+    }
+
+    init(source: PlaybackSource, mediaItem: MediaItem? = nil) {
+        self.source = source
+        self.mediaItem = mediaItem
+    }
+
+    func selectAudioTrack(id: Int) {
+        selectedAudioID = id
+        engine?.selectAudioTrack(id: id)
+    }
+
+    func selectSubtitleTrack(id: Int?) {
+        selectedSubtitleID = id
+        isSubtitleOn = (id != nil)
+        engine?.selectSubtitleTrack(id: id)
+    }
+
+    func setVideoGravity(_ gravity: AVLayerVideoGravity) {
+        videoGravity = gravity
+    }
+
+    func setPlaybackSpeed(_ speed: Float) {
+        playbackSpeed = speed
+    }
+
+    func start() async {
+        guard engine == nil, !isTerminated else { return }
+        diagnostics.state = .loading
+        do {
+            let selected = try AetherPlaybackEngine()
+            engine = selected
+            selected.volume = Float(volumeLevel)
+            selected.videoGravity = currentGravity
+            if currentSpeed != 1.0 { selected.playbackSpeed = currentSpeed }
+            selected.onDiagnosticsChanged = { [weak self] updated in
+                self?.apply(updated, audioOnly: selected.isAudioOnlyBackend)
+            }
+            try await selected.load(source)
+            guard !isTerminated, !Task.isCancelled else { selected.stop(); return }
+            if wantsToPlay { selected.play(); didStartTransport = true }
+        } catch is CancellationError {
+            engine?.stop()
+        } catch {
+            guard !isTerminated, !Task.isCancelled else { engine?.stop(); return }
+            if source.httpHeaders.isEmpty && ["mp4", "m4v", "mov", "hls"].contains(source.container.lowercased()) {
+                let fallback = NativeStreamPlaybackEngine()
+                engine = fallback
+                fallback.volume = Float(volumeLevel)
+                fallback.videoGravity = currentGravity
+                if currentSpeed != 1.0 { fallback.playbackSpeed = currentSpeed }
+                fallback.onDiagnosticsChanged = { [weak self] updated in
+                    self?.apply(updated, audioOnly: fallback.isAudioOnlyBackend)
+                }
+                do {
+                    try await fallback.load(source)
+                    guard !isTerminated, !Task.isCancelled else { fallback.stop(); return }
+                    if wantsToPlay { fallback.play(); didStartTransport = true }
+                    return
+                }
+                catch { /* Report below without revealing a stream URL. */ }
+            }
+            let nsError = error as NSError
+            let safeError = diagnostics.lastError ?? "Playback failed (\(nsError.domain), code \(nsError.code))."
+            diagnostics.lastError = safeError
+            diagnostics.state = .failed(safeError)
+            errorMessage = safeError + " Check diagnostics or try another media version."
+        }
+    }
+
+    func togglePlayPause() {
+        wantsToPlay.toggle()
+        if wantsToPlay { engine?.play() } else { engine?.pause() }
+    }
+
+    func seek(to seconds: TimeInterval) async {
+        lastSkipTarget = nil
+        await engine?.seek(to: seconds)
+    }
+
+    func skip(by seconds: TimeInterval) async {
+        guard let engine, diagnostics.duration > 0 else { return }
+        let now = ContinuousClock.now
+        let recent = lastSkipAt.map { $0.duration(to: now) < .seconds(2) } ?? false
+        let base = recent ? (lastSkipTarget ?? diagnostics.currentTime) : diagnostics.currentTime
+        let target = PlayerGestureMath.seekTarget(from: base, by: seconds, duration: diagnostics.duration)
+        lastSkipTarget = target
+        lastSkipAt = now
+        await engine.seek(to: target)
+    }
+
+    func retry() async {
+        engine?.onDiagnosticsChanged = nil
+        engine?.stop()
+        engine = nil
+        isTerminated = false
+        didStartTransport = false
+        bufferingStarted = nil
+        showSpinner = true
+        showVideoRecovery = false
+        errorMessage = nil
+        await start()
+    }
+
+    func stop() {
+        isTerminated = true
+        engine?.onDiagnosticsChanged = nil
+        engine?.stop()
+        engine = nil
+        lastSkipTarget = nil
+        lastSkipAt = nil
+        bufferingStarted = nil
+        showSpinner = false
+    }
+
+    private func apply(_ updated: PlayerDiagnostics, audioOnly: Bool) {
+        diagnostics = updated
+        if didStartTransport {
+            switch updated.state {
+            case .playing: wantsToPlay = true
+            case .paused: wantsToPlay = false
+            default: break
+            }
+        }
+        if updated.isBuffering {
+            if bufferingStarted == nil { bufferingStarted = Date() }
+        } else {
+            bufferingStarted = nil
+        }
+        let elapsed = bufferingStarted.map { Date().timeIntervalSince($0) } ?? 0
+        showVideoRecovery = PlaybackLoadingPolicy.showVideoRecovery(
+            currentTime: updated.currentTime, audioOnlyBackend: audioOnly)
+        showSpinner = PlaybackLoadingPolicy.showSpinner(
+            isBuffering: updated.isBuffering, elapsed: elapsed,
+            currentTime: updated.currentTime, audioOnlyBackend: audioOnly)
+    }
+}
+
+struct EmptyState: View { let title: String; let message: String; let icon: String; var body: some View { VStack(spacing: 12) { Image(systemName: icon).font(.system(size: 36)); Text(title).font(.headline); Text(message).multilineTextAlignment(.center).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, minHeight: 220) } }

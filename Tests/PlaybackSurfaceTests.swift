@@ -1,0 +1,80 @@
+import CoreGraphics
+import Foundation
+
+@main
+struct PlaybackSurfaceTests {
+    static func main() {
+        var state = PlaybackSessionState()
+        precondition(VideoSurfacePolicy.mount(for: state.presentation) == .none)
+
+        precondition(state.begin(mediaID: "channel-a", presentation: .inline))
+        let firstGeneration = state.generation
+        precondition(VideoSurfacePolicy.mounts(.inline, presentation: state.presentation))
+        precondition(!VideoSurfacePolicy.mounts(.fullscreen, presentation: state.presentation))
+        precondition(!VideoSurfacePolicy.mounts(.mini, presentation: state.presentation))
+
+        state.expand()
+        precondition(VideoSurfacePolicy.mount(for: state.presentation) == .fullscreen)
+        precondition(!VideoSurfacePolicy.mounts(.inline, presentation: state.presentation))
+        precondition(state.generation == firstGeneration, "Presentation changes keep the same session")
+
+        state.minimize()
+        precondition(VideoSurfacePolicy.mount(for: state.presentation) == .mini)
+        state.expand()
+        state.enterPictureInPicture()
+        precondition(VideoSurfacePolicy.mount(for: state.presentation) == .pictureInPictureHost)
+        precondition(!VideoSurfacePolicy.mounts(.fullscreen, presentation: state.presentation))
+        precondition(!VideoSurfacePolicy.mounts(.mini, presentation: state.presentation))
+        precondition(state.mediaID == "channel-a" && state.generation == firstGeneration)
+
+        state.leavePictureInPicture()
+        precondition(VideoSurfacePolicy.mount(for: state.presentation) == .mini)
+        precondition(state.begin(mediaID: "channel-b", presentation: .inline))
+        precondition(!state.accepts(generation: firstGeneration), "A channel switch invalidates the previous load")
+        precondition(state.accepts(generation: state.generation))
+        precondition(state.mediaID == "channel-b")
+        state.close()
+        precondition(!state.accepts(generation: state.generation))
+
+        let screen = CGSize(width: 430, height: 932)
+        let resting = MiniPlayerLayout.frame(container: screen, bottomSafeArea: 34)
+        precondition(resting.width == MiniPlayerLayout.width)
+        precondition(abs(resting.width / resting.height - 16.0 / 9.0) < 0.05)
+        precondition(resting.maxX <= screen.width)
+        precondition(resting.minX >= MiniPlayerLayout.margin)
+        let tabBarTop = screen.height - 34 - MiniPlayerLayout.tabBarHeight
+        precondition(resting.maxY <= tabBarTop, "Mini player must sit above the tab bar")
+        let lifted = MiniPlayerLayout.frame(container: screen, bottomSafeArea: 336)
+        precondition(lifted.maxY <= screen.height - 336, "Mini player must sit above the keyboard")
+        precondition(lifted.minY >= MiniPlayerLayout.margin)
+
+        let moved = MiniPlayerLayout.frame(container: screen, topSafeArea: 59,
+                                           bottomSafeArea: 34, leadingSafeArea: 0,
+                                           trailingSafeArea: 0,
+                                           center: CGPoint(x: 214, y: 350))
+        precondition(moved.midX == 214 && moved.midY == 350)
+        let clamped = MiniPlayerLayout.frame(container: screen, topSafeArea: 59,
+                                             bottomSafeArea: 34, leadingSafeArea: 0,
+                                             trailingSafeArea: 0,
+                                             center: CGPoint(x: -100, y: 9999))
+        precondition(clamped.minX >= MiniPlayerLayout.margin)
+        precondition(clamped.minY >= 59 + MiniPlayerLayout.margin)
+        precondition(clamped.maxY <= screen.height - 34 - MiniPlayerLayout.tabBarHeight - MiniPlayerLayout.margin)
+        precondition(!MiniPlayerInteraction.isDrag(translation: CGSize(width: 7, height: 7)))
+        precondition(MiniPlayerInteraction.isDrag(translation: CGSize(width: 0, height: 9)))
+
+        precondition(PlaybackLoadingPolicy.showSpinner(
+            isBuffering: true, elapsed: 1, currentTime: 0, audioOnlyBackend: false))
+        precondition(!PlaybackLoadingPolicy.showSpinner(
+            isBuffering: false, elapsed: 0, currentTime: 20, audioOnlyBackend: false))
+        precondition(!PlaybackLoadingPolicy.showSpinner(
+            isBuffering: true, elapsed: 8, currentTime: 4, audioOnlyBackend: false),
+                     "A spinner must not remain after playback time is advancing")
+        precondition(PlaybackLoadingPolicy.showVideoRecovery(currentTime: 2, audioOnlyBackend: true))
+        precondition(!PlaybackLoadingPolicy.showVideoRecovery(currentTime: 2, audioOnlyBackend: false))
+        precondition(!PlaybackLoadingPolicy.showSpinner(
+            isBuffering: true, elapsed: 1, currentTime: 2, audioOnlyBackend: true))
+
+        print("Playback surface tests passed")
+    }
+}

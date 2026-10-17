@@ -1,0 +1,52 @@
+import Foundation
+
+@main
+struct PlaybackSessionTests {
+    static func main() {
+        var state = PlaybackSessionState()
+        precondition(state.presentation == .inactive)
+        precondition(state.begin(mediaID: "movie-1"))
+        let firstGeneration = state.generation
+        precondition(state.presentation == .fullscreen)
+        precondition(AutomaticPiPEligibility.shouldArm(
+            presentation: state.presentation, hasSession: true, hasVideoSource: true))
+        precondition(!AutomaticPiPEligibility.shouldArm(
+            presentation: state.presentation, hasSession: true, hasVideoSource: false))
+        state.minimize()
+        precondition(state.presentation == .mini)
+        precondition(!AutomaticPiPEligibility.shouldArm(
+            presentation: state.presentation, hasSession: true, hasVideoSource: true))
+        precondition(!state.begin(mediaID: "movie-1"), "Same media must not request a new stream")
+        precondition(state.generation == firstGeneration)
+        state.minimize()
+        state.expand()
+        precondition(state.presentation == .fullscreen && state.mediaID == "movie-1")
+        state.minimize()
+        // Tab navigation does not mutate the app-level session.
+        precondition(state.presentation == .mini && state.generation == firstGeneration)
+        state.returnInline()
+        state.expand()
+        state.dismissFullscreen()
+        precondition(state.presentation == .inline, "Fullscreen dismissal restores the detail surface")
+        state.expand()
+        state.minimize()
+        state.enterPictureInPicture()
+        precondition(state.presentation == .pictureInPicture)
+        state.restoreInlineIfMinimized()
+        precondition(state.presentation == .pictureInPicture, "Detail refresh must not steal PiP")
+        precondition(!AutomaticPiPEligibility.shouldArm(
+            presentation: state.presentation, hasSession: true, hasVideoSource: true))
+        // Backgrounding must not change the single session or its media identity.
+        precondition(state.generation == firstGeneration && state.mediaID == "movie-1")
+        state.leavePictureInPicture()
+        precondition(state.presentation == .mini)
+        state.restoreInlineIfMinimized()
+        precondition(state.presentation == .inline, "PiP stop restores the in-app mini-player path")
+        state.close()
+        precondition(state.presentation == .inactive && state.mediaID == nil)
+        precondition(state.begin(mediaID: "movie-1"))
+        precondition(state.begin(mediaID: "movie-2"), "Different media replaces the session")
+        precondition(state.mediaID == "movie-2")
+        print("Playback session tests passed")
+    }
+}

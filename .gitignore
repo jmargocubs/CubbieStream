@@ -1,0 +1,30 @@
+# Xcode user state and local metadata
+xcuserdata/
+*.xcuserstate
+.DS_Store
+
+# Xcode and Swift build products
+DerivedData/
+build/
+.build/
+*.xcarchive/
+
+# Distribution artifacts and local signing material
+*.ipa
+*.dSYM/
+*.mobileprovision
+*.p12
+*.cer
+*.pem
+*.key
+
+# Local secrets and environment configuration
+.env
+.env.*
+!.env.example
+Secrets.swift
+LocalConfig.swift
+
+# Temporary tooling output
+.swiftpm/
+coverage/

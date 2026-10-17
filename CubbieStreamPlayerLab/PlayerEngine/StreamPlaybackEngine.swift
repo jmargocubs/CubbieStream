@@ -1,0 +1,303 @@
+import AetherEngine
+import AVKit
+import Combine
+import SwiftUI
+
+@MainActor
+protocol StreamPlaybackEngine: AnyObject {
+    var name: String { get }
+    var surface: AnyView { get }
+    var diagnostics: PlayerDiagnostics { get }
+    var volume: Float { get set }
+    var onDiagnosticsChanged: ((PlayerDiagnostics) -> Void)? { get set }
+    func load(_ source: PlaybackSource) async throws
+    func play()
+    func pause()
+    func seek(to seconds: TimeInterval) async
+    func stop()
+
+    var audioTracks: [PlaybackTrackItem] { get }
+    var activeAudioTrackID: Int? { get }
+    func selectAudioTrack(id: Int)
+
+    var subtitleTracks: [PlaybackTrackItem] { get }
+    var activeSubtitleTrackID: Int? { get }
+    var isSubtitleActive: Bool { get }
+    func selectSubtitleTrack(id: Int?)
+
+    var videoGravity: AVLayerVideoGravity { get set }
+    var playbackSpeed: Float { get set }
+    var decoderInfo: String { get }
+    var streamBitrate: Int64 { get }
+    var droppedFrames: Int? { get }
+    var isAudioOnlyBackend: Bool { get }
+}
+
+@MainActor
+final class AetherPlaybackEngine: StreamPlaybackEngine {
+    var name: String { "AetherEngine \(AetherEngine.version)" }
+    let player: AetherEngine
+    private let cachedSurface: AnyView
+    var surface: AnyView { cachedSurface }
+    var isAudioOnlyBackend: Bool {
+        if case .audio = player.playbackBackend { return true }
+        return false
+    }
+    var volume: Float {
+        get { player.volume }
+        set { player.volume = min(1, max(0, newValue)) }
+    }
+    private(set) var diagnostics = PlayerDiagnostics()
+    var onDiagnosticsChanged: ((PlayerDiagnostics) -> Void)?
+    private var subscriptions = Set<AnyCancellable>()
+    private var wasStalled = false
+
+    var audioTracks: [PlaybackTrackItem] {
+        player.audioTracks.map { track in
+            PlaybackTrackItem(
+                id: track.id,
+                name: track.name,
+                language: track.language,
+                codec: track.codec,
+                channels: track.channels,
+                isDefault: track.isDefault,
+                isForced: track.isForced,
+                isHearingImpaired: track.isHearingImpaired,
+                isAtmos: track.isAtmos,
+                isDTSX: track.isDTSX,
+                isExternal: track.isExternal
+            )
+        }
+    }
+
+    var activeAudioTrackID: Int? {
+        player.activeAudioTrackIndex
+    }
+
+    func selectAudioTrack(id: Int) {
+        player.selectAudioTrack(index: id)
+    }
+
+    var subtitleTracks: [PlaybackTrackItem] {
+        player.subtitleTracks.map { track in
+            PlaybackTrackItem(
+                id: track.id,
+                name: track.name,
+                language: track.language,
+                codec: track.codec,
+                channels: track.channels,
+                isDefault: track.isDefault,
+                isForced: track.isForced,
+                isHearingImpaired: track.isHearingImpaired,
+                isAtmos: track.isAtmos,
+                isDTSX: track.isDTSX,
+                isExternal: track.isExternal
+            )
+        }
+    }
+
+    var activeSubtitleTrackID: Int? {
+        player.isSubtitleActive ? player.activeSubtitleTrackIndex : nil
+    }
+
+    var isSubtitleActive: Bool {
+        player.isSubtitleActive
+    }
+
+    func selectSubtitleTrack(id: Int?) {
+        if let id {
+            player.selectSubtitleTrack(index: id)
+        } else {
+            player.clearSubtitle()
+        }
+    }
+
+    var videoGravity: AVLayerVideoGravity {
+        get { player.videoGravity }
+        set { player.videoGravity = newValue }
+    }
+
+    private var currentSpeed: Float = 1.0
+
+    var playbackSpeed: Float {
+        get { currentSpeed }
+        set {
+            currentSpeed = newValue
+            player.setRate(newValue)
+        }
+    }
+
+    var decoderInfo: String {
+        switch player.playbackBackend {
+        case .native:
+            return "Hardware (VideoToolbox / AVFoundation)"
+        case .software:
+            return "Software (FFmpeg / dav1d)"
+        case .audio:
+            return "Audio Pipeline"
+        case .aether, .none:
+            return "None"
+        }
+    }
+
+    var streamBitrate: Int64 {
+        if let active = player.audioTracks.first(where: { $0.id == player.activeAudioTrackIndex }) {
+            return active.bitrate
+        }
+        return 0
+    }
+
+    var droppedFrames: Int? {
+        nil
+    }
+
+    init() throws {
+        let player = try AetherEngine()
+        self.player = player
+        cachedSurface = AnyView(AetherPlayerSurface(engine: player))
+        player.$playbackPhase.sink { [weak self] phase in
+            guard let self else { return }
+            switch phase {
+            case .idle: self.diagnostics.state = .idle
+            case .loading: self.diagnostics.state = .loading
+            case .playing: self.diagnostics.state = .playing
+            case .paused: self.diagnostics.state = .paused
+            case .seeking, .rebuffering: self.diagnostics.state = .loading
+            case .stalled:
+                self.diagnostics.state = .loading
+            case .ended: self.diagnostics.state = .stopped
+            case .error:
+                let kind = self.player.errorInfo?.kind.rawValue ?? "unknown"
+                let code = self.player.errorInfo?.underlyingCode.map { ", code \($0)" } ?? ""
+                self.diagnostics.lastError = "Playback error (\(kind)\(code))."
+                self.diagnostics.state = .failed(self.diagnostics.lastError!)
+            }
+            let isStall = {
+                switch phase { case .rebuffering, .stalled: true; default: false }
+            }()
+            if isStall && !self.wasStalled { self.diagnostics.stallCount += 1 }
+            self.wasStalled = isStall
+            self.diagnostics.isBuffering = {
+                switch phase { case .loading, .seeking, .rebuffering, .stalled: true; default: false }
+            }()
+            self.publish()
+        }.store(in: &subscriptions)
+        player.clock.$currentTime.sink { [weak self] time in
+            guard let self else { return }
+            self.diagnostics.currentTime = time.isFinite ? max(0, time) : 0
+            self.diagnostics.bufferedDuration = max(0, self.player.clock.bufferedPosition - self.diagnostics.currentTime)
+            self.publish()
+        }.store(in: &subscriptions)
+        player.$duration.sink { [weak self] duration in
+            guard let self else { return }
+            self.diagnostics.duration = duration.isFinite ? max(0, duration) : 0
+            self.publish()
+        }.store(in: &subscriptions)
+        player.clock.$bufferedPosition.sink { [weak self] position in
+            guard let self else { return }
+            self.diagnostics.bufferedDuration = max(0, position - self.diagnostics.currentTime)
+            self.publish()
+        }.store(in: &subscriptions)
+        player.$audioTracks.sink { [weak self] _ in
+            self?.publish()
+        }.store(in: &subscriptions)
+        player.$subtitleTracks.sink { [weak self] _ in
+            self?.publish()
+        }.store(in: &subscriptions)
+        player.$activeAudioTrackIndex.sink { [weak self] _ in
+            self?.publish()
+        }.store(in: &subscriptions)
+        player.$activeSubtitleTrackIndex.sink { [weak self] _ in
+            self?.publish()
+        }.store(in: &subscriptions)
+        player.$isSubtitleActive.sink { [weak self] _ in
+            self?.publish()
+        }.store(in: &subscriptions)
+    }
+
+    func load(_ source: PlaybackSource) async throws {
+        diagnostics.state = .loading
+        publish()
+        try await player.load(url: source.url, options: .init(httpHeaders: source.httpHeaders))
+    }
+
+    func play() { player.play() }
+    func pause() { player.pause() }
+    func seek(to seconds: TimeInterval) async { await player.seek(to: seconds) }
+    func stop() { player.stop() }
+    private func publish() { onDiagnosticsChanged?(diagnostics) }
+}
+
+@MainActor
+final class NativeStreamPlaybackEngine: StreamPlaybackEngine {
+    let name = "AVPlayer"
+    private let engine: AVPlayerEngine
+    private let cachedSurface: AnyView
+    var surface: AnyView { cachedSurface }
+    var isAudioOnlyBackend: Bool { false }
+
+    init() {
+        let engine = AVPlayerEngine()
+        self.engine = engine
+        cachedSurface = AnyView(NativePlayerSurface(player: engine.player))
+    }
+    var volume: Float {
+        get { engine.player.volume }
+        set { engine.player.volume = min(1, max(0, newValue)) }
+    }
+    var diagnostics: PlayerDiagnostics { engine.diagnostics }
+    var onDiagnosticsChanged: ((PlayerDiagnostics) -> Void)? {
+        get { engine.onDiagnosticsChanged }
+        set { engine.onDiagnosticsChanged = newValue }
+    }
+
+    var audioTracks: [PlaybackTrackItem] { [] }
+    var activeAudioTrackID: Int? { nil }
+    func selectAudioTrack(id: Int) {}
+
+    var subtitleTracks: [PlaybackTrackItem] { [] }
+    var activeSubtitleTrackID: Int? { nil }
+    var isSubtitleActive: Bool { false }
+    func selectSubtitleTrack(id: Int?) {}
+
+    var videoGravity: AVLayerVideoGravity {
+        get { .resizeAspect }
+        set {}
+    }
+
+    var playbackSpeed: Float {
+        get { engine.player.rate }
+        set { engine.player.rate = newValue }
+    }
+
+    var decoderInfo: String { "AVPlayer (Hardware)" }
+    var streamBitrate: Int64 { 0 }
+    var droppedFrames: Int? { nil }
+
+    func load(_ source: PlaybackSource) async throws {
+        guard source.httpHeaders.isEmpty else {
+            throw JellyfinAPIError.invalidPlayback("Native fallback cannot safely authenticate this stream.")
+        }
+        try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        engine.load(url: source.url)
+    }
+    func play() { engine.play() }
+    func pause() { engine.pause() }
+    func seek(to seconds: TimeInterval) async { engine.seek(to: seconds) }
+    func stop() { engine.stop() }
+}
+
+private struct NativePlayerSurface: UIViewControllerRepresentable {
+    let player: AVPlayer
+
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let controller = AVPlayerViewController()
+        controller.showsPlaybackControls = false
+        controller.player = player
+        return controller
+    }
+
+    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        controller.player = player
+    }
+}

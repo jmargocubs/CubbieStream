@@ -1,0 +1,162 @@
+import Foundation
+import Observation
+
+@MainActor @Observable
+final class PlaybackCoordinator {
+    private(set) var state = PlaybackSessionState()
+    private(set) var session: PlaybackViewModel?
+    private(set) var title: String?
+    private(set) var currentItem: MediaItem?
+    private(set) var currentLiveChannel: IPTVChannel?
+    private(set) var liveChannels: [IPTVChannel] = []
+    private(set) var isPictureInPictureAvailable = false
+    var pictureInPictureMessage: String?
+    @ObservationIgnored private var startTask: Task<Void, Never>?
+    @ObservationIgnored private let pictureInPictureManager = PictureInPictureManager()
+
+    init() {
+        pictureInPictureManager.onAvailabilityChanged = { [weak self] in
+            self?.isPictureInPictureAvailable = $0
+        }
+        pictureInPictureManager.onStarted = { [weak self] in
+            self?.state.enterPictureInPicture()
+        }
+        pictureInPictureManager.onStopped = { [weak self] in
+            guard let self, self.presentation == .pictureInPicture else { return }
+            // PiP can stop because the system reclaimed it. Keep the same
+            // engine alive and expose it in the app's mini-player instead of
+            // turning a presentation change into a playback teardown.
+            self.state.leavePictureInPicture()
+        }
+        pictureInPictureManager.onRestore = { [weak self] in
+            self?.state.expand()
+        }
+        pictureInPictureManager.onError = { [weak self] in
+            self?.pictureInPictureMessage = $0
+        }
+    }
+
+    var presentation: PlaybackPresentation { state.presentation }
+
+    func isCurrent(itemID: String) -> Bool {
+        state.mediaID == itemID && session != nil
+    }
+
+    func start(source: PlaybackSource, itemID: String, title: String, item: MediaItem? = nil) {
+        currentLiveChannel = nil
+        liveChannels = []
+        startSession(source: source, itemID: itemID, title: title, item: item, presentation: .fullscreen)
+    }
+
+    func startLive(channel: IPTVChannel, channels: [IPTVChannel], inline: Bool = true) {
+        guard let url = channel.streamURL else {
+            pictureInPictureMessage = "This channel has no playable stream."
+            return
+        }
+        currentLiveChannel = channel
+        liveChannels = channels.filter { $0.streamURL != nil }
+        startSession(source: .live(url: url), itemID: channel.id, title: channel.name,
+                     item: nil, presentation: inline ? .inline : .fullscreen)
+    }
+
+    private func startSession(source: PlaybackSource, itemID: String, title: String,
+                              item: MediaItem?, presentation: PlaybackPresentation) {
+        if isCurrent(itemID: itemID) {
+            if presentation == .inline { state.restoreInlineIfMinimized() } else { expand() }
+            return
+        }
+        pictureInPictureManager.reset()
+        pictureInPictureMessage = nil
+        guard state.begin(mediaID: itemID, presentation: presentation) else { return }
+        startTask?.cancel()
+        session?.stop()
+        let next = PlaybackViewModel(source: source, mediaItem: item)
+        session = next
+        self.title = title
+        self.currentItem = item
+        let token = state.generation
+        startTask = Task { [weak self] in
+            await next.start()
+            guard let self, self.state.accepts(generation: token), self.session === next else {
+                next.stop()
+                return
+            }
+        }
+    }
+
+    func mountsVideo(_ mount: VideoSurfaceMount) -> Bool {
+        VideoSurfacePolicy.mounts(mount, presentation: presentation)
+    }
+
+    var isLive: Bool { currentLiveChannel != nil }
+
+    func previousLiveChannel() { switchLiveChannel(offset: -1) }
+    func nextLiveChannel() { switchLiveChannel(offset: 1) }
+
+    private func switchLiveChannel(offset: Int) {
+        guard let currentLiveChannel,
+              let index = liveChannels.firstIndex(where: { $0.id == currentLiveChannel.id }),
+              !liveChannels.isEmpty else { return }
+        let nextIndex = (index + offset + liveChannels.count) % liveChannels.count
+        startLive(channel: liveChannels[nextIndex], channels: liveChannels,
+                  inline: presentation == .inline)
+    }
+
+    func returnToLiveGuide() { state.returnInline() }
+
+    func minimize() { state.minimize() }
+    func expand() {
+        if state.presentation == .pictureInPicture {
+            pictureInPictureManager.stopForInlineRestoration()
+        }
+        state.expand()
+    }
+
+    func dismissFullscreen() {
+        state.dismissFullscreen()
+    }
+
+    func refreshPictureInPicture() {
+        guard let aether = session?.engine as? AetherPlaybackEngine else {
+            pictureInPictureManager.reset()
+            return
+        }
+        let hasVideoSource = aether.player.nativePlayerLayer != nil || aether.player.softwarePiPSource != nil
+        pictureInPictureManager.configure(
+            engine: aether.player,
+            automaticFromFullscreen: AutomaticPiPEligibility.shouldArm(
+                presentation: presentation, hasSession: session != nil,
+                hasVideoSource: hasVideoSource))
+    }
+
+    func prepareForAutomaticPictureInPicture() {
+        guard presentation == .fullscreen else { return }
+        // Refresh while the scene is resigning active; never call startPictureInPicture
+        // from a background callback. AVKit owns the user-initiated Home transition.
+        refreshPictureInPicture()
+    }
+
+    func startPictureInPicture() {
+        pictureInPictureMessage = nil
+        refreshPictureInPicture()
+        pictureInPictureManager.start()
+    }
+
+    func fullscreenDidAppear() {
+        pictureInPictureManager.fullscreenDidAppear()
+    }
+
+    func close() {
+        pictureInPictureManager.reset()
+        pictureInPictureMessage = nil
+        state.close()
+        startTask?.cancel()
+        startTask = nil
+        session?.stop()
+        session = nil
+        title = nil
+        currentItem = nil
+        currentLiveChannel = nil
+        liveChannels = []
+    }
+}

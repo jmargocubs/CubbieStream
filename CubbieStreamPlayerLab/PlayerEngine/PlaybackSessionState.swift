@@ -1,0 +1,87 @@
+import Foundation
+
+enum PlaybackPresentation: Equatable {
+    case inactive
+    case inline
+    case fullscreen
+    case mini
+    case pictureInPicture
+}
+
+enum AutomaticPiPEligibility {
+    // AVKit decides whether currently playing content actually enters PiP.
+    // This only marks a supported, fullscreen video as the primary focus.
+    static func shouldArm(presentation: PlaybackPresentation, hasSession: Bool,
+                          hasVideoSource: Bool) -> Bool {
+        presentation == .fullscreen && hasSession && hasVideoSource
+    }
+}
+
+struct PlaybackSessionState {
+    private(set) var presentation: PlaybackPresentation = .inactive
+    private(set) var mediaID: String?
+    private(set) var generation = 0
+    private var fullscreenReturnPresentation: PlaybackPresentation = .mini
+
+    // Returns true only when a fresh stream is needed.
+    mutating func begin(mediaID: String, presentation requestedPresentation: PlaybackPresentation = .fullscreen) -> Bool {
+        guard self.mediaID != mediaID || presentation == .inactive else {
+            presentation = requestedPresentation
+            return false
+        }
+        generation += 1
+        self.mediaID = mediaID
+        presentation = requestedPresentation
+        return true
+    }
+
+    mutating func minimize() {
+        guard presentation == .fullscreen || presentation == .inline else { return }
+        presentation = .mini
+    }
+
+    mutating func expand() {
+        guard presentation == .mini || presentation == .pictureInPicture || presentation == .inline else { return }
+        if presentation == .inline || presentation == .mini {
+            fullscreenReturnPresentation = presentation
+        }
+        presentation = .fullscreen
+    }
+
+    mutating func dismissFullscreen() {
+        guard presentation == .fullscreen else { return }
+        presentation = fullscreenReturnPresentation == .inline ? .inline : .mini
+    }
+
+    mutating func returnInline() {
+        guard presentation == .fullscreen || presentation == .mini else { return }
+        presentation = .inline
+    }
+
+    // Reappearing detail views may ask for the same channel again. Do not
+    // steal an active fullscreen or PiP presentation during that refresh.
+    mutating func restoreInlineIfMinimized() {
+        guard presentation == .mini else { return }
+        presentation = .inline
+    }
+
+    mutating func enterPictureInPicture() {
+        guard presentation == .fullscreen || presentation == .mini else { return }
+        presentation = .pictureInPicture
+    }
+
+    mutating func leavePictureInPicture() {
+        guard presentation == .pictureInPicture else { return }
+        presentation = .mini
+    }
+
+    mutating func close() {
+        generation += 1
+        mediaID = nil
+        presentation = .inactive
+    }
+
+    func accepts(generation: Int) -> Bool {
+        generation == self.generation && presentation != .inactive
+    }
+}

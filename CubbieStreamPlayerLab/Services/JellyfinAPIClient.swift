@@ -1,0 +1,285 @@
+import Foundation
+
+enum JellyfinAPIError: LocalizedError {
+    case invalidServerURL
+    case unauthorized
+    case requestFailed(Int)
+    case decodingFailed(endpoint: String, details: String)
+    case invalidResponse(String)
+    case invalidPlayback(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidServerURL: "Enter a valid server URL."
+        case .unauthorized: "Authentication was rejected by the server."
+        case .requestFailed(let status): "The server returned HTTP \(status)."
+        case .decodingFailed(let endpoint, let details): "Could not decode \(endpoint): \(details)"
+        case .invalidResponse(let message), .invalidPlayback(let message): message
+        }
+    }
+}
+
+struct JellyfinAPIClient {
+    var serverURL: URL
+    var accessToken: String?
+    private let session: URLSession
+
+    init(serverURL: URL, accessToken: String? = nil, session: URLSession = .shared) {
+        self.serverURL = serverURL
+        self.accessToken = accessToken
+        self.session = session
+    }
+
+    func serverInfo() async throws -> JellyfinServerInfo {
+        try await request(path: "System/Info")
+    }
+
+    func authenticate(username: String, password: String) async throws -> JellyfinAuthResponse {
+        var request = try makeRequest(path: "Users/AuthenticateByName", method: "POST")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["Username": username, "Pw": password])
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw JellyfinAPIError.decodingFailed(endpoint: "POST /Users/AuthenticateByName", details: "Missing HTTP response.") }
+        guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 401 { throw JellyfinAPIError.unauthorized }
+            throw JellyfinAPIError.requestFailed(http.statusCode)
+        }
+        return try decode(JellyfinAuthResponse.self, from: data, endpoint: "POST /Users/AuthenticateByName")
+    }
+
+    func libraries(userID: String) async throws -> [JellyfinItem] {
+        let response: JellyfinItemsResponse = try await request(path: "Users/\(userID)/Views")
+        return response.items
+    }
+
+    func items(userID: String, parentID: String, limit: Int = 50) async throws -> [JellyfinItem] {
+        let response: JellyfinItemsResponse = try await request(path: "Users/\(userID)/Items?ParentId=\(parentID)&Limit=\(limit)&Recursive=true&SortBy=SortName&IncludeItemTypes=Movie,Series")
+        return response.items
+    }
+
+    func items(userID: String, types: String, startIndex: Int = 0, limit: Int = 50) async throws -> [JellyfinItem] {
+        try await itemPage(userID: userID, types: types, startIndex: startIndex, limit: limit).items
+    }
+
+    func itemPage(userID: String, types: String, startIndex: Int = 0, limit: Int = 50,
+                  sortBy: String = "SortName", sortOrder: String = "Ascending",
+                  genre: String? = nil, isPlayed: Bool? = nil, isFavorite: Bool? = nil,
+                  searchTerm: String? = nil) async throws -> JellyfinItemsPage {
+        var query: [URLQueryItem] = [
+            .init(name: "IncludeItemTypes", value: types),
+            .init(name: "StartIndex", value: String(startIndex)),
+            .init(name: "Limit", value: String(limit)),
+            .init(name: "Recursive", value: "true"),
+            .init(name: "SortBy", value: sortBy),
+            .init(name: "SortOrder", value: sortOrder),
+            .init(name: "Fields", value: "DateCreated,Genres,Overview"),
+            .init(name: "EnableUserData", value: "true")
+        ]
+        if let genre { query.append(.init(name: "Genres", value: genre)) }
+        if let isPlayed { query.append(.init(name: "IsPlayed", value: String(isPlayed))) }
+        if let isFavorite { query.append(.init(name: "IsFavorite", value: String(isFavorite))) }
+        if let searchTerm, !searchTerm.isEmpty { query.append(.init(name: "SearchTerm", value: searchTerm)) }
+        var components = URLComponents(url: serverURL.appendingPathComponent("Users/\(userID)/Items"), resolvingAgainstBaseURL: false)!
+        components.queryItems = query
+        let response: JellyfinItemsResponse = try await request(path: components.url!.absoluteString)
+        return JellyfinItemsPage(items: response.items, totalCount: response.totalRecordCount ?? startIndex + response.items.count)
+    }
+
+    func resumeItems(userID: String, startIndex: Int = 0, limit: Int = 50) async throws -> JellyfinItemsPage {
+        let response: JellyfinItemsResponse = try await request(path: "Users/\(userID)/Items/Resume?IncludeItemTypes=Movie,Episode&StartIndex=\(startIndex)&Limit=\(limit)&Fields=Overview,Genres&EnableUserData=true")
+        return JellyfinItemsPage(items: response.items, totalCount: response.totalRecordCount ?? startIndex + response.items.count)
+    }
+
+    func nextUpItems(userID: String, seriesID: String? = nil, startIndex: Int = 0, limit: Int = 50) async throws -> JellyfinItemsPage {
+        let seriesQuery = seriesID.map { "&SeriesId=\($0)" } ?? ""
+        let response: JellyfinItemsResponse = try await request(path: "Shows/NextUp?UserId=\(userID)\(seriesQuery)&StartIndex=\(startIndex)&Limit=\(limit)&Fields=Overview&EnableUserData=true")
+        return JellyfinItemsPage(items: response.items, totalCount: response.totalRecordCount ?? startIndex + response.items.count)
+    }
+
+    func discoveryPage(_ kind: DiscoveryKind, userID: String, startIndex: Int = 0, limit: Int = 50) async throws -> JellyfinItemsPage {
+        switch kind {
+        case .continueWatching:
+            return try await resumeItems(userID: userID, startIndex: startIndex, limit: limit)
+        case .nextUp:
+            return try await nextUpItems(userID: userID, startIndex: startIndex, limit: limit)
+        case .recentMovies:
+            return try await itemPage(userID: userID, types: "Movie", startIndex: startIndex, limit: limit, sortBy: "DateCreated", sortOrder: "Descending")
+        case .recentEpisodes:
+            return try await itemPage(userID: userID, types: "Episode", startIndex: startIndex, limit: limit, sortBy: "DateCreated", sortOrder: "Descending")
+        case .favorites:
+            return try await itemPage(userID: userID, types: "Movie,Series", startIndex: startIndex, limit: limit, sortBy: "SortName", isFavorite: true)
+        case .unwatched:
+            return try await itemPage(userID: userID, types: "Movie,Series", startIndex: startIndex, limit: limit, sortBy: "DateCreated", sortOrder: "Descending", isPlayed: false)
+        }
+    }
+
+    func genres(userID: String) async throws -> [String] {
+        let response: JellyfinItemsResponse = try await request(path: "Genres?UserId=\(userID)&IncludeItemTypes=Movie&Recursive=true")
+        return response.items.map(\.name)
+    }
+
+    func seasons(seriesID: String, userID: String) async throws -> [JellyfinItem] {
+        let response: JellyfinItemsResponse = try await request(path: "Shows/\(seriesID)/Seasons?UserId=\(userID)")
+        return response.items
+    }
+
+    func episodes(seriesID: String, seasonID: String, userID: String) async throws -> [JellyfinItem] {
+        let response: JellyfinItemsResponse = try await request(path: "Shows/\(seriesID)/Episodes?UserId=\(userID)&SeasonId=\(seasonID)&Limit=100")
+        return response.items
+    }
+
+    func artworkData(url: URL) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.cachePolicy = .returnCacheDataElseLoad
+        request.timeoutInterval = 20
+        request.setValue("CubbieStream/1.0", forHTTPHeaderField: "X-Application")
+        if let accessToken { request.setValue("MediaBrowser Token=\(accessToken)", forHTTPHeaderField: "X-Emby-Authorization") }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw JellyfinAPIError.requestFailed(0) }
+        guard (200..<300).contains(http.statusCode) else { throw JellyfinAPIError.requestFailed(http.statusCode) }
+        guard http.mimeType?.hasPrefix("image/") == true else { throw JellyfinAPIError.invalidResponse("Artwork endpoint returned a non-image response.") }
+        return data
+    }
+
+    func playbackInfo(itemID: String, userID: String) async throws -> JellyfinPlaybackInfo {
+        let profile = JellyfinDeviceProfile.aetherEngine
+        var request = try makeRequest(path: "Items/\(itemID)/PlaybackInfo?UserId=\(userID)", method: "POST")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(JellyfinPlaybackInfoRequest(userID: userID, deviceProfile: profile))
+        let (data, response) = try await session.data(for: request)
+        let endpoint = "POST /Items/\(itemID)/PlaybackInfo"
+        guard let http = response as? HTTPURLResponse else { throw JellyfinAPIError.decodingFailed(endpoint: endpoint, details: "Missing HTTP response.") }
+        guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 401 { throw JellyfinAPIError.unauthorized }
+            throw JellyfinAPIError.requestFailed(http.statusCode)
+        }
+        return try decode(JellyfinPlaybackInfo.self, from: data, endpoint: endpoint)
+    }
+
+    // PlaybackInfo supplies the route and session parameters. Never guess a stream path.
+    func resolvedPlaybackURL(_ path: String) throws -> URL {
+        guard let url = URL(string: path, relativeTo: serverURL)?.absoluteURL,
+              url.scheme == serverURL.scheme, url.host == serverURL.host,
+              url.port == serverURL.port,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { throw JellyfinAPIError.invalidPlayback("Silo returned an invalid or cross-server playback URL.") }
+        // Silo's DirectStreamUrl includes api_key. Aether receives it in a header instead.
+        components.queryItems = (components.queryItems ?? []).filter {
+            !["api_key", "apikey", "access_token"].contains($0.name.lowercased())
+        }
+        guard let resolved = components.url else { throw JellyfinAPIError.invalidPlayback("The server returned an invalid playback URL.") }
+        return resolved
+    }
+
+    var playbackHeaders: [String: String] {
+        guard let accessToken else { return [:] }
+        return ["X-Emby-Authorization": "MediaBrowser Token=\(accessToken)"]
+    }
+
+    func imageURL(itemID: String, tag: String?) -> URL? {
+        var components = URLComponents(url: serverURL.appendingPathComponent("Items/\(itemID)/Images/Primary"), resolvingAgainstBaseURL: false)
+        var queryItems = [URLQueryItem(name: "fillWidth", value: "600")]
+        if let tag { queryItems.append(URLQueryItem(name: "tag", value: tag)) }
+        components?.queryItems = queryItems
+        return components?.url
+    }
+
+    func backdropURL(itemID: String, tag: String) -> URL? {
+        var components = URLComponents(url: serverURL.appendingPathComponent("Items/\(itemID)/Images/Backdrop/0"), resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "fillWidth", value: "1200"), URLQueryItem(name: "tag", value: tag)]
+        return components?.url
+    }
+
+    private func request<T: Decodable>(path: String) async throws -> T {
+        let request = try makeRequest(path: path, method: "GET")
+        let (data, response) = try await session.data(for: request)
+        let endpoint = "GET /\(path.components(separatedBy: "?").first ?? path)"
+        guard let http = response as? HTTPURLResponse else { throw JellyfinAPIError.decodingFailed(endpoint: endpoint, details: "Missing HTTP response.") }
+        guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 401 { throw JellyfinAPIError.unauthorized }
+            throw JellyfinAPIError.requestFailed(http.statusCode)
+        }
+        return try decode(T.self, from: data, endpoint: endpoint)
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, from data: Data, endpoint: String) throws -> T {
+        do { return try JSONDecoder().decode(type, from: data) }
+        catch let error as DecodingError { throw JellyfinAPIError.decodingFailed(endpoint: endpoint, details: error.safeDescription) }
+        catch { throw JellyfinAPIError.decodingFailed(endpoint: endpoint, details: "Invalid JSON response.") }
+    }
+
+    private func makeRequest(path: String, method: String) throws -> URLRequest {
+        guard let url = URL(string: path, relativeTo: serverURL)?.absoluteURL else { throw JellyfinAPIError.invalidServerURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 20
+        request.setValue("CubbieStream/1.0", forHTTPHeaderField: "X-Application")
+        if let accessToken { request.setValue("MediaBrowser Token=\(accessToken)", forHTTPHeaderField: "X-Emby-Authorization") }
+        return request
+    }
+}
+
+struct JellyfinItemsPage {
+    let items: [JellyfinItem]
+    let totalCount: Int
+}
+
+private struct JellyfinItemsResponse: Codable {
+    let items: [JellyfinItem]
+    let totalRecordCount: Int?
+    let startIndex: Int?
+    enum CodingKeys: String, CodingKey { case items = "Items", totalRecordCount = "TotalRecordCount", startIndex = "StartIndex" }
+}
+
+private struct JellyfinPlaybackInfoRequest: Encodable {
+    let userID: String
+    let deviceProfile: JellyfinDeviceProfile
+    enum CodingKeys: String, CodingKey { case userID = "UserId", deviceProfile = "DeviceProfile" }
+}
+
+private struct JellyfinDeviceProfile: Encodable {
+    let directPlayProfiles: [JellyfinDirectPlayProfile]
+    let transcodingProfiles: [JellyfinTranscodingProfile]
+    enum CodingKeys: String, CodingKey { case directPlayProfiles = "DirectPlayProfiles", transcodingProfiles = "TranscodingProfiles" }
+    static let aetherEngine = JellyfinDeviceProfile(
+        directPlayProfiles: [JellyfinDirectPlayProfile(container: "mkv,mp4,m4v,mov,webm,avi,ts,mpegts,asf,wmv,flv", videoCodec: "h264,hevc,h265,av1,vp9,vp8,mpeg2video,mpeg4,vc1", audioCodec: "aac,ac3,eac3,dts,truehd,flac,alac,mp3,mp2,opus,vorbis,pcm")],
+        transcodingProfiles: [JellyfinTranscodingProfile(protocolName: "hls", container: "ts", videoCodec: "h264", audioCodec: "aac")]
+    )
+}
+
+private struct JellyfinDirectPlayProfile: Encodable {
+    let type = "Video"
+    let container: String
+    let videoCodec: String
+    let audioCodec: String
+    enum CodingKeys: String, CodingKey { case type = "Type", container = "Container", videoCodec = "VideoCodec", audioCodec = "AudioCodec" }
+}
+
+private struct JellyfinTranscodingProfile: Encodable {
+    let type = "Video"
+    let context = "Streaming"
+    let protocolName: String
+    let container: String
+    let videoCodec: String
+    let audioCodec: String
+    enum CodingKeys: String, CodingKey { case type = "Type", context = "Context", protocolName = "Protocol", container = "Container", videoCodec = "VideoCodec", audioCodec = "AudioCodec" }
+}
+
+private extension DecodingError {
+    var safeDescription: String {
+        func path(_ codingPath: [any CodingKey]) -> String {
+            codingPath.map { $0.intValue.map(String.init) ?? $0.stringValue }.joined(separator: ".").ifEmpty("<root>")
+        }
+        switch self {
+        case .keyNotFound(let key, let context): return "missing field '\(key.stringValue)' at \(path(context.codingPath))"
+        case .typeMismatch(let type, let context): return "expected \(String(describing: type)) at \(path(context.codingPath))"
+        case .valueNotFound(let type, let context): return "missing value for \(String(describing: type)) at \(path(context.codingPath))"
+        case .dataCorrupted(let context): return "invalid value at \(path(context.codingPath))"
+        @unknown default: return "invalid response structure"
+        }
+    }
+}
+
+private extension String {
+    func ifEmpty(_ fallback: String) -> String { isEmpty ? fallback : self }
+}

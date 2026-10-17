@@ -1,0 +1,295 @@
+import SwiftUI
+import UIKit
+
+struct MediaDetailView: View {
+    let item: MediaItem
+    let service: LibraryService
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(PlaybackCoordinator.self) private var playback
+    @State private var seasons: [MediaItem] = []
+    @State private var episodes: [MediaItem] = []
+    @State private var selectedSeasonID: String?
+    @State private var isLoadingEpisodes = false
+    @State private var isPreparingPlayback = false
+    @State private var detailError: String?
+    @State private var nextEpisode: MediaItem?
+
+    var body: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    hero(width: geometry.size.width, topInset: geometry.safeAreaInsets.top)
+                    VStack(alignment: .leading, spacing: 24) {
+                        synopsis
+                        if item.kind == .series, let next = nextEpisode ?? service.nextUpEpisode(for: item) {
+                            nextEpisodeCard(next)
+                        }
+                        if item.kind == .series { episodeSection }
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.top, 22)
+                    .padding(.bottom, 36)
+                }
+            }
+            .scrollIndicators(.hidden)
+            .ignoresSafeArea(edges: .top)
+            .overlay(alignment: .topLeading) {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 42, height: 42)
+                        .background(.black.opacity(0.55), in: Circle())
+                }
+                .accessibilityLabel("Back")
+                .padding(.leading, 18)
+                .padding(.top, geometry.safeAreaInsets.top + 10)
+            }
+        }
+        .background(Color.black)
+        .toolbar(.hidden, for: .navigationBar)
+        .task(id: item.id) {
+            if item.kind == .series {
+                async let next = service.fetchNextUpEpisode(for: item)
+                await loadSeasons()
+                nextEpisode = try? await next
+            }
+        }
+    }
+
+    private func hero(width: CGFloat, topInset: CGFloat) -> some View {
+        let height = max(470, min(560, width * 1.18)) + topInset
+        return ZStack(alignment: .bottomLeading) {
+            HeroArtworkView(item: item, service: service)
+                .frame(width: width, height: height)
+                .clipped()
+            LinearGradient(
+                stops: [.init(color: .black.opacity(0.06), location: 0),
+                        .init(color: .black.opacity(0.08), location: 0.38),
+                        .init(color: .black.opacity(0.72), location: 0.72),
+                        .init(color: .black, location: 1)],
+                startPoint: .top, endPoint: .bottom
+            )
+            VStack(alignment: .leading, spacing: 12) {
+                Text(item.title)
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .tracking(-0.6)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    if let year = item.year { Text(String(year)) }
+                    if let minutes = item.runtimeMinutes { Text("\(minutes) min") }
+                    if item.kind == .series { Text("TV Series") }
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.white.opacity(0.82))
+                if !item.genres.isEmpty {
+                    Text(item.genres.prefix(3).joined(separator: "  ·  "))
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(2)
+                }
+                if item.kind == .movie || item.kind == .episode || !episodes.isEmpty || nextEpisode != nil || service.nextUpEpisode(for: item) != nil {
+                    Button {
+                        let playable = item.kind == .series
+                            ? (nextEpisode ?? service.nextUpEpisode(for: item) ?? episodes.first(where: { !$0.isPlayed }) ?? episodes[0])
+                            : item
+                        Task { await startPlayback(playable) }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: isPreparingPlayback ? "hourglass" : "play.fill")
+                                .font(.headline.weight(.bold))
+                            Text(isPreparingPlayback ? "Preparing…" : item.kind == .movie ? "Play Movie" : "Play Episode")
+                                .font(.headline.weight(.semibold))
+                        }
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 54)
+                        .background(.white, in: Capsule())
+                    }
+                    .disabled(isPreparingPlayback)
+                    .padding(.top, 8)
+                }
+                if let detailError {
+                    Text(detailError)
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.red.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+                }
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 22)
+            .padding(.bottom, 28)
+        }
+        .frame(width: width, height: height)
+    }
+
+    private var synopsis: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("About").font(.title3.weight(.bold))
+            Text(item.overview?.isEmpty == false ? item.overview! : "No synopsis available.")
+                .font(.body)
+                .foregroundStyle(.white.opacity(0.78))
+                .fixedSize(horizontal: false, vertical: true)
+            if let year = item.year {
+                Text("Released \(year)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.58))
+            }
+        }
+    }
+
+    private func nextEpisodeCard(_ episode: MediaItem) -> some View {
+        Button { Task { await startPlayback(episode) } } label: {
+            HStack(spacing: 14) {
+                ArtworkView(item: episode, service: service)
+                    .frame(width: 112, height: 72).clipped()
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("NEXT EPISODE").font(.caption.bold()).tracking(1).foregroundStyle(.cyan)
+                    Text(episode.title).font(.subheadline.bold()).lineLimit(2)
+                    Text(episode.subtitle).font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "play.fill").foregroundStyle(.white)
+            }
+            .padding(12)
+            .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var episodeSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Episodes").font(.title3.weight(.bold))
+                Spacer()
+                if seasons.count > 1 {
+                    Menu {
+                        ForEach(seasons) { season in
+                            Button(season.title) { Task { await loadEpisodes(for: season) } }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(seasons.first(where: { $0.id == selectedSeasonID })?.title ?? "Season")
+                            Image(systemName: "chevron.down").font(.caption.weight(.bold))
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.white.opacity(0.14), in: Capsule())
+                    }
+                }
+            }
+            if isLoadingEpisodes {
+                ProgressView("Loading episodes…").tint(.white)
+            } else if episodes.isEmpty {
+                Text("No episodes available.").foregroundStyle(.secondary)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(episodes) { episode in
+                            Button { Task { await startPlayback(episode) } } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ArtworkView(item: episode, service: service)
+                                        .frame(width: 220, height: 124)
+                                        .clipped()
+                                    Text(episode.subtitle).font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.6))
+                                    HStack {
+                                        Text(episode.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                                        if episode.isPlayed { Image(systemName: "checkmark.circle.fill").foregroundStyle(.cyan) }
+                                    }
+                                    if let overview = episode.overview, !overview.isEmpty {
+                                        Text(overview)
+                                            .font(.caption)
+                                            .foregroundStyle(.white.opacity(0.65))
+                                            .lineLimit(3)
+                                    }
+                                }
+                                .frame(width: 220, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .contentMargins(.trailing, 22)
+            }
+        }
+    }
+
+    @MainActor private func loadSeasons() async {
+        isLoadingEpisodes = true
+        defer { isLoadingEpisodes = false }
+        do {
+            seasons = try await service.seasons(for: item)
+            if let first = seasons.first { await loadEpisodes(for: first) }
+        } catch { detailError = error.localizedDescription }
+    }
+
+    @MainActor private func loadEpisodes(for season: MediaItem) async {
+        selectedSeasonID = season.id
+        isLoadingEpisodes = true
+        defer { isLoadingEpisodes = false }
+        do { episodes = try await service.episodes(for: item, season: season) }
+        catch { detailError = error.localizedDescription; episodes = [] }
+    }
+
+    @MainActor private func startPlayback(_ playableItem: MediaItem) async {
+        if playback.isCurrent(itemID: playableItem.id) {
+            playback.expand()
+            return
+        }
+        isPreparingPlayback = true
+        detailError = nil
+        defer { isPreparingPlayback = false }
+        do {
+            let source = try await service.playbackSource(for: playableItem)
+            playback.start(source: source, itemID: playableItem.id, title: playableItem.title, item: playableItem)
+        }
+        catch { detailError = error.localizedDescription }
+    }
+}
+
+private struct HeroArtworkView: View {
+    let item: MediaItem
+    let service: LibraryService
+    @State private var image: UIImage?
+    @State private var isPosterFallback = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                LinearGradient(colors: [.indigo.opacity(0.65), .black], startPoint: .top, endPoint: .bottom)
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .blur(radius: isPosterFallback ? 24 : 0)
+                        .scaleEffect(isPosterFallback ? 1.12 : 1)
+                } else {
+                    Image(systemName: item.kind.icon)
+                        .font(.system(size: 70))
+                        .foregroundStyle(.white.opacity(0.3))
+                }
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipped()
+        }
+        .task(id: item.id) {
+            image = nil
+            isPosterFallback = false
+            if let backdropURL = item.backdropURL,
+               let data = await service.artworkData(at: backdropURL),
+               let backdrop = UIImage(data: data) {
+                image = backdrop
+            } else if let data = await service.artworkData(for: item),
+                      let poster = UIImage(data: data) {
+                isPosterFallback = true
+                image = poster
+            }
+        }
+    }
+}

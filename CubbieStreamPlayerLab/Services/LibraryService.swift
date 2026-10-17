@@ -1,0 +1,355 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class LibraryService {
+    var serverURL = URL(string: "https://jellyfin.jmargocubs.us")!
+    private(set) var serverInfo: JellyfinServerInfo?
+    private(set) var libraries: [MediaLibrary] = []
+    private(set) var movies: [MediaItem] = []
+    private(set) var shows: [MediaItem] = []
+    private(set) var movieTotal = 0
+    private(set) var showTotal = 0
+    private(set) var discoveryRows: [DiscoveryRow] = []
+    private(set) var featuredItem: MediaItem?
+    private(set) var nextUpEpisodes: [MediaItem] = []
+    private(set) var availableMovieGenres: [String] = []
+    private(set) var isLoadingMoreMovies = false
+    private(set) var isLoadingMoreShows = false
+    private(set) var user: JellyfinUser?
+    private(set) var isLoading = false
+    private(set) var isAuthenticated = false
+    private(set) var errorMessage: String?
+    private var token: String?
+    private let keychain: any SessionStorage
+    private let httpSession: URLSession
+    private var pendingSessionRestore = false
+    private var sessionGeneration = 0
+    private var movieQueryGeneration = 0
+    private var showQueryGeneration = 0
+    private var discoveryGeneration = 0
+    private var movieQuerySignature = "Title||All"
+    private var showQuerySignature = "Title||All"
+    @ObservationIgnored private let artworkCache = NSCache<NSURL, NSData>()
+    @ObservationIgnored private var artworkTasks: [URL: Task<Data?, Never>] = [:]
+
+    init(keychain: any SessionStorage = KeychainStore(), session: URLSession = .shared) {
+        self.keychain = keychain
+        self.httpSession = session
+        artworkCache.totalCostLimit = 40 * 1024 * 1024
+        if let saved = keychain.read(account: "session"), let session = try? JSONDecoder().decode(Session.self, from: Data(saved.utf8)), let url = URL(string: session.serverURL) {
+            serverURL = url; token = session.token; user = JellyfinUser(id: session.userID, name: session.userName); isAuthenticated = true
+            pendingSessionRestore = true
+        }
+    }
+
+    func restoreSavedSessionIfNeeded() async {
+        guard pendingSessionRestore else { return }
+        pendingSessionRestore = false
+        await refreshLibraries()
+    }
+
+    func login(username: String, password: String) async {
+        guard !isLoading else { return }
+        isLoading = true; errorMessage = nil
+        defer { isLoading = false }
+        do {
+            let response = try await JellyfinAPIClient(serverURL: serverURL, session: httpSession).authenticate(username: username, password: password)
+            sessionGeneration += 1
+            pendingSessionRestore = false
+            token = response.accessToken; user = response.user; isAuthenticated = true
+            let session = Session(serverURL: serverURL.absoluteString, token: response.accessToken, userID: response.user.id, userName: response.user.name)
+            let data = try JSONEncoder().encode(session)
+            try keychain.save(String(decoding: data, as: UTF8.self), account: "session")
+            await loadLibraries(generation: sessionGeneration)
+        } catch { isAuthenticated = false; errorMessage = error.localizedDescription }
+    }
+
+    func logout() {
+        sessionGeneration += 1
+        pendingSessionRestore = false
+        keychain.delete(account: "session")
+        movieQueryGeneration += 1; showQueryGeneration += 1; discoveryGeneration += 1
+        token = nil; user = nil; isAuthenticated = false; serverInfo = nil; libraries = []; movies = []; shows = []
+        movieTotal = 0; showTotal = 0; discoveryRows = []; featuredItem = nil; nextUpEpisodes = []; availableMovieGenres = []
+        artworkTasks.values.forEach { $0.cancel() }
+        artworkTasks.removeAll()
+        artworkCache.removeAllObjects()
+    }
+
+    func artworkData(for item: MediaItem) async -> Data? {
+        guard let imageURL = item.imageURL else { return nil }
+        return await artworkData(at: imageURL)
+    }
+
+    func artworkData(at url: URL) async -> Data? {
+        if let cached = artworkCache.object(forKey: url as NSURL) { return cached as Data }
+        if let task = artworkTasks[url] { return await task.value }
+        let client = makeClient()
+        let generation = sessionGeneration
+        let task = Task<Data?, Never> { try? await client.artworkData(url: url) }
+        artworkTasks[url] = task
+        let data = await task.value
+        guard generation == sessionGeneration else { return nil }
+        artworkTasks[url] = nil
+        if let data { artworkCache.setObject(data as NSData, forKey: url as NSURL, cost: data.count) }
+        return data
+    }
+
+    func seasons(for series: MediaItem) async throws -> [MediaItem] {
+        guard let user, token != nil else { throw JellyfinAPIError.unauthorized }
+        let client = makeClient()
+        return try await client.seasons(seriesID: series.id, userID: user.id).map { season in
+            MediaItem(id: season.id, title: season.name, subtitle: season.indexNumber.map { "Season \($0)" } ?? "Season", kind: .series, imageURL: client.imageURL(itemID: season.id, tag: season.imageTags?["Primary"]), accent: "orange")
+        }
+    }
+
+    func episodes(for series: MediaItem, season: MediaItem) async throws -> [MediaItem] {
+        guard let user, token != nil else { throw JellyfinAPIError.unauthorized }
+        let client = makeClient()
+        return try await client.episodes(seriesID: series.id, seasonID: season.id, userID: user.id).map { episode in
+            mediaItem(from: episode, client: client)
+        }
+    }
+
+    func playbackSource(for item: MediaItem) async throws -> PlaybackSource {
+        guard let user, token != nil else { throw JellyfinAPIError.unauthorized }
+        let client = makeClient()
+        let result = try await client.playbackInfo(itemID: item.id, userID: user.id)
+        return try PlaybackSource.select(from: result, client: client)
+    }
+
+    func nextUpEpisode(for series: MediaItem) -> MediaItem? {
+        nextUpEpisodes.first(where: { $0.seriesID == series.id })
+    }
+
+    func fetchNextUpEpisode(for series: MediaItem) async throws -> MediaItem? {
+        guard let user, token != nil else { throw JellyfinAPIError.unauthorized }
+        let client = makeClient()
+        let page = try await client.nextUpItems(userID: user.id, seriesID: series.id, limit: 1)
+        return page.items.first.map { mediaItem(from: $0, client: client) }
+    }
+
+    func nextEpisode(after episode: MediaItem) async -> MediaItem? {
+        guard episode.kind == .episode, let seriesID = episode.seriesID else { return nil }
+        if let next = nextUpEpisodes.first(where: { $0.seriesID == seriesID && $0.id != episode.id }) {
+            return next
+        }
+        if let next = try? await fetchNextUpEpisode(for: episode) {
+            if next.id != episode.id { return next }
+        }
+        guard let user, token != nil else { return nil }
+        let client = makeClient()
+        if let seasonNum = episode.seasonNumber, let epNum = episode.episodeNumber {
+            if let seasons = try? await client.seasons(seriesID: seriesID, userID: user.id) {
+                if let seasonItem = seasons.first(where: { $0.indexNumber == seasonNum }) {
+                    if let eps = try? await client.episodes(seriesID: seriesID, seasonID: seasonItem.id, userID: user.id) {
+                        let sortedEps = eps.sorted(by: { ($0.indexNumber ?? 0) < ($1.indexNumber ?? 0) })
+                        if let nextInSeason = sortedEps.first(where: { ($0.indexNumber ?? 0) > epNum }) {
+                            return mediaItem(from: nextInSeason, client: client)
+                        }
+                    }
+                }
+                if let nextSeasonItem = seasons.first(where: { ($0.indexNumber ?? 0) > seasonNum }) {
+                    if let eps = try? await client.episodes(seriesID: seriesID, seasonID: nextSeasonItem.id, userID: user.id) {
+                        let sortedEps = eps.sorted(by: { ($0.indexNumber ?? 0) < ($1.indexNumber ?? 0) })
+                        if let firstInNext = sortedEps.first {
+                            return mediaItem(from: firstInNext, client: client)
+                        }
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    func refreshLibraries() async {
+        guard isAuthenticated, !isLoading else { return }
+        isLoading = true; errorMessage = nil
+        defer { isLoading = false }
+        await loadLibraries(generation: sessionGeneration)
+    }
+
+    private func loadLibraries(generation: Int) async {
+        guard let user else { return }
+        do {
+            let client = makeClient()
+            let info = try await client.serverInfo()
+            let views = try await client.libraries(userID: user.id)
+            let loadedMovies = try await client.itemPage(userID: user.id, types: "Movie")
+            let loadedShows = try await client.itemPage(userID: user.id, types: "Series")
+            guard generation == sessionGeneration else { return }
+            serverInfo = info
+            libraries = views.map { MediaLibrary(id: $0.id, name: $0.name, collectionType: $0.collectionType, itemCount: nil) }
+            movieQueryGeneration += 1; showQueryGeneration += 1
+            isLoadingMoreMovies = false; isLoadingMoreShows = false
+            movies = loadedMovies.items.map { mediaItem(from: $0, client: client) }
+            shows = loadedShows.items.map { mediaItem(from: $0, client: client) }
+            movieTotal = loadedMovies.totalCount
+            showTotal = loadedShows.totalCount
+            movieQuerySignature = "Title||All"
+            showQuerySignature = "Title||All"
+            await loadDiscoveryRows(generation: generation)
+        } catch {
+            guard generation == sessionGeneration else { return }
+            if case JellyfinAPIError.unauthorized = error {
+                logout()
+                errorMessage = "Your Silo session expired. Sign in again."
+            } else {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func loadLibraryPage(kind: MediaKind, sort: LibrarySort, genre: String?,
+                         watchFilter: LibraryWatchFilter, reset: Bool) async {
+        guard let user, token != nil, kind == .movie || kind == .series else { return }
+        let signature = "\(sort.rawValue)|\(genre ?? "")|\(watchFilter.rawValue)"
+        let isMovie = kind == .movie
+        if reset {
+            if isMovie, signature == movieQuerySignature, !movies.isEmpty { return }
+            if !isMovie, signature == showQuerySignature, !shows.isEmpty { return }
+            if isMovie {
+                movieQueryGeneration += 1; movies = []; movieTotal = 0
+                movieQuerySignature = signature; isLoadingMoreMovies = false
+            } else {
+                showQueryGeneration += 1; shows = []; showTotal = 0
+                showQuerySignature = signature; isLoadingMoreShows = false
+            }
+        }
+        if isMovie {
+            guard !isLoadingMoreMovies, movies.count < movieTotal || reset else { return }
+            isLoadingMoreMovies = true
+        } else {
+            guard !isLoadingMoreShows, shows.count < showTotal || reset else { return }
+            isLoadingMoreShows = true
+        }
+        let queryGeneration = isMovie ? movieQueryGeneration : showQueryGeneration
+        let session = sessionGeneration
+        let start = isMovie ? movies.count : shows.count
+        defer {
+            if isMovie, queryGeneration == movieQueryGeneration { isLoadingMoreMovies = false }
+            if !isMovie, queryGeneration == showQueryGeneration { isLoadingMoreShows = false }
+        }
+        do {
+            let client = makeClient()
+            let page = try await client.itemPage(userID: user.id, types: isMovie ? "Movie" : "Series",
+                                                 startIndex: start, sortBy: sort.serverKey,
+                                                 sortOrder: sort.serverOrder, genre: genre,
+                                                 isPlayed: watchFilter.isPlayed)
+            guard session == sessionGeneration,
+                  queryGeneration == (isMovie ? movieQueryGeneration : showQueryGeneration) else { return }
+            let mapped = page.items.map { mediaItem(from: $0, client: client) }
+            if isMovie { movies += mapped; movieTotal = page.totalCount }
+            else { shows += mapped; showTotal = page.totalCount }
+        } catch {
+            guard session == sessionGeneration else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func search(query: String, startIndex: Int = 0) async throws -> MediaSearchPage {
+        guard let user, token != nil else { throw JellyfinAPIError.unauthorized }
+        let client = makeClient()
+        let page = try await client.itemPage(userID: user.id, types: "Movie,Series",
+                                             startIndex: startIndex, searchTerm: query)
+        return MediaSearchPage(items: page.items.map { mediaItem(from: $0, client: client) },
+                               totalCount: page.totalCount)
+    }
+
+    private func loadDiscoveryRows(generation: Int) async {
+        guard let user, token != nil else { return }
+        let client = makeClient()
+        discoveryGeneration += 1
+        let requestGeneration = discoveryGeneration
+        var pages: [DiscoveryKind: JellyfinItemsPage] = [:]
+        await withTaskGroup(of: (DiscoveryKind, JellyfinItemsPage?).self) { group in
+            for kind in DiscoveryKind.allCases {
+                group.addTask { (kind, try? await client.discoveryPage(kind, userID: user.id)) }
+            }
+            for await (kind, page) in group {
+                if let page { pages[kind] = page }
+            }
+        }
+        guard generation == sessionGeneration, requestGeneration == discoveryGeneration else { return }
+        var seen = Set<String>()
+        featuredItem = nil
+        nextUpEpisodes = pages[.nextUp]?.items.map { mediaItem(from: $0, client: client) } ?? []
+        if let featured = pages[.recentMovies]?.items.first ?? pages[.recentEpisodes]?.items.first {
+            featuredItem = mediaItem(from: featured, client: client)
+            seen.insert(featured.id)
+        }
+        discoveryRows = DiscoveryKind.allCases.compactMap { kind in
+            guard let page = pages[kind] else { return nil }
+            let items = page.items.map { mediaItem(from: $0, client: client) }
+                .filter { seen.insert($0.id).inserted }
+            guard !items.isEmpty else { return nil }
+            return DiscoveryRow(kind: kind, items: items,
+                                hasMore: page.items.count < page.totalCount,
+                                nextStartIndex: page.items.count)
+        }
+        let genres = try? await client.genres(userID: user.id)
+        guard generation == sessionGeneration else { return }
+        availableMovieGenres = genres?.sorted() ?? Array(Set(movies.flatMap(\.genres))).sorted()
+    }
+
+    func loadMoreDiscovery(_ kind: DiscoveryKind) async {
+        guard let index = discoveryRows.firstIndex(where: { $0.kind == kind }),
+              discoveryRows[index].hasMore, !discoveryRows[index].isLoadingMore,
+              let user, token != nil else { return }
+        discoveryRows[index].isLoadingMore = true
+        let start = discoveryRows[index].nextStartIndex
+        let session = sessionGeneration
+        let generation = discoveryGeneration
+        let client = makeClient()
+        defer {
+            if generation == discoveryGeneration,
+               let index = discoveryRows.firstIndex(where: { $0.kind == kind }) {
+                discoveryRows[index].isLoadingMore = false
+            }
+        }
+        guard let page = try? await client.discoveryPage(kind, userID: user.id, startIndex: start),
+              session == sessionGeneration, generation == discoveryGeneration,
+              let currentIndex = discoveryRows.firstIndex(where: { $0.kind == kind }) else { return }
+        var seen = Set(discoveryRows.flatMap(\.items).map(\.id))
+        let newItems = page.items.map { mediaItem(from: $0, client: client) }
+            .filter { seen.insert($0.id).inserted }
+        discoveryRows[currentIndex].items += newItems
+        discoveryRows[currentIndex].nextStartIndex += page.items.count
+        discoveryRows[currentIndex].hasMore = page.items.count > 0 &&
+            discoveryRows[currentIndex].nextStartIndex < page.totalCount
+    }
+
+    private func makeClient() -> JellyfinAPIClient {
+        JellyfinAPIClient(serverURL: serverURL, accessToken: token, session: httpSession)
+    }
+
+    private func mediaItem(from item: JellyfinItem, client: JellyfinAPIClient) -> MediaItem {
+        let kind: MediaKind = item.type == "Episode" ? .episode : item.type == "Movie" ? .movie : .series
+        let year = item.premiereDate.flatMap { Int($0.prefix(4)) }
+        let minutes = item.runTimeTicks.map { Int($0 / 600_000_000) }
+        let subtitle: String
+        if kind == .episode {
+            let episode = item.indexNumber.map { "E\($0)" } ?? "Episode"
+            let season = item.parentIndexNumber.map { "S\($0)" } ?? ""
+            subtitle = [item.seriesName, season + episode].compactMap { $0 }.joined(separator: " · ")
+        } else {
+            subtitle = [year.map(String.init), minutes.map { "\($0)m" }].compactMap { $0 }.joined(separator: " · ")
+        }
+        let tag = item.imageTags?["Primary"] ?? item.imageTags?["Thumb"]
+        let backdrop = item.backdropImageTags?.first.flatMap { client.backdropURL(itemID: item.id, tag: $0) }
+        return MediaItem(id: item.id, title: item.name, subtitle: subtitle, kind: kind,
+                         imageURL: client.imageURL(itemID: item.id, tag: tag), backdropURL: backdrop,
+                         accent: kind == .movie ? "purple" : "orange", overview: item.overview,
+                         year: year, genres: item.genres ?? [], runtimeMinutes: minutes,
+                         dateCreated: item.dateCreated, rating: item.communityRating,
+                         isPlayed: item.userData?.played ?? false, isFavorite: item.userData?.isFavorite ?? false,
+                         resumePositionTicks: item.userData?.playbackPositionTicks ?? 0,
+                         seriesName: item.seriesName, seriesID: item.seriesID,
+                         seasonNumber: item.parentIndexNumber, episodeNumber: item.indexNumber,
+                         unplayedItemCount: item.userData?.unplayedItemCount)
+    }
+
+    private struct Session: Codable { let serverURL: String; let token: String; let userID: String; let userName: String }
+}

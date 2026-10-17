@@ -21,6 +21,12 @@ struct PlaybackSurfaceTests {
         state.minimize()
         precondition(VideoSurfacePolicy.mount(for: state.presentation) == .mini)
         state.expand()
+        precondition(state.presentation == .fullscreen && state.generation == firstGeneration,
+                     "Expanding the mini player restores fullscreen without restarting playback")
+        state.dismissFullscreen()
+        precondition(state.presentation == .mini && state.generation == firstGeneration,
+                     "Dismissing fullscreen returns to the same mini session")
+        state.expand()
         state.enterPictureInPicture()
         precondition(VideoSurfacePolicy.mount(for: state.presentation) == .pictureInPictureHost)
         precondition(!VideoSurfacePolicy.mounts(.fullscreen, presentation: state.presentation))
@@ -61,7 +67,22 @@ struct PlaybackSurfaceTests {
         precondition(clamped.minY >= 59 + MiniPlayerLayout.margin)
         precondition(clamped.maxY <= screen.height - 34 - MiniPlayerLayout.tabBarHeight - MiniPlayerLayout.margin)
         precondition(!MiniPlayerInteraction.isDrag(translation: CGSize(width: 7, height: 7)))
+        precondition(MiniPlayerInteraction.isDrag(translation: CGSize(width: 8, height: 0)),
+                     "The video drag starts at the deliberate movement threshold")
         precondition(MiniPlayerInteraction.isDrag(translation: CGSize(width: 0, height: 9)))
+        let landscape = CGSize(width: 932, height: 430)
+        let landscapeResting = MiniPlayerLayout.frame(container: landscape, topSafeArea: 0,
+                                                      bottomSafeArea: 21, leadingSafeArea: 59,
+                                                      trailingSafeArea: 59, center: nil)
+        let landscapeDrag = MiniPlayerLayout.clampedCenter(
+            CGPoint(x: landscapeResting.midX - 2_000, y: landscapeResting.midY + 2_000),
+            container: landscape, topSafeArea: 0, bottomSafeArea: 21,
+            leadingSafeArea: 59, trailingSafeArea: 59)
+        let landscapeMoved = MiniPlayerLayout.frame(container: landscape, topSafeArea: 0,
+                                                    bottomSafeArea: 21, leadingSafeArea: 59,
+                                                    trailingSafeArea: 59, center: landscapeDrag)
+        precondition(landscapeMoved.minX >= 59 + MiniPlayerLayout.margin)
+        precondition(landscapeMoved.maxY <= landscape.height - 21 - MiniPlayerLayout.tabBarHeight - MiniPlayerLayout.margin)
 
         precondition(PlaybackLoadingPolicy.showSpinner(
             isBuffering: true, elapsed: 1, currentTime: 0, audioOnlyBackend: false))

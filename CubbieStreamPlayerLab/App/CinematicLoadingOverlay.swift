@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// CubbieStream-branded loading surface for the player. It is a pure overlay
+/// Kyro-branded loading surface for the player. It is a pure overlay
 /// above the single Aether surface — never a second video surface — and it is
 /// driven by `PlaybackLoadingPolicy.LoadingPresentation`, so what it shows is
 /// always in step with real playback readiness rather than a fixed delay.
@@ -26,6 +26,7 @@ struct CinematicLoadingOverlay: View {
     @State private var artwork: UIImage?
     @State private var isLoaded = false
     @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(style: Style, item: MediaItem? = nil, service: LibraryService? = nil) {
         self.style = style
@@ -57,7 +58,7 @@ struct CinematicLoadingOverlay: View {
             isLoaded = true
         }
         .onAppear {
-            guard !pulse else { return }
+            guard !reduceMotion, !pulse else { return }
             withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
                 pulse = true
             }
@@ -125,7 +126,7 @@ struct CinematicLoadingOverlay: View {
 
     private var wordmark: some View {
         VStack(spacing: 10) {
-            Text("CUBBIESTREAM")
+            Text("KYRO")
                 .font(.system(size: 19, weight: .heavy, design: .rounded))
                 .tracking(7)
                 .foregroundStyle(.white)

@@ -5,9 +5,13 @@ import OSLog
 private let iptvSearchSignposter = OSSignposter(subsystem: "com.cubbiestream.app", category: "IPTVSearch")
 
 private enum IPTVPalette {
-    static let background = Color(red: 0.035, green: 0.055, blue: 0.09)
-    static let surface = Color(red: 0.09, green: 0.12, blue: 0.18)
-    static let accent = Color(red: 0.48, green: 0.84, blue: 1)
+    static let background = KyroTheme.background
+    static let surface = KyroTheme.surface
+    static let accent = KyroTheme.accent
+    static let highlight = KyroTheme.highlight
+    static let textPrimary = KyroTheme.textPrimary
+    static let textSecondary = KyroTheme.textSecondary
+    static let burgundy = KyroTheme.burgundy
 }
 
 struct LiveTVView: View {
@@ -82,11 +86,11 @@ struct LiveTVView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("LIVE TV").font(.caption.bold()).tracking(3).foregroundStyle(IPTVPalette.accent)
+                    Text("LIVE TV").font(.caption.bold()).tracking(3).foregroundStyle(IPTVPalette.highlight)
                     Text("What’s on now").font(.largeTitle.bold())
                     if let provider = service.providers.first(where: { $0.id == service.selectedProviderID }) {
                         Text("\(provider.name) · \(provider.channelCount) channels")
-                            .font(.subheadline).foregroundStyle(.white.opacity(0.58))
+                            .font(.subheadline).foregroundStyle(IPTVPalette.textSecondary)
                     }
                 }
                 Spacer()
@@ -123,12 +127,12 @@ struct LiveTVView: View {
     private var emptyProviderState: some View {
         VStack(spacing: 16) {
             Image(systemName: "antenna.radiowaves.left.and.right")
-                .font(.system(size: 46)).foregroundStyle(IPTVPalette.accent)
+                .font(.system(size: 46)).foregroundStyle(IPTVPalette.highlight)
             Text("Add an IPTV provider").font(.title2.bold())
             Text("Import an M3U playlist or connect an Xtream Codes provider to browse live channels.")
-                .font(.subheadline).foregroundStyle(.white.opacity(0.62)).multilineTextAlignment(.center)
+                .font(.subheadline).foregroundStyle(IPTVPalette.textSecondary).multilineTextAlignment(.center)
             Button("Add Provider") { showAddProvider = true }
-                .buttonStyle(.borderedProminent).tint(IPTVPalette.accent).foregroundStyle(.black)
+                .buttonStyle(.borderedProminent).tint(IPTVPalette.accent).foregroundStyle(IPTVPalette.textPrimary)
         }
         .padding(28).frame(maxWidth: .infinity)
         .background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 24))
@@ -137,7 +141,7 @@ struct LiveTVView: View {
 
     private var searchField: some View {
         HStack(spacing: 12) {
-            Image(systemName: "magnifyingglass").foregroundStyle(IPTVPalette.accent)
+            Image(systemName: "magnifyingglass").foregroundStyle(IPTVPalette.highlight)
             TextField("Search channels", text: $query)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
             if !query.isEmpty {
@@ -164,7 +168,7 @@ struct LiveTVView: View {
                             IPTVChannelListRow(service: service, channel: result.channel)
                             if result.categoryMatch {
                                 Text("Category match · \(result.channel.category)")
-                                    .font(.caption2.weight(.semibold)).foregroundStyle(IPTVPalette.accent)
+                                    .font(.caption2.weight(.semibold)).foregroundStyle(IPTVPalette.highlight)
                             }
                         }
                     }
@@ -208,15 +212,15 @@ struct LiveTVView: View {
                     } label: {
                         HStack(spacing: 14) {
                             Image(systemName: "rectangle.stack.fill")
-                                .foregroundStyle(IPTVPalette.accent)
+                                .foregroundStyle(IPTVPalette.highlight)
                                 .frame(width: 42, height: 42)
-                                .background(IPTVPalette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                                .background(IPTVPalette.highlight.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(category.name).font(.headline).foregroundStyle(.white)
-                                Text("\(category.channelCount) channels").font(.caption).foregroundStyle(.white.opacity(0.55))
+                                Text(category.name).font(.headline).foregroundStyle(IPTVPalette.textPrimary)
+                                Text("\(category.channelCount) channels").font(.caption).foregroundStyle(IPTVPalette.textSecondary)
                             }
                             Spacer()
-                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.white.opacity(0.35))
+                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(IPTVPalette.textSecondary)
                         }
                         .padding(14).background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 17))
                     }.buttonStyle(.plain)
@@ -236,14 +240,14 @@ private struct IPTVSetupProgressView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Connected to \(progress.providerName)").font(.headline)
                     Text(progress.canExplore ? "Your channels are ready while the rest continues loading." : "Preparing your IPTV library…")
-                        .font(.caption).foregroundStyle(.white.opacity(0.62))
+                        .font(.caption).foregroundStyle(IPTVPalette.textSecondary)
                 }
                 Spacer()
                 if progress.canExplore {
                     Button("Explore now", action: explore)
                         .font(.caption.weight(.bold))
                         .buttonStyle(.borderedProminent).tint(IPTVPalette.accent)
-                        .foregroundStyle(.black)
+                        .foregroundStyle(IPTVPalette.textPrimary)
                 }
             }
             stage("TV Channels", state: progress.channels, count: progress.channelCount, message: progress.channelsMessage)
@@ -260,22 +264,22 @@ private struct IPTVSetupProgressView: View {
         HStack(spacing: 10) {
             Group {
                 switch state {
-                case .waiting: Image(systemName: "clock").foregroundStyle(.secondary)
+                case .waiting: Image(systemName: "clock").foregroundStyle(IPTVPalette.textSecondary)
                 case .loading: ProgressView().controlSize(.small)
                 case .ready: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                 case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(.orange)
-                case .unavailable: Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
+                case .unavailable: Image(systemName: "minus.circle.fill").foregroundStyle(IPTVPalette.textSecondary)
                 }
             }.frame(width: 20)
             Text(title).font(.subheadline.weight(.semibold))
             Spacer()
             if let count {
-                Text("\(count)").font(.subheadline.monospacedDigit()).foregroundStyle(.white.opacity(0.72))
+                Text("\(count)").font(.subheadline.monospacedDigit()).foregroundStyle(IPTVPalette.textSecondary)
             } else if state == .loading || state == .waiting {
                 Text(state == .waiting ? "Waiting" : "Loading")
-                    .font(.caption).foregroundStyle(.white.opacity(0.56))
+                    .font(.caption).foregroundStyle(IPTVPalette.textSecondary)
             } else if let message {
-                Text(message).font(.caption).foregroundStyle(.white.opacity(0.56)).lineLimit(1)
+                Text(message).font(.caption).foregroundStyle(IPTVPalette.textSecondary).lineLimit(1)
             }
         }
     }
@@ -310,7 +314,7 @@ private struct IPTVChannelCard: View {
             IPTVChannelLogo(channel: channel).frame(width: 150, height: 92)
             Text(channel.name).font(.subheadline.weight(.semibold)).lineLimit(1)
             Text(service.currentProgram(for: channel)?.title ?? channel.category)
-                .font(.caption).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                .font(.caption).foregroundStyle(IPTVPalette.textSecondary).lineLimit(1)
         }.frame(width: 150, alignment: .leading)
     }
 }
@@ -322,13 +326,13 @@ private struct IPTVChannelListRow: View {
         HStack(spacing: 13) {
             IPTVChannelLogo(channel: channel).frame(width: 76, height: 50)
             VStack(alignment: .leading, spacing: 4) {
-                Text(channel.name).font(.headline).foregroundStyle(.white).lineLimit(1)
+                Text(channel.name).font(.headline).foregroundStyle(IPTVPalette.textPrimary).lineLimit(1)
                 Text(service.currentProgram(for: channel)?.title ?? "Guide unavailable")
-                    .font(.caption).foregroundStyle(.white.opacity(0.58)).lineLimit(1)
+                    .font(.caption).foregroundStyle(IPTVPalette.textSecondary).lineLimit(1)
             }
             Spacer()
-            if service.isFavorite(channel) { Image(systemName: "star.fill").foregroundStyle(.yellow) }
-            Image(systemName: "play.fill").font(.caption).foregroundStyle(IPTVPalette.accent)
+            if service.isFavorite(channel) { Image(systemName: "star.fill").foregroundStyle(IPTVPalette.highlight) }
+            Image(systemName: "play.fill").font(.caption).foregroundStyle(IPTVPalette.highlight)
         }
         .padding(12).background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 15))
     }
@@ -343,7 +347,7 @@ private struct IPTVChannelLogo: View {
                 AsyncImage(url: url) { image in image.resizable().scaledToFit().padding(9) }
                     placeholder: { ProgressView().controlSize(.small) }
             } else {
-                Image(systemName: "tv.fill").font(.title2).foregroundStyle(IPTVPalette.accent)
+                Image(systemName: "tv.fill").font(.title2).foregroundStyle(IPTVPalette.highlight)
             }
         }.clipShape(RoundedRectangle(cornerRadius: 13))
     }
@@ -447,10 +451,10 @@ struct IPTVChannelDetailView: View {
             Button { playback.close() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(IPTVPalette.textPrimary)
                     .frame(width: 40, height: 40)
                     .background(.black.opacity(0.62), in: Circle())
-                    .overlay(Circle().stroke(.white.opacity(0.18), lineWidth: 1))
+                    .overlay(Circle().stroke(IPTVPalette.textSecondary.opacity(0.18), lineWidth: 1))
             }
             .accessibilityLabel("Close player")
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -469,12 +473,12 @@ struct IPTVChannelDetailView: View {
                 IPTVChannelLogo(channel: activeChannel).frame(width: 64, height: 44)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(activeChannel.name).font(.title2.bold())
-                    Text(activeChannel.category).font(.caption).foregroundStyle(.white.opacity(0.55))
+                    Text(activeChannel.category).font(.caption).foregroundStyle(IPTVPalette.textSecondary)
                 }
                 Spacer()
                 Button { service.toggleFavorite(activeChannel) } label: {
                     Image(systemName: service.isFavorite(activeChannel) ? "star.fill" : "star")
-                        .font(.title3).foregroundStyle(service.isFavorite(activeChannel) ? .yellow : .white)
+                        .font(.title3).foregroundStyle(service.isFavorite(activeChannel) ? IPTVPalette.highlight : IPTVPalette.textPrimary)
                         .frame(width: 44, height: 44).background(IPTVPalette.surface, in: Circle())
                 }.accessibilityLabel("Favorite channel")
             }
@@ -484,18 +488,18 @@ struct IPTVChannelDetailView: View {
                 Text(current?.title ?? "Live programming").font(.headline).lineLimit(2)
             }
             if let current {
-                ProgressView(value: progress(current)).tint(IPTVPalette.accent)
+                ProgressView(value: progress(current)).tint(IPTVPalette.highlight)
                 HStack {
                     Text(time(current.startDate))
                     Spacer()
                     Text(time(current.endDate))
-                }.font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.5))
+                }.font(.caption2.monospacedDigit()).foregroundStyle(IPTVPalette.textSecondary)
                 if let synopsis = current.synopsis {
-                    Text(synopsis).font(.subheadline).foregroundStyle(.white.opacity(0.68)).lineLimit(4)
+                    Text(synopsis).font(.subheadline).foregroundStyle(IPTVPalette.textSecondary).lineLimit(4)
                 }
             } else {
                 Text("Program information is unavailable for this channel.")
-                    .font(.subheadline).foregroundStyle(.white.opacity(0.6))
+                    .font(.subheadline).foregroundStyle(IPTVPalette.textSecondary)
             }
         }.padding(20)
     }
@@ -514,7 +518,7 @@ struct IPTVChannelDetailView: View {
                     Image(systemName: "calendar.badge.exclamationmark").font(.title)
                     Text("No guide data available").font(.headline)
                     Text("You can still watch this channel live. Add or refresh an XMLTV guide from provider settings.")
-                        .font(.caption).foregroundStyle(.white.opacity(0.58)).multilineTextAlignment(.center)
+                        .font(.caption).foregroundStyle(IPTVPalette.textSecondary).multilineTextAlignment(.center)
                 }.frame(maxWidth: .infinity).padding(30)
                     .background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 18))
             } else {
@@ -526,7 +530,7 @@ struct IPTVChannelDetailView: View {
 
     @ViewBuilder private func scheduleGroup(_ title: String, items: [EPGProgram]) -> some View {
         if !items.isEmpty {
-            Text(title.uppercased()).font(.caption.bold()).tracking(1.3).foregroundStyle(IPTVPalette.accent)
+            Text(title.uppercased()).font(.caption.bold()).tracking(1.3).foregroundStyle(IPTVPalette.highlight)
                 .padding(.top, 8)
             ForEach(items) { program in
                 Button {
@@ -535,7 +539,7 @@ struct IPTVChannelDetailView: View {
                     HStack(alignment: .top, spacing: 14) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(time(program.startDate)).font(.subheadline.monospacedDigit().weight(.semibold))
-                            Text(time(program.endDate)).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.45))
+                            Text(time(program.endDate)).font(.caption.monospacedDigit()).foregroundStyle(IPTVPalette.textSecondary)
                         }.frame(width: 66, alignment: .leading)
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
@@ -545,15 +549,15 @@ struct IPTVChannelDetailView: View {
                                 }
                             }
                             if let synopsis = program.synopsis {
-                                Text(synopsis).font(.caption).foregroundStyle(.white.opacity(0.55)).lineLimit(2)
+                                Text(synopsis).font(.caption).foregroundStyle(IPTVPalette.textSecondary).lineLimit(2)
                             } else if program.startDate > now {
                                 Text("Starts \(program.startDate.formatted(.relative(presentation: .named)))")
-                                    .font(.caption).foregroundStyle(.white.opacity(0.45))
+                                    .font(.caption).foregroundStyle(IPTVPalette.textSecondary)
                             }
                         }
                         Spacer(minLength: 0)
                         if program.isCurrent(at: now) {
-                            Image(systemName: "play.circle.fill").foregroundStyle(IPTVPalette.accent)
+                            Image(systemName: "play.circle.fill").foregroundStyle(IPTVPalette.highlight)
                         }
                     }.padding(13).background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 15))
                 }.buttonStyle(.plain)
@@ -618,12 +622,12 @@ private struct IPTVProviderManagerView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(provider.name).font(.headline)
                                     Text("\(provider.kind.rawValue) · \(provider.channelCount) channels")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .font(.caption).foregroundStyle(IPTVPalette.textSecondary)
                                 }
                                 Spacer()
                                 if service.isLoading && provider.id == service.selectedProviderID { ProgressView() }
                                 Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.bold)).foregroundStyle(.tertiary)
+                                    .font(.caption.weight(.bold)).foregroundStyle(IPTVPalette.textSecondary)
                             }
                         }
                         .buttonStyle(.plain)

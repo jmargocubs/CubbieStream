@@ -2,7 +2,7 @@
 
 CubbieStream is a native SwiftUI media app for iOS 18 and newer. Open
 `CubbieStreamPlayerLab.xcodeproj` and use the `CubbieStreamPlayerLab` scheme.
-The display name is CubbieStream and the bundle identifier is
+The provisional display name is Kyro and the bundle identifier is
 `com.cubbiestream.app`. Target the iPhone 16 Plus or another compatible iPhone.
 
 ## Architecture

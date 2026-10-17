@@ -40,16 +40,16 @@ struct MediaDetailView: View {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.left")
                         .font(.headline.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(KyroTheme.textPrimary)
                         .frame(width: 42, height: 42)
-                        .background(.black.opacity(0.55), in: Circle())
+                        .background(KyroTheme.background.opacity(0.55), in: Circle())
                 }
                 .accessibilityLabel("Back")
                 .padding(.leading, 18)
                 .padding(.top, geometry.safeAreaInsets.top + 10)
             }
         }
-        .background(Color.black)
+        .background(KyroTheme.background)
         .toolbar(.hidden, for: .navigationBar)
         .task(id: item.id) {
             if item.kind == .series {
@@ -67,10 +67,10 @@ struct MediaDetailView: View {
                 .frame(width: width, height: height)
                 .clipped()
             LinearGradient(
-                stops: [.init(color: .black.opacity(0.06), location: 0),
-                        .init(color: .black.opacity(0.08), location: 0.38),
-                        .init(color: .black.opacity(0.72), location: 0.72),
-                        .init(color: .black, location: 1)],
+                stops: [.init(color: KyroTheme.background.opacity(0.06), location: 0),
+                        .init(color: KyroTheme.background.opacity(0.08), location: 0.38),
+                        .init(color: KyroTheme.background.opacity(0.72), location: 0.72),
+                        .init(color: KyroTheme.background, location: 1)],
                 startPoint: .top, endPoint: .bottom
             )
             VStack(alignment: .leading, spacing: 12) {
@@ -84,11 +84,11 @@ struct MediaDetailView: View {
                     if item.kind == .series { Text("TV Series") }
                 }
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(.white.opacity(0.82))
+                .foregroundStyle(KyroTheme.textSecondary)
                 if !item.genres.isEmpty {
                     Text(item.genres.prefix(3).joined(separator: "  ·  "))
                         .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.88))
+                        .foregroundStyle(KyroTheme.textSecondary)
                         .lineLimit(2)
                 }
                 if item.kind == .movie || item.kind == .episode || !episodes.isEmpty || nextEpisode != nil || service.nextUpEpisode(for: item) != nil {
@@ -104,10 +104,10 @@ struct MediaDetailView: View {
                             Text(isPreparingPlayback ? "Preparing…" : item.kind == .movie ? "Play Movie" : "Play Episode")
                                 .font(.headline.weight(.semibold))
                         }
-                        .foregroundStyle(.black)
+                        .foregroundStyle(KyroTheme.textPrimary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 54)
-                        .background(.white, in: Capsule())
+                        .background(KyroTheme.accent, in: Capsule())
                     }
                     .disabled(isPreparingPlayback)
                     .padding(.top, 8)
@@ -115,13 +115,13 @@ struct MediaDetailView: View {
                 if let detailError {
                     Text(detailError)
                         .font(.caption)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(KyroTheme.textPrimary)
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(.red.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
                 }
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(KyroTheme.textPrimary)
             .padding(.horizontal, 22)
             .padding(.bottom, 28)
         }
@@ -133,12 +133,12 @@ struct MediaDetailView: View {
             Text("About").font(.title3.weight(.bold))
             Text(item.overview?.isEmpty == false ? item.overview! : "No synopsis available.")
                 .font(.body)
-                .foregroundStyle(.white.opacity(0.78))
+                .foregroundStyle(KyroTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let year = item.year {
                 Text("Released \(year)")
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.58))
+                    .foregroundStyle(KyroTheme.textSecondary)
             }
         }
     }
@@ -158,8 +158,8 @@ struct MediaDetailView: View {
     @ViewBuilder private func detailValue(_ label: String, _ value: String?) -> some View {
         if let value, !value.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
-                Text(label.uppercased()).font(.caption2.weight(.bold)).foregroundStyle(.white.opacity(0.45))
-                Text(value).font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.86))
+                Text(label.uppercased()).font(.caption2.weight(.bold)).foregroundStyle(KyroTheme.textSecondary)
+                Text(value).font(.subheadline.weight(.medium)).foregroundStyle(KyroTheme.textPrimary)
             }
         }
     }
@@ -175,7 +175,7 @@ struct MediaDetailView: View {
                                 ArtworkView(item: MediaItem(id: member.id, title: member.name, subtitle: "", kind: .movie, imageURL: member.imageURL, accent: "purple"), service: service)
                                     .frame(width: 82, height: 108).clipped()
                                 Text(member.name).font(.caption.weight(.semibold)).lineLimit(2)
-                                if let role = member.role { Text(role).font(.caption2).foregroundStyle(.white.opacity(0.5)).lineLimit(1) }
+                                if let role = member.role { Text(role).font(.caption2).foregroundStyle(KyroTheme.textSecondary).lineLimit(1) }
                             }
                             .frame(width: 82, alignment: .leading)
                         }
@@ -191,15 +191,15 @@ struct MediaDetailView: View {
                 ArtworkView(item: episode, service: service, wide: true, targetPixelWidth: 240)
                     .frame(width: 112, height: 72).clipped()
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("NEXT EPISODE").font(.caption.bold()).tracking(1).foregroundStyle(.cyan)
+                    Text("NEXT EPISODE").font(.caption.bold()).tracking(1).foregroundStyle(KyroTheme.highlight)
                     Text(episode.title).font(.subheadline.bold()).lineLimit(2)
-                    Text(episode.subtitle).font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                    Text(episode.subtitle).font(.caption).foregroundStyle(KyroTheme.textSecondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "play.fill").foregroundStyle(.white)
+                Image(systemName: "play.fill").foregroundStyle(KyroTheme.textPrimary)
             }
             .padding(12)
-            .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+            .background(KyroTheme.surface.opacity(0.4), in: RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.plain)
     }
@@ -220,17 +220,17 @@ struct MediaDetailView: View {
                             Image(systemName: "chevron.down").font(.caption.weight(.bold))
                         }
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(KyroTheme.textPrimary)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(.white.opacity(0.14), in: Capsule())
+                        .background(KyroTheme.surface, in: Capsule())
                     }
                 }
             }
             if isLoadingEpisodes {
-                ProgressView("Loading episodes…").tint(.white)
+                ProgressView("Loading episodes…").tint(KyroTheme.textPrimary)
             } else if episodes.isEmpty {
-                Text("No episodes available.").foregroundStyle(.secondary)
+                Text("No episodes available.").foregroundStyle(KyroTheme.textSecondary)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 14) {
@@ -240,15 +240,15 @@ struct MediaDetailView: View {
                                     ArtworkView(item: episode, service: service, wide: true, targetPixelWidth: 440)
                                         .frame(width: 220, height: 124)
                                         .clipped()
-                                    Text(episode.subtitle).font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.6))
+                                    Text(episode.subtitle).font(.caption.weight(.medium)).foregroundStyle(KyroTheme.textSecondary)
                                     HStack {
                                         Text(episode.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                                        if episode.isPlayed { Image(systemName: "checkmark.circle.fill").foregroundStyle(.cyan) }
+                                        if episode.isPlayed { Image(systemName: "checkmark.circle.fill").foregroundStyle(KyroTheme.highlight) }
                                     }
                                     if let overview = episode.overview, !overview.isEmpty {
                                         Text(overview)
                                             .font(.caption)
-                                            .foregroundStyle(.white.opacity(0.65))
+                                            .foregroundStyle(KyroTheme.textSecondary)
                                             .lineLimit(3)
                                     }
                                 }
@@ -305,7 +305,7 @@ private struct HeroArtworkView: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                LinearGradient(colors: [.indigo.opacity(0.65), .black], startPoint: .top, endPoint: .bottom)
+                LinearGradient(colors: [KyroTheme.burgundy.opacity(0.65), KyroTheme.background], startPoint: .top, endPoint: .bottom)
                 if let image {
                     Image(uiImage: image)
                         .resizable()
@@ -316,7 +316,7 @@ private struct HeroArtworkView: View {
                 } else {
                     Image(systemName: item.kind.icon)
                         .font(.system(size: 70))
-                        .foregroundStyle(.white.opacity(0.3))
+                        .foregroundStyle(KyroTheme.textSecondary.opacity(0.3))
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)

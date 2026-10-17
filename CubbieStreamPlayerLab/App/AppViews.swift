@@ -8,7 +8,19 @@ struct CubbieStreamRootView: View {
     @State private var playback = PlaybackCoordinator()
     @State private var iptv = IPTVService()
     @State private var miniPlayerCenter: CGPoint?
+    @State private var startupFinished = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var hasHomeContent: Bool {
+        let service = model.libraryService
+        return !service.featuredItems.isEmpty || !service.discoveryRows.isEmpty ||
+               !service.movies.isEmpty || !service.shows.isEmpty
+    }
+
+    private var showsStartup: Bool {
+        model.libraryService.isAuthenticated && !startupFinished && !hasHomeContent
+    }
 
     var body: some View {
         Group {
@@ -67,8 +79,19 @@ struct CubbieStreamRootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .inactive { playback.prepareForAutomaticPictureInPicture() }
         }
-        .task { await model.libraryService.restoreSavedSessionIfNeeded() }
-        .tint(AppPalette.accent)
+        .task {
+            await model.libraryService.restoreSavedSessionIfNeeded()
+            startupFinished = true
+        }
+        .overlay {
+            if showsStartup {
+                KyroStartupView()
+                    .transition(.opacity)
+                    .zIndex(1)
+            }
+        }
+        .animation(reduceMotion ? nil : KyroTheme.Motion.reveal, value: showsStartup)
+        .tint(KyroTheme.highlight)
         .preferredColorScheme(.dark)
     }
 
@@ -95,9 +118,10 @@ struct HomeView: View {
                         FeaturedCarousel(items: service.featuredItems, service: service,
                                          isActive: model.selectedTab == .home)
                     } else if service.isLoading {
-                        ProgressView("Loading your library…")
+                        KyroWordmark()
                             .frame(maxWidth: .infinity, minHeight: 250)
                             .padding(.top, 80)
+                            .accessibilityLabel("Loading your library")
                     } else {
                         VStack(spacing: 14) {
                             EmptyState(title: "Your library is empty", message: service.errorMessage ?? "Refresh your library to check for media.", icon: "film.stack")
@@ -242,7 +266,7 @@ struct SearchView: View {
             VStack(alignment: .leading, spacing: 22) {
                 LibraryHeading(title: "Search", count: query.isEmpty ? nil : total)
                 HStack(spacing: 12) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(AppPalette.accent)
+                    Image(systemName: "magnifyingglass").foregroundStyle(KyroTheme.highlight)
                     TextField("Search movies and shows", text: $query)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     if !query.isEmpty {
@@ -316,7 +340,7 @@ struct SettingsView: View {
                 LibraryHeading(title: "Settings", count: nil)
             VStack(alignment: .leading, spacing: 14) {
                     Label("CONNECTED TO SILO", systemImage: "checkmark.circle.fill")
-                        .font(.caption.bold()).foregroundStyle(AppPalette.accent)
+                        .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
                     Text(model.libraryService.serverInfo?.serverName ?? "Silo").font(.title2.bold())
                     Text(model.libraryService.serverURL.absoluteString)
                         .font(.caption).foregroundStyle(.white.opacity(0.6)).textSelection(.enabled)
@@ -335,7 +359,7 @@ struct SettingsView: View {
                 .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
                 VStack(alignment: .leading, spacing: 10) {
                     Label("PLAYBACK", systemImage: "play.rectangle.fill")
-                        .font(.caption.bold()).foregroundStyle(AppPalette.accent)
+                        .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
                     Text("Powered by AetherEngine").font(.headline)
                     Text("One playback session follows you between fullscreen, the mini-player, and Picture in Picture.")
                         .font(.subheadline).foregroundStyle(.white.opacity(0.65))
@@ -366,14 +390,12 @@ struct ConnectionView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Image(systemName: "play.rectangle.on.rectangle.fill")
-                        .font(.system(size: 46)).foregroundStyle(AppPalette.accent)
-                    Text("CubbieStream").font(.largeTitle.bold())
+                    KyroWordmark()
                     Text("Your Silo library, ready to watch.")
                         .font(.title3).foregroundStyle(.white.opacity(0.7))
                 }.padding(.top, 64)
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("CONNECT TO SILO").font(.caption.bold()).tracking(2).foregroundStyle(AppPalette.accent)
+                    Text("CONNECT TO SILO").font(KyroTheme.TypeScale.eyebrow).tracking(2).foregroundStyle(KyroTheme.highlight)
                     TextField("Jellyfin server URL", text: $server)
                         .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .padding(14).background(AppPalette.background, in: RoundedRectangle(cornerRadius: 12))
@@ -389,11 +411,11 @@ struct ConnectionView: View {
                     } label: {
                         HStack {
                             Spacer()
-                            if model.libraryService.isLoading { ProgressView().tint(.black) }
+                            if model.libraryService.isLoading { ProgressView().tint(KyroTheme.textPrimary) }
                             Text(model.libraryService.isLoading ? "Connecting…" : "Sign in")
                             Spacer()
                         }
-                        .font(.headline).foregroundStyle(.black)
+                        .font(.headline).foregroundStyle(KyroTheme.textPrimary)
                         .padding(16).background(AppPalette.accent, in: RoundedRectangle(cornerRadius: 12))
                     }
                     .disabled(username.isEmpty || password.isEmpty || model.libraryService.isLoading)
@@ -411,9 +433,9 @@ struct ConnectionView: View {
 }
 
 enum AppPalette {
-    static let background = Color(red: 0.035, green: 0.055, blue: 0.09)
-    static let surface = Color(red: 0.09, green: 0.12, blue: 0.18)
-    static let accent = Color(red: 0.48, green: 0.84, blue: 1)
+    static let background = KyroTheme.background
+    static let surface = KyroTheme.surface
+    static let accent = KyroTheme.accent
 }
 
 private struct LibraryHeading: View {
@@ -421,7 +443,7 @@ private struct LibraryHeading: View {
     let count: Int?
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("YOUR LIBRARY").font(.caption.bold()).tracking(2).foregroundStyle(AppPalette.accent)
+            Text("YOUR LIBRARY").font(KyroTheme.TypeScale.eyebrow).tracking(2).foregroundStyle(KyroTheme.highlight)
             HStack(alignment: .firstTextBaseline) {
                 Text(title).font(.largeTitle.bold())
                 Spacer()
@@ -439,7 +461,7 @@ private struct FilterPill: View {
             .font(.subheadline.weight(.medium))
             .padding(.horizontal, 14).padding(.vertical, 10)
             .background(AppPalette.surface, in: Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.1)))
+            .overlay(Capsule().stroke(KyroTheme.surfaceBorder))
     }
 }
 
@@ -485,7 +507,7 @@ private struct DiscoveryCard: View {
                     .overlay(alignment: .bottom) {
                         if showsProgress && progress > 0 {
                             GeometryReader { geometry in
-                                Rectangle().fill(AppPalette.accent)
+                                Rectangle().fill(KyroTheme.highlight)
                                     .frame(width: geometry.size.width * progress, height: 3)
                             }.frame(height: 3)
                         }
@@ -513,7 +535,7 @@ struct MediaCard: View {
                             .padding(8).accessibilityLabel("Watched")
                     } else if let count = item.unplayedItemCount, count > 0 {
                         Text("\(count)").font(.caption.bold()).padding(7)
-                            .background(AppPalette.accent, in: Circle()).foregroundStyle(.black)
+                            .background(KyroTheme.highlight, in: Circle()).foregroundStyle(KyroTheme.background)
                             .padding(7).accessibilityLabel("\(count) unwatched episodes")
                     }
                 }

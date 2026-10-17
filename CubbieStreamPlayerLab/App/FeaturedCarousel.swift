@@ -61,7 +61,7 @@ struct FeaturedCarousel: View {
             .overlay(alignment: .bottomLeading) {
                 if let playbackError {
                     Text(playbackError)
-                        .font(.caption).foregroundStyle(.white)
+                        .font(.caption).foregroundStyle(KyroTheme.textPrimary)
                         .padding(.horizontal, 12).padding(.vertical, 7)
                         .background(.red.opacity(0.7), in: Capsule())
                         .padding(24)
@@ -84,9 +84,9 @@ struct FeaturedCarousel: View {
         HStack(spacing: 6) {
             ForEach(items.indices, id: \.self) { index in
                 Capsule()
-                    .fill(index == currentIndex ? AppPalette.accent : Color.white.opacity(0.35))
+                    .fill(index == currentIndex ? KyroTheme.highlight : KyroTheme.textSecondary.opacity(0.35))
                     .frame(width: index == currentIndex ? 18 : 6, height: 6)
-                    .animation(.easeInOut(duration: 0.2), value: currentIndex)
+                    .animation(reduceMotion ? nil : KyroTheme.Motion.selection, value: currentIndex)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -155,20 +155,20 @@ private struct FeaturedPage: View {
         ZStack(alignment: .bottomLeading) {
             FeaturedBackdrop(item: item, service: service)
             LinearGradient(
-                stops: [.init(color: .black.opacity(0.02), location: 0),
-                        .init(color: .black.opacity(0.12), location: 0.5),
-                        .init(color: .black.opacity(0.82), location: 0.85),
-                        .init(color: AppPalette.background, location: 1.0)],
+                stops: [.init(color: KyroTheme.background.opacity(0.02), location: 0),
+                        .init(color: KyroTheme.background.opacity(0.12), location: 0.5),
+                        .init(color: KyroTheme.background.opacity(0.82), location: 0.85),
+                        .init(color: KyroTheme.background, location: 1.0)],
                 startPoint: .top, endPoint: .bottom
             )
             VStack(alignment: .leading, spacing: 14) {
                 Spacer(minLength: 0)
                 titleView
                 Text(FeaturedTitleSelector.metadataLine(for: item))
-                    .font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.85))
+                    .font(.subheadline.weight(.medium)).foregroundStyle(KyroTheme.textSecondary)
                 if let overview = item.overview, !overview.isEmpty {
                     Text(overview)
-                        .font(.subheadline).foregroundStyle(.white.opacity(0.72))
+                        .font(.subheadline).foregroundStyle(KyroTheme.textSecondary)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
                 actionRow
@@ -210,9 +210,9 @@ private struct FeaturedPage: View {
     private var titleText: some View {
         Text(item.title)
             .font(.system(size: 32, weight: .bold, design: .rounded))
-            .tracking(-0.5).foregroundStyle(.white)
+            .tracking(-0.5).foregroundStyle(KyroTheme.textPrimary)
             .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            .shadow(color: .black.opacity(0.55), radius: 8, y: 2)
+            .shadow(color: KyroTheme.background.opacity(0.55), radius: 8, y: 2)
     }
 
     private func playButton(title: String) -> some View {
@@ -223,9 +223,9 @@ private struct FeaturedPage: View {
                 Text(isPreparing ? "Preparing…" : title)
                     .font(.subheadline.weight(.semibold))
             }
-            .foregroundStyle(.black)
+            .foregroundStyle(KyroTheme.textPrimary)
             .padding(.horizontal, 20).frame(height: 46)
-            .background(.white, in: Capsule())
+            .background(KyroTheme.accent, in: Capsule())
         }
         .buttonStyle(PressTrackingButtonStyle(onChange: onPressChange))
         .disabled(isPreparing)
@@ -237,10 +237,10 @@ private struct FeaturedPage: View {
                 Image(systemName: "info.circle").font(.subheadline.weight(.bold))
                 Text("Details").font(.subheadline.weight(.semibold))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(KyroTheme.textPrimary)
             .padding(.horizontal, 18).frame(height: 46)
-            .background(.white.opacity(0.16), in: Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.25)))
+            .background(KyroTheme.surface, in: Capsule())
+            .overlay(Capsule().stroke(KyroTheme.textSecondary.opacity(0.25)))
         }
         .buttonStyle(PressTrackingButtonStyle(onChange: onPressChange))
     }
@@ -253,9 +253,9 @@ private struct FeaturedPage: View {
                 Image(systemName: "info.circle").font(.subheadline.weight(.bold))
                 Text("Details").font(.subheadline.weight(.semibold))
             }
-            .foregroundStyle(.black)
+            .foregroundStyle(KyroTheme.textPrimary)
             .padding(.horizontal, 20).frame(height: 46)
-            .background(.white, in: Capsule())
+            .background(KyroTheme.accent, in: Capsule())
         }
         .buttonStyle(PressTrackingButtonStyle(onChange: onPressChange))
     }
@@ -274,7 +274,7 @@ private struct FeaturedLogo: View {
             } else {
                 Text(title)
                     .font(.system(size: 32, weight: .bold, design: .rounded))
-                    .tracking(-0.5).foregroundStyle(.white)
+                    .tracking(-0.5).foregroundStyle(KyroTheme.textPrimary)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -293,7 +293,7 @@ private struct FeaturedBackdrop: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                LinearGradient(colors: [AppPalette.surface, AppPalette.background],
+                LinearGradient(colors: [KyroTheme.surface, KyroTheme.background],
                                startPoint: .top, endPoint: .bottom)
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()

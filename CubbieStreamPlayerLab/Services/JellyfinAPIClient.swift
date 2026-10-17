@@ -190,6 +190,15 @@ struct JellyfinAPIClient {
         return components?.url
     }
 
+    /// Landscape-oriented Thumb image (~16:9), the correct wide fallback when a
+    /// title has no backdrop: episodes and series almost always expose one.
+    func thumbURL(itemID: String, tag: String?) -> URL? {
+        var components = URLComponents(url: serverURL.appendingPathComponent("Items/\(itemID)/Images/Thumb"), resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "fillWidth", value: "720")]
+        if let tag { components?.queryItems?.append(URLQueryItem(name: "tag", value: tag)) }
+        return components?.url
+    }
+
     func logoURL(itemID: String, tag: String?) -> URL? {
         var components = URLComponents(url: serverURL.appendingPathComponent("Items/\(itemID)/Images/Logo"), resolvingAgainstBaseURL: false)
         var queryItems = [URLQueryItem(name: "fillWidth", value: "600")]

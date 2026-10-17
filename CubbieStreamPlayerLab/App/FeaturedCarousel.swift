@@ -178,6 +178,13 @@ private struct FeaturedPage: View {
             .padding(.bottom, 34)
         }
         .frame(height: 470)
+        .task(id: item.id) {
+            // Featured series absent from the prefetched Next Up window still get
+            // a genuine availability check before their action collapses to
+            // Details-only, so a playable show is never mislabeled.
+            guard item.kind == .series, service.nextUpEpisode(for: item) == nil else { return }
+            _ = await service.resolveNextUpEpisode(for: item)
+        }
     }
 
     @ViewBuilder private var actionRow: some View {

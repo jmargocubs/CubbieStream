@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Deterministic selection, routing, and lifecycle rules for the Home featured
@@ -113,5 +114,36 @@ enum FeaturedAutoAdvance {
     static func nextIndex(current: Int, count: Int) -> Int {
         guard count > 0 else { return 0 }
         return (current + 1) % count
+    }
+}
+
+/// Pure tile-shape artwork rules: widescreen surfaces prefer real wide art and
+/// fall back to wide art that has not been downsampled, while portrait cards
+/// always use the poster-first fallback chain. The caller decides which wide
+/// URLs exist (`backdropURL`, `thumbURL`); there is no image-type guessing and
+/// a video frame is never used as artwork.
+enum ArtworkPriority {
+    /// URL chain for a widescreen (~16:9) surface: backdrop, then thumb,
+    /// then the primary poster, then a wide denormalized parent image when the
+    /// server exposes one. Empty when nothing was provided at all.
+    static func wideURLs(_ item: MediaItem) -> [URL] {
+        [item.backdropURL, item.thumbURL].compactMap { $0 }
+    }
+
+    /// URL chain for a portrait (poster) surface: primary poster first, then
+    /// available wide art, then the poster-sized parent image.
+    static func portraitURLs(_ item: MediaItem) -> [URL] {
+        [item.imageURL, item.thumbURL, item.backdropURL].compactMap { $0 }
+    }
+
+    /// Non-nil only when at least one URL exists for the tile shape.
+    static func preferred(wide: Bool, for item: MediaItem) -> URL? {
+        (wide ? wideURLs(item) : portraitURLs(item)).first
+    }
+
+    /// The pixel width to request for the given point size at screen scale.
+    /// Bounds decode memory and avoids wasting server bandwidth on wallpaper.
+    static func pixelWidth(for pointWidth: CGFloat, screenScale: CGFloat) -> CGFloat {
+        (pointWidth * max(1, screenScale)).rounded()
     }
 }

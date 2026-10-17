@@ -480,7 +480,7 @@ private struct DiscoveryCard: View {
     var body: some View {
         NavigationLink(destination: MediaDetailView(item: item, service: service)) {
             VStack(alignment: .leading, spacing: 8) {
-                ArtworkView(item: item, service: service)
+                ArtworkView(item: item, service: service, wide: true, targetPixelWidth: 720)
                     .frame(width: 245, height: 138).clipped()
                     .overlay(alignment: .bottom) {
                         if showsProgress && progress > 0 {
@@ -529,19 +529,47 @@ struct MediaCard: View {
 struct ArtworkView: View {
     let item: MediaItem
     let service: LibraryService
+    /// Wide surfaces prefer genuine wide art (backdrop/thumb); portrait cards
+    /// use the poster. Low-resolution art is never stretched: decode is
+    /// size-bounded and `scaledToFill` crops rather than stretches.
+    var wide: Bool = false
+    var targetPixelWidth: CGFloat = 480
     @State private var artwork: UIImage?
+    @State private var isLoaded = false
 
     var body: some View {
         ZStack {
             LinearGradient(colors: [.indigo.opacity(0.8), .black], startPoint: .top, endPoint: .bottom)
             if let artwork { Image(uiImage: artwork).resizable().scaledToFill() }
-            else { Image(systemName: item.kind.icon).font(.largeTitle).foregroundStyle(.white.opacity(0.6)) }
+            else if isLoaded { fallbackGradient }
+            else { placeholderGradient }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .task(id: item.imageURL) {
-            artwork = nil
-            if let data = await service.artworkData(for: item) { artwork = UIImage(data: data) }
+        .task(id: ArtworkPriority.preferred(wide: wide, for: item)) {
+            isLoaded = false
+            let source = ArtworkPriority.preferred(wide: wide, for: item)
+            artwork = await ArtworkDecoding.image(at: source, service: service, targetPixelWidth: targetPixelWidth)
+            isLoaded = true
         }
+    }
+
+    /// Restrained placeholder shown only while decoding: no icon flash during
+    /// scrolling, since a cache hit lands within a frame.
+    private var placeholderGradient: some View {
+        LinearGradient(colors: [.indigo.opacity(0.45), .black.opacity(0.9)],
+                       startPoint: .top, endPoint: .bottom)
+    }
+
+    /// Restrained "no artwork available" fallback, shown only after a genuine
+    /// server-side miss so missing art is never mistaken for loading.
+    private var fallbackGradient: some View {
+        LinearGradient(colors: [.indigo.opacity(0.45), .black.opacity(0.9)],
+                       startPoint: .top, endPoint: .bottom)
+            .overlay {
+                Image(systemName: item.kind.icon)
+                    .font(.title2)
+                    .foregroundStyle(.white.opacity(0.3))
+            }
     }
 }
 
@@ -611,7 +639,7 @@ struct FullScreenPlaybackView: View {
                             startPoint: .top,
                             endPoint: .bottom
                         )
-                        .frame(height: min(geometry.size.height * 0.65, 320))
+                        .frame(height: min(geometry.size.height * 0.55, 264))
                         .allowsHitTesting(false)
                     }
                     .ignoresSafeArea()
@@ -809,11 +837,11 @@ struct FullScreenPlaybackView: View {
                 else { playback.dismissFullscreen() }
             } label: {
                 Image(systemName: playback.isLive ? "list.bullet" : "xmark")
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 42, height: 42)
-                    .background(Color.black.opacity(0.52), in: Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                    .frame(width: 38, height: 38)
+                    .background(Color.black.opacity(0.4), in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
             }
             .accessibilityLabel(playback.isLive ? "Return to guide" : "Close player")
 
@@ -824,11 +852,11 @@ struct FullScreenPlaybackView: View {
                 controls.toggleLock()
             } label: {
                 Image(systemName: controls.isLocked ? "lock.fill" : "lock.open")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 42, height: 42)
-                    .background(Color.black.opacity(0.34), in: Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 1))
+                    .frame(width: 38, height: 38)
+                    .background(Color.black.opacity(0.4), in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
             }
             .accessibilityLabel(controls.isLocked ? "Unlock player controls" : "Lock player controls")
 
@@ -838,21 +866,21 @@ struct FullScreenPlaybackView: View {
                     playback.startPictureInPicture()
                 } label: {
                     Image(systemName: "pip.enter")
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 42, height: 42)
-                        .background(Color.black.opacity(0.52), in: Circle())
-                        .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                        .frame(width: 38, height: 38)
+                        .background(Color.black.opacity(0.4), in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
                 }
                 .accessibilityLabel("Start Picture in Picture")
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 12)
+        .padding(.top, 10)
     }
 
     private var cinematicBottomControls: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             // Error notice if any
             if let error = model.errorMessage ?? model.diagnostics.lastError {
                 Text(error)
@@ -880,18 +908,18 @@ struct FullScreenPlaybackView: View {
                 }
                 let currentItem = model.mediaItem ?? playback.currentItem
                 Text(playerTitle(for: currentItem))
-                    .font(.title3.weight(.bold))
+                    .font(.headline.weight(.bold))
                     .foregroundStyle(.white)
                     .lineLimit(2)
                 if let year = currentItem?.year, currentItem?.kind == .movie {
                     Text(String(year))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.6))
                 }
                 if let meta = episodeMetaLine(for: currentItem) {
                     Text(meta)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.6))
                 }
             }
 
@@ -899,9 +927,9 @@ struct FullScreenPlaybackView: View {
             if !model.source.isLive {
             HStack(spacing: 12) {
                 Text(PlayerTimeFormatter.formatElapsed(isScrubbing ? scrubPosition : model.diagnostics.currentTime))
-                    .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .frame(width: 48, alignment: .leading)
+                    .font(.caption2.monospacedDigit().weight(.medium))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .frame(width: 44, alignment: .leading)
 
                 if model.diagnostics.duration > 0 {
                     PlayerScrubberView(
@@ -923,9 +951,9 @@ struct FullScreenPlaybackView: View {
                     current: isScrubbing ? scrubPosition : model.diagnostics.currentTime,
                     duration: model.diagnostics.duration
                 ))
-                .font(.caption.monospacedDigit().weight(.medium))
-                .foregroundStyle(.white.opacity(0.85))
-                .frame(width: 54, alignment: .trailing)
+                .font(.caption2.monospacedDigit().weight(.medium))
+                .foregroundStyle(.white.opacity(0.8))
+                .frame(width: 48, alignment: .trailing)
             }
             }
 
@@ -937,11 +965,11 @@ struct FullScreenPlaybackView: View {
                     playback.minimize()
                 } label: {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 18, weight: .bold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(Color.black.opacity(0.55), in: Circle())
-                        .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                        .frame(width: 38, height: 38)
+                        .background(Color.black.opacity(0.4), in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
                 }
                 .accessibilityLabel("Minimize player")
 
@@ -951,7 +979,7 @@ struct FullScreenPlaybackView: View {
                 Spacer(minLength: 12)
 
                 // Playback controls stay grouped and centered for a quieter cinematic overlay.
-                HStack(spacing: 14) {
+                HStack(spacing: 12) {
                     Button {
                         controls.activity()
                         if model.source.isLive { playback.previousLiveChannel() }
@@ -961,9 +989,9 @@ struct FullScreenPlaybackView: View {
                         }
                     } label: {
                         Image(systemName: model.source.isLive ? "backward.end.fill" : "gobackward.10")
-                            .font(.system(size: 20, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.white)
-                            .frame(width: 46, height: 46)
+                            .frame(width: 42, height: 42)
                             .background(.ultraThinMaterial, in: Circle())
                     }
                     .accessibilityLabel(model.source.isLive ? "Previous channel" : "Rewind 10 seconds")
@@ -974,11 +1002,11 @@ struct FullScreenPlaybackView: View {
                         if model.isPlaying { controls.activity() }
                     } label: {
                         Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 28, weight: .bold))
+                            .font(.system(size: 22, weight: .bold))
                             .foregroundStyle(Color.black)
-                            .frame(width: 68, height: 68)
-                            .background(.white.opacity(0.92), in: Circle())
-                            .shadow(color: Color.black.opacity(0.35), radius: 10)
+                            .frame(width: 56, height: 56)
+                            .background(.white.opacity(0.94), in: Circle())
+                            .shadow(color: Color.black.opacity(0.3), radius: 8)
                     }
                     .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
 
@@ -991,9 +1019,9 @@ struct FullScreenPlaybackView: View {
                         }
                     } label: {
                         Image(systemName: model.source.isLive ? "forward.end.fill" : "goforward.10")
-                            .font(.system(size: 20, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.white)
-                            .frame(width: 46, height: 46)
+                            .frame(width: 42, height: 42)
                             .background(.ultraThinMaterial, in: Circle())
                     }
                     .accessibilityLabel(model.source.isLive ? "Next channel" : "Forward 10 seconds")
@@ -1004,11 +1032,11 @@ struct FullScreenPlaybackView: View {
                             startNextEpisode(next)
                         } label: {
                             Image(systemName: isPreparingNextEpisode ? "hourglass" : "forward.end.fill")
-                                .font(.system(size: 20, weight: .semibold))
+                                .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(.white)
-                                .frame(width: 46, height: 46)
-                                .background(Color.black.opacity(0.55), in: Circle())
-                                .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                                .frame(width: 42, height: 42)
+                                .background(Color.black.opacity(0.4), in: Circle())
+                                .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
                         }
                         .disabled(isPreparingNextEpisode)
                         .accessibilityLabel("Next Episode: \(next.title)")
@@ -1018,7 +1046,7 @@ struct FullScreenPlaybackView: View {
                 Spacer(minLength: 12)
 
                 // Trailing cluster: Episodes (series only), Audio/Subtitle shortcut, Settings
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     if episodePickerContext != nil {
                         Button {
                             controls.activity()
@@ -1027,9 +1055,9 @@ struct FullScreenPlaybackView: View {
                             showEpisodePicker = true
                         } label: {
                             Image(systemName: "list.bullet.rectangle")
-                                .font(.system(size: 18, weight: .semibold))
+                                .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(.white)
-                                .frame(width: 44, height: 44)
+                                .frame(width: 38, height: 38)
                                 .background(.ultraThinMaterial, in: Circle())
                         }
                         .accessibilityLabel("Episodes")
@@ -1042,9 +1070,9 @@ struct FullScreenPlaybackView: View {
                         controls.setSettingsOpen(showSettings)
                     } label: {
                         Image(systemName: "captions.bubble.fill")
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
+                            .frame(width: 38, height: 38)
                             .background(.ultraThinMaterial, in: Circle())
                     }
                     .accessibilityLabel("Audio and Subtitles")
@@ -1056,9 +1084,9 @@ struct FullScreenPlaybackView: View {
                         controls.setSettingsOpen(showSettings)
                     } label: {
                         Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
+                            .frame(width: 38, height: 38)
                             .background(.ultraThinMaterial, in: Circle())
                     }
                     .accessibilityLabel("Playback Settings")
@@ -1066,7 +1094,7 @@ struct FullScreenPlaybackView: View {
             }
         }
         .padding(.horizontal, 20)
-        .padding(.bottom, 16)
+        .padding(.bottom, 14)
     }
 
     private func playerTitle(for item: MediaItem?) -> String {

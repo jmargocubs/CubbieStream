@@ -104,7 +104,7 @@ struct EpisodePickerSheet: View {
             onSelect(episode)
         } label: {
             HStack(alignment: .top, spacing: 12) {
-                ArtworkView(item: episode, service: service)
+                ArtworkView(item: episode, service: service, wide: true, targetPixelWidth: 360)
                     .frame(width: 120, height: 68)
                     .clipped()
                     .overlay {

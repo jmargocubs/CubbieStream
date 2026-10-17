@@ -188,7 +188,7 @@ struct MediaDetailView: View {
     private func nextEpisodeCard(_ episode: MediaItem) -> some View {
         Button { Task { await startPlayback(episode) } } label: {
             HStack(spacing: 14) {
-                ArtworkView(item: episode, service: service)
+                ArtworkView(item: episode, service: service, wide: true, targetPixelWidth: 240)
                     .frame(width: 112, height: 72).clipped()
                 VStack(alignment: .leading, spacing: 5) {
                     Text("NEXT EPISODE").font(.caption.bold()).tracking(1).foregroundStyle(.cyan)
@@ -237,7 +237,7 @@ struct MediaDetailView: View {
                         ForEach(episodes) { episode in
                             Button { Task { await startPlayback(episode) } } label: {
                                 VStack(alignment: .leading, spacing: 8) {
-                                    ArtworkView(item: episode, service: service)
+                                    ArtworkView(item: episode, service: service, wide: true, targetPixelWidth: 440)
                                         .frame(width: 220, height: 124)
                                         .clipped()
                                     Text(episode.subtitle).font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.6))

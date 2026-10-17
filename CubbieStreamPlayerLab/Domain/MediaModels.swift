@@ -23,6 +23,9 @@ struct MediaItem: Identifiable, Hashable {
     let kind: MediaKind
     let imageURL: URL?
     let backdropURL: URL?
+    /// Landscape-oriented thumb (~16:9) used when a backdrop is missing, so
+    /// widescreen rows never stretch a portrait poster.
+    let thumbURL: URL?
     let logoURL: URL?
     let accent: String
     let overview: String?
@@ -41,8 +44,8 @@ struct MediaItem: Identifiable, Hashable {
     let unplayedItemCount: Int?
     let cast: [MediaCastMember]
 
-    init(id: String, title: String, subtitle: String, kind: MediaKind, imageURL: URL?, backdropURL: URL? = nil, logoURL: URL? = nil, accent: String, overview: String? = nil, year: Int? = nil, genres: [String] = [], runtimeMinutes: Int? = nil, dateCreated: String? = nil, rating: Double? = nil, isPlayed: Bool = false, isFavorite: Bool = false, resumePositionTicks: Int64 = 0, seriesName: String? = nil, seriesID: String? = nil, seasonNumber: Int? = nil, episodeNumber: Int? = nil, unplayedItemCount: Int? = nil, cast: [MediaCastMember] = []) {
-        self.id = id; self.title = title; self.subtitle = subtitle; self.kind = kind; self.imageURL = imageURL; self.backdropURL = backdropURL; self.logoURL = logoURL; self.accent = accent; self.overview = overview; self.year = year; self.genres = genres; self.runtimeMinutes = runtimeMinutes
+    init(id: String, title: String, subtitle: String, kind: MediaKind, imageURL: URL?, backdropURL: URL? = nil, thumbURL: URL? = nil, logoURL: URL? = nil, accent: String, overview: String? = nil, year: Int? = nil, genres: [String] = [], runtimeMinutes: Int? = nil, dateCreated: String? = nil, rating: Double? = nil, isPlayed: Bool = false, isFavorite: Bool = false, resumePositionTicks: Int64 = 0, seriesName: String? = nil, seriesID: String? = nil, seasonNumber: Int? = nil, episodeNumber: Int? = nil, unplayedItemCount: Int? = nil, cast: [MediaCastMember] = []) {
+        self.id = id; self.title = title; self.subtitle = subtitle; self.kind = kind; self.imageURL = imageURL; self.backdropURL = backdropURL; self.thumbURL = thumbURL; self.logoURL = logoURL; self.accent = accent; self.overview = overview; self.year = year; self.genres = genres; self.runtimeMinutes = runtimeMinutes
         self.dateCreated = dateCreated; self.rating = rating; self.isPlayed = isPlayed; self.isFavorite = isFavorite; self.resumePositionTicks = resumePositionTicks; self.seriesName = seriesName; self.seriesID = seriesID; self.seasonNumber = seasonNumber; self.episodeNumber = episodeNumber; self.unplayedItemCount = unplayedItemCount; self.cast = cast
     }
 }

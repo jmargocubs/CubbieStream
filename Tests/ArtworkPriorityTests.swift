@@ -1,0 +1,60 @@
+import Foundation
+
+@main
+struct ArtworkPriorityTests {
+    static func main() {
+        let backdrop = URL(string: "https://example.test/bd")!
+        let thumb = URL(string: "https://example.test/thumb")!
+        let poster = URL(string: "https://example.test/poster")!
+
+        let withBackdrop = MediaItem(id: "m1", title: "Title", subtitle: "sub", kind: .movie,
+                                     imageURL: poster, backdropURL: backdrop, thumbURL: thumb,
+                                     accent: "purple")
+        let noBackdrop = MediaItem(id: "m2", title: "Title", subtitle: "sub", kind: .episode,
+                                   imageURL: poster, backdropURL: nil, thumbURL: thumb,
+                                   accent: "orange", seriesName: "Series", seriesID: "s")
+        let nothingWide = MediaItem(id: "m3", title: "Title", subtitle: "sub", kind: .movie,
+                                    imageURL: poster, accent: "purple")
+        let bare = MediaItem(id: "m4", title: "Title", subtitle: "sub", kind: .series, imageURL: nil, accent: "orange")
+
+        // Wide surfaces prefer the genuinely wide sources in priority order.
+        precondition(ArtworkPriority.wideURLs(withBackdrop) == [backdrop, thumb])
+        precondition(ArtworkPriority.wideURLs(noBackdrop) == [thumb])
+        precondition(ArtworkPriority.wideURLs(nothingWide).isEmpty)
+        precondition(ArtworkPriority.wideURLs(bare).isEmpty)
+
+        // Portrait cards lead with the poster, never a poster-less gap.
+        precondition(ArtworkPriority.portraitURLs(withBackdrop) == [poster, thumb, backdrop])
+        precondition(ArtworkPriority.portraitURLs(bare).isEmpty)
+
+        // Preferred picks exactly the first available of the chosen shape.
+        precondition(ArtworkPriority.preferred(wide: true, for: withBackdrop) == backdrop)
+        precondition(ArtworkPriority.preferred(wide: true, for: noBackdrop) == thumb)
+        precondition(ArtworkPriority.preferred(wide: true, for: nothingWide) == nil)
+        precondition(ArtworkPriority.preferred(wide: false, for: withBackdrop) == poster)
+        precondition(ArtworkPriority.preferred(wide: false, for: bare) == nil)
+
+        // Decode target is bounded to display pixels, never below screen scale.
+        precondition(ArtworkPriority.pixelWidth(for: 200, screenScale: 3) == 600)
+        precondition(ArtworkPriority.pixelWidth(for: 200, screenScale: 0) == 200)
+
+        // Existing carousel primary actions keep their contract.
+        let resumable = MediaItem(id: "s1", title: "Series", subtitle: "sub", kind: .series,
+                                  imageURL: nil, accent: "orange", resumePositionTicks: 400_000_000)
+        if case .play(let label) = FeaturedTitleSelector.primaryAction(for: resumable, hasNextUp: true) {
+            precondition(label == "Resume")
+        } else {
+            precondition(false, "A resolvable series keeps its play action")
+        }
+        if case .details = FeaturedTitleSelector.primaryAction(for: resumable, hasNextUp: false) {
+        } else {
+            precondition(false, "An unresolved series shows Details until resolution lands")
+        }
+        if case .play = FeaturedTitleSelector.primaryAction(for: noBackdrop, hasNextUp: false) {
+        } else {
+            precondition(false, "Directly playable kinds always keep Play")
+        }
+
+        print("Artwork priority tests passed")
+    }
+}

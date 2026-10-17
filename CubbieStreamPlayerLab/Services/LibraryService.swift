@@ -34,6 +34,12 @@ final class LibraryService {
     private var showQuerySignature = "Title||All"
     @ObservationIgnored private let artworkCache = NSCache<NSURL, NSData>()
     @ObservationIgnored private var artworkTasks: [URL: Task<Data?, Never>] = [:]
+    /// Featured-series Next Up resolved beyond the prefetched page, tracked as
+    /// observable state so carousel buttons update once resolution lands.
+    private(set) var resolvedNextUpBySeries: [String: MediaItem] = [:]
+    private(set) var resolvedNextUpIdentifiers = Set<String>()
+    @ObservationIgnored private var inFlightNextUpResolutions = Set<String>()
+    @ObservationIgnored private var failedNextUpResolution = Set<String>()
 
     init(keychain: any SessionStorage = KeychainStore(), session: URLSession = .shared) {
         self.keychain = keychain
@@ -74,6 +80,7 @@ final class LibraryService {
         movieQueryGeneration += 1; showQueryGeneration += 1; discoveryGeneration += 1
         token = nil; user = nil; isAuthenticated = false; serverInfo = nil; libraries = []; movies = []; shows = []
         movieTotal = 0; showTotal = 0; discoveryRows = []; featuredItems = []; featuredItem = nil; nextUpEpisodes = []; availableMovieGenres = []
+        resolvedNextUpBySeries = [:]; resolvedNextUpIdentifiers = []; inFlightNextUpResolutions = []; failedNextUpResolution = []
         artworkTasks.values.forEach { $0.cancel() }
         artworkTasks.removeAll()
         artworkCache.removeAllObjects()
@@ -137,7 +144,32 @@ final class LibraryService {
     }
 
     func nextUpEpisode(for series: MediaItem) -> MediaItem? {
-        nextUpEpisodes.first(where: { $0.seriesID == series.id })
+        nextUpEpisodes.first(where: { $0.seriesID == series.id }) ?? resolvedNextUpBySeries[series.id]
+    }
+
+    /// On-demand resolution for featured series absent from the prefetched
+    /// Next Up page. Results are cached so the carousel shows Play (or Details)
+    /// from genuine availability instead of truncating the prefetch window.
+    func resolveNextUpEpisode(for series: MediaItem) async -> MediaItem? {
+        guard series.kind == .series else { return nextUpEpisode(for: series) }
+        if let known = nextUpEpisode(for: series) { resolvedNextUpIdentifiers.insert(series.id); return known }
+        guard !failedNextUpResolution.contains(series.id),
+              !inFlightNextUpResolutions.contains(series.id) else { return nil }
+        inFlightNextUpResolutions.insert(series.id)
+        defer { inFlightNextUpResolutions.remove(series.id) }
+        do {
+            let fetched = try await fetchNextUpEpisode(for: series)
+            if let fetched {
+                resolvedNextUpBySeries[series.id] = fetched
+                resolvedNextUpIdentifiers.insert(series.id)
+            } else {
+                failedNextUpResolution.insert(series.id)
+            }
+            return fetched
+        } catch {
+            failedNextUpResolution.insert(series.id)
+            return nil
+        }
     }
 
     func fetchNextUpEpisode(for series: MediaItem) async throws -> MediaItem? {
@@ -361,13 +393,14 @@ final class LibraryService {
         }
         let tag = item.imageTags?["Primary"] ?? item.imageTags?["Thumb"]
         let backdrop = item.backdropImageTags?.first.flatMap { client.backdropURL(itemID: item.id, tag: $0) }
+        let thumb = backdrop ?? item.imageTags?["Thumb"].flatMap { client.thumbURL(itemID: item.id, tag: $0) }
         let logo = client.logoURL(itemID: item.id, tag: item.imageTags?["Logo"])
         let cast = (item.people ?? []).filter { $0.type == nil || $0.type == "Actor" }.prefix(12).map { person in
             MediaCastMember(id: person.id ?? "\(item.id)-\(person.name)", name: person.name, role: person.role,
                             imageURL: person.id.flatMap { client.personImageURL(personID: $0, tag: person.primaryImageTag) })
         }
         return MediaItem(id: item.id, title: item.name, subtitle: subtitle, kind: kind,
-                         imageURL: client.imageURL(itemID: item.id, tag: tag), backdropURL: backdrop,
+                         imageURL: client.imageURL(itemID: item.id, tag: tag), backdropURL: backdrop, thumbURL: thumb,
                          logoURL: logo,
                          accent: kind == .movie ? "purple" : "orange", overview: item.overview,
                          year: year, genres: item.genres ?? [], runtimeMinutes: minutes,

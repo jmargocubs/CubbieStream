@@ -41,6 +41,13 @@ enum ArtworkDecoding {
         return cache.object(forKey: CacheKey(key))
     }
 
+    /// Release decoded artwork immediately when the authenticated library scope changes.
+    static func clearCache() {
+        cache.removeAllObjects()
+        for work in inFlight.values { work.task.cancel() }
+        inFlight.removeAll()
+    }
+
     static func image(at url: URL?, service: LibraryService?, targetPixelWidth: CGFloat) async -> UIImage? {
         guard let service,
               let key = requestKey(at: url, service: service, targetPixelWidth: targetPixelWidth) else { return nil }
@@ -49,10 +56,18 @@ enum ArtworkDecoding {
 
     static func image(for key: ArtworkRequestKey, service: LibraryService) async -> UIImage? {
         guard service.artworkScope == key.scope else { return nil }
-        if let cached = cache.object(forKey: CacheKey(key)) { return cached }
+        if let cached = cache.object(forKey: CacheKey(key)) {
+#if DEBUG
+            ArtworkDiagnostics.record("decoded-hit asset=\(ArtworkDiagnostics.asset(key.url)) width=\(key.pixelWidth)")
+#endif
+            return cached
+        }
         let waiterID = UUID()
         let work: DecodeWork
         if var existing = inFlight[key] {
+#if DEBUG
+            ArtworkDiagnostics.record("decode-joined asset=\(ArtworkDiagnostics.asset(key.url)) width=\(key.pixelWidth)")
+#endif
             existing.waiters.insert(waiterID)
             inFlight[key] = existing
             work = existing
@@ -62,9 +77,15 @@ enum ArtworkDecoding {
                 guard let data = await service.artworkData(at: key.url), !Task.isCancelled else {
                     return nil as UIImage?
                 }
+#if DEBUG
+                let decodeStartedAt = ProcessInfo.processInfo.systemUptime
+#endif
                 let decoded = await Task.detached(priority: .userInitiated) {
                     decode(data: data, targetPixelWidth: key.pixelWidth)
                 }.value
+#if DEBUG
+                ArtworkDiagnostics.record("decode asset=\(ArtworkDiagnostics.asset(key.url)) width=\(key.pixelWidth) bytes=\(data.count) ms=\(ArtworkDiagnostics.milliseconds(since: decodeStartedAt)) success=\(decoded != nil)")
+#endif
                 guard let decoded, !Task.isCancelled,
                       service.artworkScope == key.scope else { return nil }
                 let cost = decoded.cgImage.map { $0.bytesPerRow * $0.height } ?? 0

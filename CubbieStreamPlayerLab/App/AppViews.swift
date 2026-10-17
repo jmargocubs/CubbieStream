@@ -76,6 +76,9 @@ struct CubbieStreamRootView: View {
         .onChange(of: model.libraryService.isAuthenticated) { _, authenticated in
             if !authenticated { playback.close() }
         }
+        .onChange(of: model.libraryService.artworkScope) { _, _ in
+            ArtworkDecoding.clearCache()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .inactive { playback.prepareForAutomaticPictureInPicture() }
         }
@@ -562,41 +565,68 @@ struct ArtworkView: View {
 
     private struct DisplayIdentity: Hashable {
         let itemID: String
-        let request: ArtworkRequestKey?
+        let requests: [ArtworkRequestKey]
     }
 
     var body: some View {
-        let source = ArtworkPriority.preferred(wide: wide, for: item)
-        let request = ArtworkDecoding.requestKey(at: source, service: service,
-                                                 targetPixelWidth: targetPixelWidth)
-        let identity = DisplayIdentity(itemID: item.id, request: request)
-        let visibleArtwork = ArtworkDecoding.cachedImage(for: request)
+        let sources = wide ? ArtworkPriority.wideURLs(item) : ArtworkPriority.portraitURLs(item)
+        let requests = sources.compactMap {
+            ArtworkDecoding.requestKey(at: $0, service: service, targetPixelWidth: targetPixelWidth)
+        }.reduce(into: [ArtworkRequestKey]()) { unique, key in
+            if !unique.contains(key) { unique.append(key) }
+        }
+        let identity = DisplayIdentity(itemID: item.id, requests: requests)
+        let visibleArtwork = requests.compactMap { ArtworkDecoding.cachedImage(for: $0) }.first
             ?? (loadedIdentity == identity ? artwork : nil)
         ZStack {
             LinearGradient(colors: [.indigo.opacity(0.8), .black], startPoint: .top, endPoint: .bottom)
             if let visibleArtwork { Image(uiImage: visibleArtwork).resizable().scaledToFill() }
-            else if request == nil || failedIdentity == identity { fallbackGradient }
+            else if requests.isEmpty || failedIdentity == identity { fallbackGradient }
             else { placeholderGradient }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .task(id: identity) {
-            if let cached = ArtworkDecoding.cachedImage(for: request) {
-                artwork = cached
+            if let hit = requests.lazy.compactMap({ key -> (ArtworkRequestKey, UIImage)? in
+                guard let image = ArtworkDecoding.cachedImage(for: key) else { return nil }
+                return (key, image)
+            }).first {
+#if DEBUG
+                ArtworkDiagnostics.record("display-hit asset=\(ArtworkDiagnostics.asset(hit.0.url)) width=\(hit.0.pixelWidth)")
+#endif
+                artwork = hit.1
                 loadedIdentity = identity
                 failedIdentity = nil
                 return
             }
-            guard let request else {
+            guard !requests.isEmpty else {
+#if DEBUG
+                ArtworkDiagnostics.record("display-missing kind=\(item.kind.rawValue)")
+#endif
                 failedIdentity = identity
                 return
             }
-            let image = await ArtworkDecoding.image(for: request, service: service)
-            guard !Task.isCancelled else { return }
-            if let image {
-                artwork = image
-                loadedIdentity = identity
-                failedIdentity = nil
-            } else if loadedIdentity != identity {
+            for request in requests {
+#if DEBUG
+                ArtworkDiagnostics.record("display-wait asset=\(ArtworkDiagnostics.asset(request.url)) width=\(request.pixelWidth)")
+#endif
+                let image = await ArtworkDecoding.image(for: request, service: service)
+                guard !Task.isCancelled else {
+#if DEBUG
+                    ArtworkDiagnostics.record("display-cancelled asset=\(ArtworkDiagnostics.asset(request.url))")
+#endif
+                    return
+                }
+                if let image {
+                    artwork = image
+                    loadedIdentity = identity
+                    failedIdentity = nil
+                    return
+                }
+            }
+            if loadedIdentity != identity {
+#if DEBUG
+                ArtworkDiagnostics.record("display-fallback attempts=\(requests.count)")
+#endif
                 failedIdentity = identity
             }
         }

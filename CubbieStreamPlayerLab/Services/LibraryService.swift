@@ -102,14 +102,25 @@ final class LibraryService {
     }
 
     func artworkData(at url: URL) async -> Data? {
-        if let cached = artworkCache.object(forKey: url as NSURL) { return cached as Data }
+        if let cached = artworkCache.object(forKey: url as NSURL) {
+#if DEBUG
+            ArtworkDiagnostics.record("raw-hit asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url)) bytes=\(cached.length)")
+#endif
+            return cached as Data
+        }
         let waiterID = UUID()
         let download: ArtworkDownload
         if var existing = artworkTasks[url] {
+#if DEBUG
+            ArtworkDiagnostics.record("download-joined asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url))")
+#endif
             existing.waiters.insert(waiterID)
             artworkTasks[url] = existing
             download = existing
         } else {
+#if DEBUG
+            ArtworkDiagnostics.record("download-start asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url))")
+#endif
             let client = makeClient()
             let gate = artworkDownloadGate
             let task = Task<Data?, Never> {
@@ -164,7 +175,7 @@ final class LibraryService {
             MediaItem(id: season.id, title: season.name,
                       subtitle: season.indexNumber.map { "Season \($0)" } ?? "Season",
                       kind: .series,
-                      imageURL: client.imageURL(itemID: season.id, tag: season.imageTags?["Primary"]),
+                      imageURL: season.imageTags?["Primary"].flatMap { client.imageURL(itemID: season.id, tag: $0) },
                       accent: "orange",
                       seasonNumber: season.indexNumber)
         }
@@ -458,16 +469,17 @@ final class LibraryService {
         } else {
             subtitle = [year.map(String.init), minutes.map { "\($0)m" }].compactMap { $0 }.joined(separator: " · ")
         }
-        let tag = item.imageTags?["Primary"] ?? item.imageTags?["Thumb"]
+        let primaryTag = item.imageTags?["Primary"]
         let backdrop = item.backdropImageTags?.first.flatMap { client.backdropURL(itemID: item.id, tag: $0) }
-        let thumb = backdrop ?? item.imageTags?["Thumb"].flatMap { client.thumbURL(itemID: item.id, tag: $0) }
-        let logo = client.logoURL(itemID: item.id, tag: item.imageTags?["Logo"])
+        let thumb = item.imageTags?["Thumb"].flatMap { client.thumbURL(itemID: item.id, tag: $0) }
+        let logo = item.imageTags?["Logo"].flatMap { client.logoURL(itemID: item.id, tag: $0) }
         let cast = (item.people ?? []).filter { $0.type == nil || $0.type == "Actor" }.prefix(12).map { person in
             MediaCastMember(id: person.id ?? "\(item.id)-\(person.name)", name: person.name, role: person.role,
                             imageURL: person.id.flatMap { client.personImageURL(personID: $0, tag: person.primaryImageTag) })
         }
         return MediaItem(id: item.id, title: item.name, subtitle: subtitle, kind: kind,
-                         imageURL: client.imageURL(itemID: item.id, tag: tag), backdropURL: backdrop, thumbURL: thumb,
+                         imageURL: primaryTag.flatMap { client.imageURL(itemID: item.id, tag: $0) },
+                         backdropURL: backdrop, thumbURL: thumb,
                          logoURL: logo,
                          accent: kind == .movie ? "purple" : "orange", overview: item.overview,
                          year: year, genres: item.genres ?? [], runtimeMinutes: minutes,

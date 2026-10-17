@@ -300,14 +300,29 @@ private struct HeroArtworkView: View {
     let item: MediaItem
     let service: LibraryService
     @State private var image: UIImage?
-    @State private var isPosterFallback = false
+    @State private var loadedKey: ArtworkRequestKey?
+
+    private struct HeroRequest: Hashable {
+        let backdrop: ArtworkRequestKey?
+        let poster: ArtworkRequestKey?
+    }
 
     var body: some View {
+        let request = HeroRequest(
+            backdrop: ArtworkDecoding.requestKey(at: item.backdropURL, service: service, targetPixelWidth: 1200),
+            poster: ArtworkDecoding.requestKey(at: ArtworkPriority.preferred(wide: false, for: item),
+                                               service: service, targetPixelWidth: 600))
+        let cachedBackdrop = ArtworkDecoding.cachedImage(for: request.backdrop)
+        let cachedPoster = ArtworkDecoding.cachedImage(for: request.poster)
+        let visibleImage = cachedBackdrop ?? cachedPoster ??
+            (loadedKey != nil && (loadedKey == request.backdrop || loadedKey == request.poster) ? image : nil)
+        let isPosterFallback = request.poster != request.backdrop && cachedBackdrop == nil &&
+            (cachedPoster != nil || (loadedKey == request.poster && image != nil))
         GeometryReader { geometry in
             ZStack {
                 LinearGradient(colors: [KyroTheme.burgundy.opacity(0.65), KyroTheme.background], startPoint: .top, endPoint: .bottom)
-                if let image {
-                    Image(uiImage: image)
+                if let visibleImage {
+                    Image(uiImage: visibleImage)
                         .resizable()
                         .scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height)
@@ -322,18 +337,28 @@ private struct HeroArtworkView: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()
         }
-        .task(id: item.id) {
-            image = nil
-            isPosterFallback = false
-            if let backdropURL = item.backdropURL,
-               let data = await service.artworkData(at: backdropURL),
-               let backdrop = UIImage(data: data) {
-                image = backdrop
-            } else if let data = await service.artworkData(for: item),
-                      let poster = UIImage(data: data) {
-                isPosterFallback = true
-                image = poster
+        .task(id: request) {
+            if let backdropKey = request.backdrop {
+                if let cached = ArtworkDecoding.cachedImage(for: backdropKey) {
+                    image = cached; loadedKey = backdropKey
+                    return
+                }
+                if let backdrop = await ArtworkDecoding.image(for: backdropKey, service: service),
+                   !Task.isCancelled {
+                    image = backdrop; loadedKey = backdropKey
+                    return
+                }
+                guard !Task.isCancelled else { return }
             }
+            guard let posterKey = request.poster, posterKey != request.backdrop else { return }
+            if let cached = ArtworkDecoding.cachedImage(for: posterKey) {
+                image = cached; loadedKey = posterKey
+                return
+            }
+            guard let poster = await ArtworkDecoding.image(for: posterKey, service: service),
+                  !Task.isCancelled else { return }
+            image = poster
+            loadedKey = posterKey
         }
     }
 }

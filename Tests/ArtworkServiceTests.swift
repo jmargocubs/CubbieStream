@@ -55,6 +55,19 @@ struct ArtworkServiceTests {
         precondition(ArtworkServiceProtocol.counts["/poster"] == 1,
                      "Concurrent requests and subsequent reuse should make one HTTP request")
 
+        let rapid = URL(string: "https://fixture.invalid/rapid")!
+        let visibleCell = Task { await service.artworkData(at: rapid) }
+        for _ in 0..<12 {
+            let recycledCell = Task { await service.artworkData(at: rapid) }
+            await Task.yield()
+            recycledCell.cancel()
+            _ = await recycledCell.value
+        }
+        let visibleData = await visibleCell.value
+        precondition(visibleData != nil)
+        precondition(ArtworkServiceProtocol.counts["/rapid"] == 1,
+                     "Rapid cell recreation must share the still-visible download")
+
         let pending = Task { await service.artworkData(at: URL(string: "https://fixture.invalid/late")!) }
         try? await Task.sleep(for: .milliseconds(10))
         service.logout()

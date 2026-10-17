@@ -42,6 +42,7 @@ struct FeaturedCarousel: View {
                         FeaturedPage(
                             item: item,
                             service: service,
+                            loadsArtwork: isActive && currentIndex < items.count && item.id == items[currentIndex].id,
                             isPreparing: isPreparing,
                             primaryAction: FeaturedTitleSelector.primaryAction(for: item, hasNextUp: hasNextUp),
                             onPlay: { startFeaturedPlayback(item) },
@@ -145,6 +146,7 @@ struct FeaturedCarousel: View {
 private struct FeaturedPage: View {
     let item: MediaItem
     let service: LibraryService
+    let loadsArtwork: Bool
     let isPreparing: Bool
     let primaryAction: FeaturedPrimaryAction
     let onPlay: () -> Void
@@ -153,7 +155,7 @@ private struct FeaturedPage: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            FeaturedBackdrop(item: item, service: service)
+            FeaturedBackdrop(item: item, service: service, loadsArtwork: loadsArtwork)
             LinearGradient(
                 stops: [.init(color: KyroTheme.background.opacity(0.02), location: 0),
                         .init(color: KyroTheme.background.opacity(0.12), location: 0.5),
@@ -201,7 +203,7 @@ private struct FeaturedPage: View {
 
     @ViewBuilder private var titleView: some View {
         if let logoURL = item.logoURL {
-            FeaturedLogo(url: logoURL, title: item.title, service: service)
+            FeaturedLogo(url: logoURL, title: item.title, service: service, loadsArtwork: loadsArtwork)
         } else {
             titleText
         }
@@ -265,12 +267,16 @@ private struct FeaturedLogo: View {
     let url: URL
     let title: String
     let service: LibraryService
+    let loadsArtwork: Bool
     @State private var image: UIImage?
+    @State private var loadedKey: ArtworkRequestKey?
 
     var body: some View {
+        let key = ArtworkDecoding.requestKey(at: url, service: service, targetPixelWidth: 600)
+        let visibleImage = ArtworkDecoding.cachedImage(for: key) ?? (key != nil && loadedKey == key ? image : nil)
         Group {
-            if let image {
-                Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 56)
+            if let visibleImage {
+                Image(uiImage: visibleImage).resizable().scaledToFit().frame(maxHeight: 56)
             } else {
                 Text(title)
                     .font(.system(size: 32, weight: .bold, design: .rounded))
@@ -279,8 +285,17 @@ private struct FeaturedLogo: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: url) {
-            if let data = await service.artworkData(at: url) { image = UIImage(data: data) }
+        .task(id: loadsArtwork ? key : nil) {
+            guard loadsArtwork else { return }
+            guard let key else { return }
+            if let cached = ArtworkDecoding.cachedImage(for: key) {
+                image = cached; loadedKey = key
+                return
+            }
+            guard let decoded = await ArtworkDecoding.image(for: key, service: service),
+                  !Task.isCancelled else { return }
+            image = decoded
+            loadedKey = key
         }
     }
 }
@@ -288,24 +303,36 @@ private struct FeaturedLogo: View {
 private struct FeaturedBackdrop: View {
     let item: MediaItem
     let service: LibraryService
+    let loadsArtwork: Bool
     @State private var image: UIImage?
+    @State private var loadedKey: ArtworkRequestKey?
 
     var body: some View {
+        let source = ArtworkPriority.preferred(wide: true, for: item) ?? item.imageURL
+        let key = ArtworkDecoding.requestKey(at: source, service: service, targetPixelWidth: 1200)
+        let visibleImage = ArtworkDecoding.cachedImage(for: key) ?? (key != nil && loadedKey == key ? image : nil)
         GeometryReader { geometry in
             ZStack {
                 LinearGradient(colors: [KyroTheme.surface, KyroTheme.background],
                                startPoint: .top, endPoint: .bottom)
-                if let image {
-                    Image(uiImage: image).resizable().scaledToFill()
+                if let visibleImage {
+                    Image(uiImage: visibleImage).resizable().scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .clipped()
                 }
             }
         }
-        .task(id: item.id) {
-            image = nil
-            guard let url = item.backdropURL ?? item.imageURL else { return }
-            if let data = await service.artworkData(at: url) { image = UIImage(data: data) }
+        .task(id: loadsArtwork ? key : nil) {
+            guard loadsArtwork else { return }
+            guard let key else { return }
+            if let cached = ArtworkDecoding.cachedImage(for: key) {
+                image = cached; loadedKey = key
+                return
+            }
+            guard let decoded = await ArtworkDecoding.image(for: key, service: service),
+                  !Task.isCancelled else { return }
+            image = decoded
+            loadedKey = key
         }
     }
 }

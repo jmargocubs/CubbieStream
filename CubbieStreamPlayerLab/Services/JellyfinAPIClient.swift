@@ -134,8 +134,23 @@ struct JellyfinAPIClient {
         request.timeoutInterval = 20
         request.setValue("CubbieStream/1.0", forHTTPHeaderField: "X-Application")
         if let accessToken { request.setValue("MediaBrowser Token=\(accessToken)", forHTTPHeaderField: "X-Emby-Authorization") }
-        let (data, response) = try await session.data(for: request)
+#if DEBUG
+        let startedAt = ProcessInfo.processInfo.systemUptime
+#endif
+        let result: (Data, URLResponse)
+        do {
+            result = try await session.data(for: request)
+        } catch {
+#if DEBUG
+            ArtworkDiagnostics.record("transport-failed asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url)) ms=\(ArtworkDiagnostics.milliseconds(since: startedAt))")
+#endif
+            throw error
+        }
+        let (data, response) = result
         guard let http = response as? HTTPURLResponse else { throw JellyfinAPIError.requestFailed(0) }
+#if DEBUG
+        ArtworkDiagnostics.response(url: url, http: http, bytes: data.count, since: startedAt)
+#endif
         guard (200..<300).contains(http.statusCode) else { throw JellyfinAPIError.requestFailed(http.statusCode) }
         guard http.mimeType?.hasPrefix("image/") == true else { throw JellyfinAPIError.invalidResponse("Artwork endpoint returned a non-image response.") }
         return data

@@ -1,0 +1,290 @@
+import SwiftUI
+import UIKit
+
+/// Full-bleed cinematic carousel for the Home tab. It reuses the existing
+/// artwork cache, playback coordinator, and detail navigation, and derives its
+/// titles from the discovery data the library already loads.
+struct FeaturedCarousel: View {
+    let items: [MediaItem]
+    let service: LibraryService
+    var isActive = true
+
+    @Environment(PlaybackCoordinator.self) private var playback
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var position: String?
+    @State private var isDragging = false
+    @State private var isPressing = false
+    @State private var isVisible = true
+    @State private var detailItem: MediaItem?
+    @State private var isPreparing = false
+    @State private var playbackError: String?
+
+    private var currentIndex: Int {
+        guard let position, let index = items.firstIndex(where: { $0.id == position }) else { return 0 }
+        return index
+    }
+
+    private var autoAdvanceEnabled: Bool {
+        FeaturedAutoAdvance.isEnabled(itemCount: items.count, reduceMotion: reduceMotion,
+                                       isVisible: isVisible && isActive,
+                                       isInteracting: isDragging || isPressing,
+                                       isAppActive: scenePhase == .active)
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 0) {
+                    ForEach(items) { item in
+                        FeaturedPage(
+                            item: item,
+                            service: service,
+                            isPreparing: isPreparing,
+                            actionTitle: FeaturedTitleSelector.actionTitle(for: item, hasNextUp: service.nextUpEpisode(for: item) != nil),
+                            onPlay: { startFeaturedPlayback(item) },
+                            onDetails: { detailItem = item },
+                            onPressChange: { pressed in isPressing = pressed }
+                        )
+                        .containerRelativeFrame(.horizontal)
+                        .id(item.id)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $position)
+            .scrollIndicators(.hidden)
+            .onScrollPhaseChange { _, phase in isDragging = phase.isScrolling }
+            .overlay(alignment: .bottomLeading) {
+                if let playbackError {
+                    Text(playbackError)
+                        .font(.caption).foregroundStyle(.white)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(.red.opacity(0.7), in: Capsule())
+                        .padding(24)
+                }
+            }
+            if items.count > 1 { pageDots }
+        }
+        .onAppear {
+            isVisible = true
+            if position == nil { position = items.first?.id }
+        }
+        .onDisappear { isVisible = false }
+        .navigationDestination(item: $detailItem) { item in
+            MediaDetailView(item: item, service: service)
+        }
+        .task(id: autoAdvanceEnabled) { await runAutoAdvance() }
+    }
+
+    private var pageDots: some View {
+        HStack(spacing: 6) {
+            ForEach(items.indices, id: \.self) { index in
+                Capsule()
+                    .fill(index == currentIndex ? AppPalette.accent : Color.white.opacity(0.35))
+                    .frame(width: index == currentIndex ? 18 : 6, height: 6)
+                    .animation(.easeInOut(duration: 0.2), value: currentIndex)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Featured titles")
+        .accessibilityValue("\(currentIndex + 1) of \(items.count)")
+    }
+
+    @MainActor private func runAutoAdvance() async {
+        guard autoAdvanceEnabled else { return }
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(8))
+            if Task.isCancelled { return }
+            guard autoAdvanceEnabled, items.count > 1 else { return }
+            let next = FeaturedAutoAdvance.nextIndex(current: currentIndex, count: items.count)
+            withAnimation(.easeInOut(duration: 0.55)) { position = items[next].id }
+        }
+    }
+
+    private func startFeaturedPlayback(_ item: MediaItem) {
+        playbackError = nil
+        if playback.isCurrent(itemID: item.id) { playback.expand(); return }
+        let nextUp = service.nextUpEpisode(for: item)
+        switch FeaturedPlaybackRouter.plan(for: item, nextUpID: nextUp?.id) {
+        case .openDetails:
+            detailItem = item
+        case .play(let resolvedID):
+            if resolvedID == item.id {
+                Task { await play(item) }
+            } else if let nextUp {
+                Task { await play(nextUp) }
+            } else {
+                Task {
+                    if let fetched = try? await service.fetchNextUpEpisode(for: item) {
+                        await play(fetched)
+                    } else {
+                        detailItem = item
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor private func play(_ target: MediaItem) async {
+        guard !isPreparing else { return }
+        isPreparing = true
+        defer { isPreparing = false }
+        do {
+            let source = try await service.playbackSource(for: target)
+            playback.start(source: source, itemID: target.id, title: target.title, item: target)
+        } catch {
+            playbackError = error.localizedDescription
+        }
+    }
+}
+
+private struct FeaturedPage: View {
+    let item: MediaItem
+    let service: LibraryService
+    let isPreparing: Bool
+    let actionTitle: String
+    let onPlay: () -> Void
+    let onDetails: () -> Void
+    let onPressChange: (Bool) -> Void
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            FeaturedBackdrop(item: item, service: service)
+            LinearGradient(
+                stops: [.init(color: .black.opacity(0.05), location: 0),
+                        .init(color: .black.opacity(0.18), location: 0.45),
+                        .init(color: .black.opacity(0.85), location: 0.82),
+                        .init(color: AppPalette.background, location: 1.0)],
+                startPoint: .top, endPoint: .bottom
+            )
+            VStack(alignment: .leading, spacing: 12) {
+                Spacer(minLength: 0)
+                titleView
+                Text(FeaturedTitleSelector.metadataLine(for: item))
+                    .font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.85))
+                if let overview = item.overview, !overview.isEmpty {
+                    Text(overview)
+                        .font(.subheadline).foregroundStyle(.white.opacity(0.72))
+                        .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 12) {
+                    playButton
+                    detailsButton
+                }
+                .padding(.top, 4)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 26)
+        }
+        .frame(height: 470)
+    }
+
+    @ViewBuilder private var titleView: some View {
+        if let logoURL = item.logoURL {
+            FeaturedLogo(url: logoURL, title: item.title, service: service)
+        } else {
+            titleText
+        }
+    }
+
+    private var titleText: some View {
+        Text(item.title)
+            .font(.system(size: 32, weight: .bold, design: .rounded))
+            .tracking(-0.5).foregroundStyle(.white)
+            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            .shadow(color: .black.opacity(0.55), radius: 8, y: 2)
+    }
+
+    private var playButton: some View {
+        Button(action: onPlay) {
+            HStack(spacing: 8) {
+                Image(systemName: isPreparing ? "hourglass" : "play.fill")
+                    .font(.subheadline.weight(.bold))
+                Text(isPreparing ? "Preparing…" : actionTitle)
+                    .font(.subheadline.weight(.semibold))
+            }
+            .foregroundStyle(.black)
+            .padding(.horizontal, 20).frame(height: 46)
+            .background(.white, in: Capsule())
+        }
+        .buttonStyle(PressTrackingButtonStyle(onChange: onPressChange))
+        .disabled(isPreparing)
+    }
+
+    private var detailsButton: some View {
+        Button(action: onDetails) {
+            HStack(spacing: 8) {
+                Image(systemName: "info.circle").font(.subheadline.weight(.bold))
+                Text("Details").font(.subheadline.weight(.semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18).frame(height: 46)
+            .background(.white.opacity(0.16), in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.25)))
+        }
+        .buttonStyle(PressTrackingButtonStyle(onChange: onPressChange))
+    }
+}
+
+private struct FeaturedLogo: View {
+    let url: URL
+    let title: String
+    let service: LibraryService
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 56)
+            } else {
+                Text(title)
+                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                    .tracking(-0.5).foregroundStyle(.white)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: url) {
+            if let data = await service.artworkData(at: url) { image = UIImage(data: data) }
+        }
+    }
+}
+
+private struct FeaturedBackdrop: View {
+    let item: MediaItem
+    let service: LibraryService
+    @State private var image: UIImage?
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                LinearGradient(colors: [AppPalette.surface, AppPalette.background],
+                               startPoint: .top, endPoint: .bottom)
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .clipped()
+                }
+            }
+        }
+        .task(id: item.id) {
+            image = nil
+            guard let url = item.backdropURL ?? item.imageURL else { return }
+            if let data = await service.artworkData(at: url) { image = UIImage(data: data) }
+        }
+    }
+}
+
+private struct PressTrackingButtonStyle: ButtonStyle {
+    let onChange: (Bool) -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .onChange(of: configuration.isPressed) { _, pressed in onChange(pressed) }
+    }
+}

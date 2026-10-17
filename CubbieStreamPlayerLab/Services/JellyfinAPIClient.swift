@@ -72,7 +72,7 @@ struct JellyfinAPIClient {
             .init(name: "Recursive", value: "true"),
             .init(name: "SortBy", value: sortBy),
             .init(name: "SortOrder", value: sortOrder),
-            .init(name: "Fields", value: "DateCreated,Genres,Overview"),
+            .init(name: "Fields", value: "DateCreated,Genres,Overview,People"),
             .init(name: "EnableUserData", value: "true")
         ]
         if let genre { query.append(.init(name: "Genres", value: genre)) }
@@ -86,7 +86,7 @@ struct JellyfinAPIClient {
     }
 
     func resumeItems(userID: String, startIndex: Int = 0, limit: Int = 50) async throws -> JellyfinItemsPage {
-        let response: JellyfinItemsResponse = try await request(path: "Users/\(userID)/Items/Resume?IncludeItemTypes=Movie,Episode&StartIndex=\(startIndex)&Limit=\(limit)&Fields=Overview,Genres&EnableUserData=true")
+        let response: JellyfinItemsResponse = try await request(path: "Users/\(userID)/Items/Resume?IncludeItemTypes=Movie,Episode&StartIndex=\(startIndex)&Limit=\(limit)&Fields=Overview,Genres,People&EnableUserData=true")
         return JellyfinItemsPage(items: response.items, totalCount: response.totalRecordCount ?? startIndex + response.items.count)
     }
 
@@ -187,6 +187,22 @@ struct JellyfinAPIClient {
     func backdropURL(itemID: String, tag: String) -> URL? {
         var components = URLComponents(url: serverURL.appendingPathComponent("Items/\(itemID)/Images/Backdrop/0"), resolvingAgainstBaseURL: false)
         components?.queryItems = [URLQueryItem(name: "fillWidth", value: "1200"), URLQueryItem(name: "tag", value: tag)]
+        return components?.url
+    }
+
+    func logoURL(itemID: String, tag: String?) -> URL? {
+        var components = URLComponents(url: serverURL.appendingPathComponent("Items/\(itemID)/Images/Logo"), resolvingAgainstBaseURL: false)
+        var queryItems = [URLQueryItem(name: "fillWidth", value: "600")]
+        if let tag { queryItems.append(URLQueryItem(name: "tag", value: tag)) }
+        components?.queryItems = queryItems
+        return components?.url
+    }
+
+    func personImageURL(personID: String, tag: String?) -> URL? {
+        var components = URLComponents(url: serverURL.appendingPathComponent("Items/\(personID)/Images/Primary"), resolvingAgainstBaseURL: false)
+        var queryItems = [URLQueryItem(name: "fillWidth", value: "220")]
+        if let tag { queryItems.append(URLQueryItem(name: "tag", value: tag)) }
+        components?.queryItems = queryItems
         return components?.url
     }
 

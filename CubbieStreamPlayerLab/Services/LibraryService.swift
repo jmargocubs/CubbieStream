@@ -12,6 +12,7 @@ final class LibraryService {
     private(set) var movieTotal = 0
     private(set) var showTotal = 0
     private(set) var discoveryRows: [DiscoveryRow] = []
+    private(set) var featuredItems: [MediaItem] = []
     private(set) var featuredItem: MediaItem?
     private(set) var nextUpEpisodes: [MediaItem] = []
     private(set) var availableMovieGenres: [String] = []
@@ -72,7 +73,7 @@ final class LibraryService {
         keychain.delete(account: "session")
         movieQueryGeneration += 1; showQueryGeneration += 1; discoveryGeneration += 1
         token = nil; user = nil; isAuthenticated = false; serverInfo = nil; libraries = []; movies = []; shows = []
-        movieTotal = 0; showTotal = 0; discoveryRows = []; featuredItem = nil; nextUpEpisodes = []; availableMovieGenres = []
+        movieTotal = 0; showTotal = 0; discoveryRows = []; featuredItems = []; featuredItem = nil; nextUpEpisodes = []; availableMovieGenres = []
         artworkTasks.values.forEach { $0.cancel() }
         artworkTasks.removeAll()
         artworkCache.removeAllObjects()
@@ -276,11 +277,17 @@ final class LibraryService {
         var seen = Set<String>()
         featuredItem = nil
         nextUpEpisodes = pages[.nextUp]?.items.map { mediaItem(from: $0, client: client) } ?? []
+        let recentMovieItems = pages[.recentMovies]?.items.map { mediaItem(from: $0, client: client) } ?? []
+        let recentEpisodeItems = pages[.recentEpisodes]?.items.map { mediaItem(from: $0, client: client) } ?? []
+        let favoriteItems = pages[.favorites]?.items.map { mediaItem(from: $0, client: client) } ?? []
+        let unwatchedItems = pages[.unwatched]?.items.map { mediaItem(from: $0, client: client) } ?? []
+        featuredItems = FeaturedTitleSelector.select(
+            sources: [recentMovieItems, favoriteItems, unwatchedItems, recentEpisodeItems])
         if let featured = pages[.recentMovies]?.items.first ?? pages[.recentEpisodes]?.items.first {
             featuredItem = mediaItem(from: featured, client: client)
             seen.insert(featured.id)
         }
-        discoveryRows = DiscoveryKind.allCases.compactMap { kind in
+        discoveryRows = DiscoveryKind.allCases.filter { $0 != .nextUp }.compactMap { kind in
             guard let page = pages[kind] else { return nil }
             let items = page.items.map { mediaItem(from: $0, client: client) }
                 .filter { seen.insert($0.id).inserted }
@@ -339,8 +346,14 @@ final class LibraryService {
         }
         let tag = item.imageTags?["Primary"] ?? item.imageTags?["Thumb"]
         let backdrop = item.backdropImageTags?.first.flatMap { client.backdropURL(itemID: item.id, tag: $0) }
+        let logo = client.logoURL(itemID: item.id, tag: item.imageTags?["Logo"])
+        let cast = (item.people ?? []).filter { $0.type == nil || $0.type == "Actor" }.prefix(12).map { person in
+            MediaCastMember(id: person.id ?? "\(item.id)-\(person.name)", name: person.name, role: person.role,
+                            imageURL: person.id.flatMap { client.personImageURL(personID: $0, tag: person.primaryImageTag) })
+        }
         return MediaItem(id: item.id, title: item.name, subtitle: subtitle, kind: kind,
                          imageURL: client.imageURL(itemID: item.id, tag: tag), backdropURL: backdrop,
+                         logoURL: logo,
                          accent: kind == .movie ? "purple" : "orange", overview: item.overview,
                          year: year, genres: item.genres ?? [], runtimeMinutes: minutes,
                          dateCreated: item.dateCreated, rating: item.communityRating,
@@ -348,7 +361,7 @@ final class LibraryService {
                          resumePositionTicks: item.userData?.playbackPositionTicks ?? 0,
                          seriesName: item.seriesName, seriesID: item.seriesID,
                          seasonNumber: item.parentIndexNumber, episodeNumber: item.indexNumber,
-                         unplayedItemCount: item.userData?.unplayedItemCount)
+                         unplayedItemCount: item.userData?.unplayedItemCount, cast: Array(cast))
     }
 
     private struct Session: Codable { let serverURL: String; let token: String; let userID: String; let userName: String }

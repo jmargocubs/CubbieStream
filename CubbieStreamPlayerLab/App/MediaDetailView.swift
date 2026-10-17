@@ -22,6 +22,8 @@ struct MediaDetailView: View {
                     hero(width: geometry.size.width, topInset: geometry.safeAreaInsets.top)
                     VStack(alignment: .leading, spacing: 24) {
                         synopsis
+                        metadata
+                        castSection
                         if item.kind == .series, let next = nextEpisode ?? service.nextUpEpisode(for: item) {
                             nextEpisodeCard(next)
                         }
@@ -137,6 +139,48 @@ struct MediaDetailView: View {
                 Text("Released \(year)")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.white.opacity(0.58))
+            }
+        }
+    }
+
+    private var metadata: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Details").font(.title3.weight(.bold))
+            LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], alignment: .leading, spacing: 14) {
+                detailValue("Year", item.year.map(String.init))
+                detailValue("Rating", item.rating.map { String(format: "%.1f / 10", $0) })
+                detailValue("Runtime", item.runtimeMinutes.map { "\($0) min" })
+                detailValue("Genres", item.genres.isEmpty ? nil : item.genres.prefix(2).joined(separator: " · "))
+            }
+        }
+    }
+
+    @ViewBuilder private func detailValue(_ label: String, _ value: String?) -> some View {
+        if let value, !value.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(label.uppercased()).font(.caption2.weight(.bold)).foregroundStyle(.white.opacity(0.45))
+                Text(value).font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.86))
+            }
+        }
+    }
+
+    @ViewBuilder private var castSection: some View {
+        if !item.cast.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Cast").font(.title3.weight(.bold))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(item.cast) { member in
+                            VStack(alignment: .leading, spacing: 6) {
+                                ArtworkView(item: MediaItem(id: member.id, title: member.name, subtitle: "", kind: .movie, imageURL: member.imageURL, accent: "purple"), service: service)
+                                    .frame(width: 82, height: 108).clipped()
+                                Text(member.name).font(.caption.weight(.semibold)).lineLimit(2)
+                                if let role = member.role { Text(role).font(.caption2).foregroundStyle(.white.opacity(0.5)).lineLimit(1) }
+                            }
+                            .frame(width: 82, alignment: .leading)
+                        }
+                    }
+                }
             }
         }
     }

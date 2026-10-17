@@ -88,20 +88,34 @@ struct CubbieStreamRootView: View {
 struct HomeView: View {
     let model: AppViewModel
     private var service: LibraryService { model.libraryService }
-    private var featured: MediaItem? {
-        service.featuredItem ?? service.movies.first ?? service.shows.first
-    }
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 30) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("CUBBIESTREAM").font(.caption.bold()).tracking(3).foregroundStyle(AppPalette.accent)
-                    Text("Watch something great.").font(.largeTitle.bold())
-                    Text("Your Silo library, made for tonight.")
-                        .font(.subheadline).foregroundStyle(.white.opacity(0.6))
-                }.padding(.horizontal, 20).padding(.top, 12)
-                if let featured {
-                    FeaturedBanner(item: featured, service: service)
+                HStack(spacing: 14) {
+                    Text("Discover")
+                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                    Spacer()
+                    Button { model.selectedTab = .settings } label: {
+                        Image(systemName: "person.crop.circle")
+                            .font(.title3.weight(.semibold))
+                            .frame(width: 40, height: 40)
+                            .background(.white.opacity(0.08), in: Circle())
+                    }
+                    .accessibilityLabel("Profile")
+                    Button { model.selectedTab = .settings } label: {
+                        Image(systemName: "gearshape")
+                            .font(.title3.weight(.semibold))
+                            .frame(width: 40, height: 40)
+                            .background(.white.opacity(0.08), in: Circle())
+                    }
+                    .accessibilityLabel("Settings")
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                if !service.featuredItems.isEmpty {
+                    FeaturedCarousel(items: service.featuredItems, service: service,
+                                     isActive: model.selectedTab == .home)
                 } else if service.isLoading {
                     ProgressView("Loading your library…").frame(maxWidth: .infinity, minHeight: 250)
                 } else {
@@ -110,10 +124,10 @@ struct HomeView: View {
                         Button("Refresh library", action: model.connect).buttonStyle(.borderedProminent)
                     }.padding(.horizontal, 20)
                 }
-                ForEach(service.discoveryRows) { row in
+                ForEach(service.discoveryRows.filter { $0.kind != .nextUp }) { row in
                     DiscoveryContentRow(row: row, service: service)
                 }
-                if service.discoveryRows.isEmpty && service.isLoading && featured != nil {
+                if service.discoveryRows.isEmpty && service.isLoading && !service.featuredItems.isEmpty {
                     ProgressView("Finding more to watch…").frame(maxWidth: .infinity)
                 }
             }.padding(.bottom, 30)
@@ -290,7 +304,7 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 LibraryHeading(title: "Settings", count: nil)
-                VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
                     Label("CONNECTED TO SILO", systemImage: "checkmark.circle.fill")
                         .font(.caption.bold()).foregroundStyle(AppPalette.accent)
                     Text(model.libraryService.serverInfo?.serverName ?? "Silo").font(.title2.bold())
@@ -386,7 +400,7 @@ struct ConnectionView: View {
     }
 }
 
-private enum AppPalette {
+enum AppPalette {
     static let background = Color(red: 0.035, green: 0.055, blue: 0.09)
     static let surface = Color(red: 0.09, green: 0.12, blue: 0.18)
     static let accent = Color(red: 0.48, green: 0.84, blue: 1)
@@ -416,57 +430,6 @@ private struct FilterPill: View {
             .padding(.horizontal, 14).padding(.vertical, 10)
             .background(AppPalette.surface, in: Capsule())
             .overlay(Capsule().stroke(.white.opacity(0.1)))
-    }
-}
-
-struct FeaturedBanner: View {
-    let item: MediaItem
-    let service: LibraryService
-    var body: some View {
-        NavigationLink(destination: MediaDetailView(item: item, service: service)) {
-            ZStack(alignment: .bottomLeading) {
-                BackdropArtworkView(item: item, service: service)
-                    .frame(height: 330).clipped()
-                    .overlay(LinearGradient(colors: [.clear, .black.opacity(0.35), .black.opacity(0.95)], startPoint: .top, endPoint: .bottom))
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("FEATURED  ·  \(item.kind == .movie ? "MOVIE" : "SERIES")")
-                        .font(.caption.bold()).tracking(2).foregroundStyle(AppPalette.accent)
-                    Text(item.title).font(.title.bold()).lineLimit(2)
-                    Text(item.subtitle).font(.subheadline).foregroundStyle(.white.opacity(0.75))
-                    Label("View details", systemImage: "arrow.up.right")
-                        .font(.subheadline.bold()).padding(.top, 6)
-                }.padding(22)
-            }
-            .frame(height: 330)
-            .clipShape(RoundedRectangle(cornerRadius: 24))
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 20)
-    }
-}
-
-private struct BackdropArtworkView: View {
-    let item: MediaItem
-    let service: LibraryService
-    @State private var image: UIImage?
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                LinearGradient(colors: [AppPalette.surface, AppPalette.background], startPoint: .top, endPoint: .bottom)
-                if let image {
-                    Image(uiImage: image).resizable().scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .clipped()
-                }
-            }
-        }
-        .task(id: item.backdropURL ?? item.imageURL) {
-            image = nil
-            if let url = item.backdropURL ?? item.imageURL,
-               let data = await service.artworkData(at: url) {
-                image = UIImage(data: data)
-            }
-        }
     }
 }
 
@@ -861,45 +824,13 @@ struct FullScreenPlaybackView: View {
                         .padding(.horizontal, 8).padding(.vertical, 3)
                         .background(.red, in: Capsule())
                 }
-                if let item = model.mediaItem ?? playback.currentItem, item.kind == .episode {
-                    HStack(spacing: 8) {
-                        if let series = item.seriesName {
-                            Text(series.uppercased())
-                                .font(.caption2.weight(.bold))
-                                .tracking(1.4)
-                                .foregroundStyle(.cyan)
-                        }
-                        if let s = item.seasonNumber, let e = item.episodeNumber {
-                            Text("S\(s):E\(e)")
-                                .font(.caption2.weight(.bold))
-                                .tracking(1)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
-                                .foregroundStyle(.white)
-                        }
-                    }
-                }
-                Text((model.mediaItem ?? playback.currentItem)?.title ?? playback.title ?? "Now Playing")
+                let currentItem = model.mediaItem ?? playback.currentItem
+                Text(playerTitle(for: currentItem))
                     .font(.title3.weight(.bold))
                     .foregroundStyle(.white)
-                    .lineLimit(1)
-
-                let metaItems: [String] = {
-                    var items: [String] = []
-                    if let year = (model.mediaItem ?? playback.currentItem)?.year { items.append(String(year)) }
-                    if let runtime = (model.mediaItem ?? playback.currentItem)?.runtimeMinutes {
-                        items.append("\(runtime) min")
-                    } else if model.diagnostics.duration > 0 {
-                        items.append(PlayerTimeFormatter.formatElapsed(model.diagnostics.duration))
-                    }
-                    if !model.source.resolution.isEmpty && model.source.resolution != "—" { items.append(model.source.resolution) }
-                    if !model.source.videoCodec.isEmpty { items.append(model.source.videoCodec.uppercased()) }
-                    if !model.source.audioCodec.isEmpty { items.append(model.source.audioCodec.uppercased()) }
-                    return items
-                }()
-                if !metaItems.isEmpty {
-                    Text(metaItems.joined(separator: "  ·  "))
+                    .lineLimit(2)
+                if let year = currentItem?.year, currentItem?.kind == .movie {
+                    Text(String(year))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.white.opacity(0.65))
                 }
@@ -940,7 +871,7 @@ struct FullScreenPlaybackView: View {
             }
 
             // Playback Controls Row
-            HStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 0) {
                 // Leading: Minimize
                 Button {
                     controls.cancelTimer()
@@ -955,10 +886,8 @@ struct FullScreenPlaybackView: View {
                 }
                 .accessibilityLabel("Minimize player")
 
-                Spacer()
-
-                // Center cluster: Rewind, Play/Pause, Forward, Next Episode
-                HStack(spacing: 26) {
+                // Playback controls stay grouped toward the lower left for a quieter cinematic overlay.
+                HStack(spacing: 14) {
                     Button {
                         controls.activity()
                         if model.source.isLive { playback.previousLiveChannel() }
@@ -971,8 +900,7 @@ struct FullScreenPlaybackView: View {
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 46, height: 46)
-                            .background(Color.black.opacity(0.55), in: Circle())
-                            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                            .background(.ultraThinMaterial, in: Circle())
                     }
                     .accessibilityLabel(model.source.isLive ? "Previous channel" : "Rewind 10 seconds")
 
@@ -985,8 +913,8 @@ struct FullScreenPlaybackView: View {
                             .font(.system(size: 28, weight: .bold))
                             .foregroundStyle(Color.black)
                             .frame(width: 68, height: 68)
-                            .background(Color.white, in: Circle())
-                            .shadow(color: Color.black.opacity(0.4), radius: 6)
+                            .background(.white.opacity(0.92), in: Circle())
+                            .shadow(color: Color.black.opacity(0.35), radius: 10)
                     }
                     .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
 
@@ -1002,8 +930,7 @@ struct FullScreenPlaybackView: View {
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 46, height: 46)
-                            .background(Color.black.opacity(0.55), in: Circle())
-                            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                            .background(.ultraThinMaterial, in: Circle())
                     }
                     .accessibilityLabel(model.source.isLive ? "Next channel" : "Forward 10 seconds")
 
@@ -1024,7 +951,7 @@ struct FullScreenPlaybackView: View {
                     }
                 }
 
-                Spacer()
+                Spacer(minLength: 18)
 
                 // Trailing cluster: Audio/Subtitle shortcut, Settings
                 HStack(spacing: 12) {
@@ -1038,8 +965,7 @@ struct FullScreenPlaybackView: View {
                             .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
-                            .background(Color.black.opacity(0.55), in: Circle())
-                            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                            .background(.ultraThinMaterial, in: Circle())
                     }
                     .accessibilityLabel("Audio and Subtitles")
 
@@ -1053,8 +979,7 @@ struct FullScreenPlaybackView: View {
                             .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
-                            .background(Color.black.opacity(0.55), in: Circle())
-                            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                            .background(.ultraThinMaterial, in: Circle())
                     }
                     .accessibilityLabel("Playback Settings")
                 }
@@ -1062,6 +987,14 @@ struct FullScreenPlaybackView: View {
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 20)
+    }
+
+    private func playerTitle(for item: MediaItem?) -> String {
+        guard let item else { return playback.title ?? "Now Playing" }
+        if item.kind == .episode, let seriesName = item.seriesName {
+            return "\(seriesName) · \(item.title)"
+        }
+        return item.title
     }
 
     private func checkNextEpisode() async {

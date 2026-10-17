@@ -3,42 +3,108 @@ import Foundation
 import ImageIO
 import UIKit
 
-/// Off-main, size-bounded artwork decoding shared by every artwork consumer.
-///
-/// The network layer (`LibraryService.artworkData(at:)`) keeps its own deduped,
-/// cancelable download cache; this layer keeps the decoded derivatives cache
-/// keyed by URL, downsamples to the displaying surface's pixel width with
-/// ImageIO (`kCGImageSourceShouldCacheImmediately`), and decodes off the main
-/// thread so scrolling never stalls or flashes placeholders while cells are
-/// recreated.
+/// Size-bounded derivatives for artwork surfaces. Download sharing belongs to
+/// LibraryService; this layer also shares the off-main decode among callers.
 @MainActor
 enum ArtworkDecoding {
-    private static let cache: NSCache<NSURL, UIImage> = {
-        let cache = NSCache<NSURL, UIImage>()
+    private final class CacheKey: NSObject {
+        let value: ArtworkRequestKey
+        init(_ value: ArtworkRequestKey) { self.value = value }
+        override var hash: Int { value.hashValue }
+        override func isEqual(_ object: Any?) -> Bool {
+            (object as? CacheKey)?.value == value
+        }
+    }
+
+    private static let cache: NSCache<CacheKey, UIImage> = {
+        let cache = NSCache<CacheKey, UIImage>()
         cache.totalCostLimit = 48 * 1024 * 1024
         return cache
     }()
+    private struct DecodeWork {
+        let id: UUID
+        let task: Task<UIImage?, Never>
+        var waiters: Set<UUID>
+    }
+    private static var inFlight: [ArtworkRequestKey: DecodeWork] = [:]
 
-    /// TargetWidth in pixels (never stretched; the thumbnailer only downsizes).
-    static func image(at url: URL?, service: LibraryService?, targetPixelWidth: CGFloat) async -> UIImage? {
+    static func requestKey(at url: URL?, service: LibraryService?, targetPixelWidth: CGFloat) -> ArtworkRequestKey? {
         guard let url, let service, targetPixelWidth >= 32 else { return nil }
-        if let decoded = cache.object(forKey: url as NSURL) { return decoded }
-        guard let data = await service.artworkData(at: url) else { return nil }
-        let pixelWidth = max(120, targetPixelWidth)
-        let decoded = await Task.detached(priority: .userInitiated) {
-            Self.decode(data: data, maxPixelWidth: pixelWidth)
-        }.value
-        guard let decoded else { return nil }
-        cache.setObject(decoded, forKey: url as NSURL,
-                        cost: max(1, Int(decoded.size.width * decoded.size.height * decoded.scale * decoded.scale * 4)))
-        return decoded
+        let width = Int(min(1600, max(120, targetPixelWidth)).rounded(.up))
+        return ArtworkRequestKey(scope: service.artworkScope, url: url, pixelWidth: width)
     }
 
-    nonisolated static func decode(data: Data, maxPixelWidth: CGFloat) -> UIImage? {
+    /// Synchronous lookup lets a newly recreated SwiftUI cell render a decoded
+    /// image on its first frame, without a placeholder while an async task starts.
+    static func cachedImage(for key: ArtworkRequestKey?) -> UIImage? {
+        guard let key else { return nil }
+        return cache.object(forKey: CacheKey(key))
+    }
+
+    static func image(at url: URL?, service: LibraryService?, targetPixelWidth: CGFloat) async -> UIImage? {
+        guard let service,
+              let key = requestKey(at: url, service: service, targetPixelWidth: targetPixelWidth) else { return nil }
+        return await image(for: key, service: service)
+    }
+
+    static func image(for key: ArtworkRequestKey, service: LibraryService) async -> UIImage? {
+        guard service.artworkScope == key.scope else { return nil }
+        if let cached = cache.object(forKey: CacheKey(key)) { return cached }
+        let waiterID = UUID()
+        let work: DecodeWork
+        if var existing = inFlight[key] {
+            existing.waiters.insert(waiterID)
+            inFlight[key] = existing
+            work = existing
+        } else {
+            // The shared task remains alive while at least one cell needs it.
+            let task = Task { @MainActor in
+                guard let data = await service.artworkData(at: key.url), !Task.isCancelled else {
+                    return nil as UIImage?
+                }
+                let decoded = await Task.detached(priority: .userInitiated) {
+                    decode(data: data, targetPixelWidth: key.pixelWidth)
+                }.value
+                guard let decoded, !Task.isCancelled,
+                      service.artworkScope == key.scope else { return nil }
+                let cost = decoded.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+                cache.setObject(decoded, forKey: CacheKey(key), cost: max(1, cost))
+                return decoded
+            }
+            work = DecodeWork(id: UUID(), task: task, waiters: [waiterID])
+            inFlight[key] = work
+        }
+        return await withTaskCancellationHandler {
+            let image = await work.task.value
+            releaseWaiter(for: key, workID: work.id, waiterID: waiterID)
+            return Task.isCancelled ? nil : image
+        } onCancel: {
+            Task { @MainActor in releaseWaiter(for: key, workID: work.id, waiterID: waiterID) }
+        }
+    }
+
+    private static func releaseWaiter(for key: ArtworkRequestKey, workID: UUID, waiterID: UUID) {
+        guard var work = inFlight[key], work.id == workID,
+              work.waiters.remove(waiterID) != nil else { return }
+        if work.waiters.isEmpty {
+            inFlight[key] = nil
+            work.task.cancel()
+        } else {
+            inFlight[key] = work
+        }
+    }
+
+    nonisolated private static func decode(data: Data, targetPixelWidth: Int) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
+        let width = (properties?[kCGImagePropertyPixelWidth as String] as? NSNumber)?.doubleValue ?? 1
+        let height = (properties?[kCGImagePropertyPixelHeight as String] as? NSNumber)?.doubleValue ?? 1
+        // ImageIO caps the longest dimension. Preserve the requested width
+        // for portrait posters instead of decoding them too small.
+        let longEdge = Int(ceil(Double(targetPixelWidth) * max(1, height / max(1, width))))
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelWidth,
+            kCGImageSourceThumbnailMaxPixelSize: longEdge,
             kCGImageSourceShouldCacheImmediately: true,
         ] as CFDictionary) else { return nil }
         return UIImage(cgImage: image)

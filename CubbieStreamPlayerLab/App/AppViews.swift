@@ -535,21 +535,48 @@ struct ArtworkView: View {
     var wide: Bool = false
     var targetPixelWidth: CGFloat = 480
     @State private var artwork: UIImage?
-    @State private var isLoaded = false
+    @State private var loadedIdentity: DisplayIdentity?
+    @State private var failedIdentity: DisplayIdentity?
+
+    private struct DisplayIdentity: Hashable {
+        let itemID: String
+        let request: ArtworkRequestKey?
+    }
 
     var body: some View {
+        let source = ArtworkPriority.preferred(wide: wide, for: item)
+        let request = ArtworkDecoding.requestKey(at: source, service: service,
+                                                 targetPixelWidth: targetPixelWidth)
+        let identity = DisplayIdentity(itemID: item.id, request: request)
+        let visibleArtwork = ArtworkDecoding.cachedImage(for: request)
+            ?? (loadedIdentity == identity ? artwork : nil)
         ZStack {
             LinearGradient(colors: [.indigo.opacity(0.8), .black], startPoint: .top, endPoint: .bottom)
-            if let artwork { Image(uiImage: artwork).resizable().scaledToFill() }
-            else if isLoaded { fallbackGradient }
+            if let visibleArtwork { Image(uiImage: visibleArtwork).resizable().scaledToFill() }
+            else if request == nil || failedIdentity == identity { fallbackGradient }
             else { placeholderGradient }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .task(id: ArtworkPriority.preferred(wide: wide, for: item)) {
-            isLoaded = false
-            let source = ArtworkPriority.preferred(wide: wide, for: item)
-            artwork = await ArtworkDecoding.image(at: source, service: service, targetPixelWidth: targetPixelWidth)
-            isLoaded = true
+        .task(id: identity) {
+            if let cached = ArtworkDecoding.cachedImage(for: request) {
+                artwork = cached
+                loadedIdentity = identity
+                failedIdentity = nil
+                return
+            }
+            guard let request else {
+                failedIdentity = identity
+                return
+            }
+            let image = await ArtworkDecoding.image(for: request, service: service)
+            guard !Task.isCancelled else { return }
+            if let image {
+                artwork = image
+                loadedIdentity = identity
+                failedIdentity = nil
+            } else if loadedIdentity != identity {
+                failedIdentity = identity
+            }
         }
     }
 

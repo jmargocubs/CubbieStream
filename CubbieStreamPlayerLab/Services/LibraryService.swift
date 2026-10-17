@@ -25,6 +25,7 @@ final class LibraryService {
     private var token: String?
     private let keychain: any SessionStorage
     private let httpSession: URLSession
+    private let artworkInstanceID = UUID()
     private var pendingSessionRestore = false
     private var sessionGeneration = 0
     private var movieQueryGeneration = 0
@@ -33,13 +34,21 @@ final class LibraryService {
     private var movieQuerySignature = "Title||All"
     private var showQuerySignature = "Title||All"
     @ObservationIgnored private let artworkCache = NSCache<NSURL, NSData>()
-    @ObservationIgnored private var artworkTasks: [URL: Task<Data?, Never>] = [:]
+    @ObservationIgnored private let artworkDownloadGate = ArtworkDownloadGate(limit: 4)
+    private struct ArtworkDownload {
+        let id: UUID
+        let task: Task<Data?, Never>
+        var waiters: Set<UUID>
+    }
+    @ObservationIgnored private var artworkTasks: [URL: ArtworkDownload] = [:]
     /// Featured-series Next Up resolved beyond the prefetched page, tracked as
     /// observable state so carousel buttons update once resolution lands.
     private(set) var resolvedNextUpBySeries: [String: MediaItem] = [:]
     private(set) var resolvedNextUpIdentifiers = Set<String>()
     @ObservationIgnored private var inFlightNextUpResolutions = Set<String>()
     @ObservationIgnored private var failedNextUpResolution = Set<String>()
+
+    var artworkScope: String { "\(artworkInstanceID)|\(sessionGeneration)|\(user?.id ?? "")|\(serverURL.absoluteString)" }
 
     init(keychain: any SessionStorage = KeychainStore(), session: URLSession = .shared) {
         self.keychain = keychain
@@ -78,10 +87,11 @@ final class LibraryService {
         pendingSessionRestore = false
         keychain.delete(account: "session")
         movieQueryGeneration += 1; showQueryGeneration += 1; discoveryGeneration += 1
+        isLoading = false; isLoadingMoreMovies = false; isLoadingMoreShows = false
         token = nil; user = nil; isAuthenticated = false; serverInfo = nil; libraries = []; movies = []; shows = []
         movieTotal = 0; showTotal = 0; discoveryRows = []; featuredItems = []; featuredItem = nil; nextUpEpisodes = []; availableMovieGenres = []
         resolvedNextUpBySeries = [:]; resolvedNextUpIdentifiers = []; inFlightNextUpResolutions = []; failedNextUpResolution = []
-        artworkTasks.values.forEach { $0.cancel() }
+        artworkTasks.values.forEach { $0.task.cancel() }
         artworkTasks.removeAll()
         artworkCache.removeAllObjects()
     }
@@ -93,16 +103,52 @@ final class LibraryService {
 
     func artworkData(at url: URL) async -> Data? {
         if let cached = artworkCache.object(forKey: url as NSURL) { return cached as Data }
-        if let task = artworkTasks[url] { return await task.value }
-        let client = makeClient()
+        let waiterID = UUID()
+        let download: ArtworkDownload
+        if var existing = artworkTasks[url] {
+            existing.waiters.insert(waiterID)
+            artworkTasks[url] = existing
+            download = existing
+        } else {
+            let client = makeClient()
+            let gate = artworkDownloadGate
+            let task = Task<Data?, Never> {
+                guard await gate.acquire() else { return nil }
+                if Task.isCancelled {
+                    await gate.release()
+                    return nil
+                }
+                let data = try? await client.artworkData(url: url)
+                await gate.release()
+                return data
+            }
+            download = ArtworkDownload(id: UUID(), task: task, waiters: [waiterID])
+            artworkTasks[url] = download
+        }
         let generation = sessionGeneration
-        let task = Task<Data?, Never> { try? await client.artworkData(url: url) }
-        artworkTasks[url] = task
-        let data = await task.value
+        let data = await withTaskCancellationHandler {
+            let value = await download.task.value
+            releaseArtworkWaiter(at: url, downloadID: download.id, waiterID: waiterID)
+            return Task.isCancelled ? nil : value
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.releaseArtworkWaiter(at: url, downloadID: download.id, waiterID: waiterID)
+            }
+        }
         guard generation == sessionGeneration else { return nil }
-        artworkTasks[url] = nil
         if let data { artworkCache.setObject(data as NSData, forKey: url as NSURL, cost: data.count) }
         return data
+    }
+
+    private func releaseArtworkWaiter(at url: URL, downloadID: UUID, waiterID: UUID) {
+        guard var download = artworkTasks[url], download.id == downloadID,
+              download.waiters.remove(waiterID) != nil else { return }
+        if download.waiters.isEmpty {
+            artworkTasks[url] = nil
+            download.task.cancel()
+        } else {
+            artworkTasks[url] = download
+        }
     }
 
     func seasons(for series: MediaItem) async throws -> [MediaItem] {
@@ -221,31 +267,67 @@ final class LibraryService {
 
     private func loadLibraries(generation: Int) async {
         guard let user else { return }
-        do {
-            let client = makeClient()
-            let info = try await client.serverInfo()
-            let views = try await client.libraries(userID: user.id)
-            let loadedMovies = try await client.itemPage(userID: user.id, types: "Movie")
-            let loadedShows = try await client.itemPage(userID: user.id, types: "Series")
-            guard generation == sessionGeneration else { return }
-            serverInfo = info
-            libraries = views.map { MediaLibrary(id: $0.id, name: $0.name, collectionType: $0.collectionType, itemCount: nil) }
-            movieQueryGeneration += 1; showQueryGeneration += 1
-            isLoadingMoreMovies = false; isLoadingMoreShows = false
-            movies = loadedMovies.items.map { mediaItem(from: $0, client: client) }
-            shows = loadedShows.items.map { mediaItem(from: $0, client: client) }
-            movieTotal = loadedMovies.totalCount
-            showTotal = loadedShows.totalCount
-            movieQuerySignature = "Title||All"
-            showQuerySignature = "Title||All"
-            await loadDiscoveryRows(generation: generation)
-        } catch {
-            guard generation == sessionGeneration else { return }
-            if case JellyfinAPIError.unauthorized = error {
-                logout()
-                errorMessage = "Your Silo session expired. Sign in again."
-            } else {
-                errorMessage = error.localizedDescription
+        let client = makeClient()
+        movieQueryGeneration += 1; showQueryGeneration += 1
+        movieQuerySignature = "Title||All"; showQuerySignature = "Title||All"
+        isLoadingMoreMovies = false; isLoadingMoreShows = false
+        let movieGeneration = movieQueryGeneration
+        let showGeneration = showQueryGeneration
+        discoveryGeneration += 1
+        let requestGeneration = discoveryGeneration
+        var pages: [DiscoveryKind: JellyfinItemsPage] = [:]
+        // The first group can show Home content without waiting for library
+        // metadata, and every request after it shares the same four-slot cap.
+        let requests: [StartupRequest] = [
+            .serverInfo, .discovery(.recentMovies), .movies, .shows,
+            .discovery(.continueWatching), .discovery(.recentEpisodes),
+            .discovery(.favorites), .discovery(.nextUp), .discovery(.unwatched),
+            .libraries, .genres
+        ]
+        await withTaskGroup(of: StartupResult.self) { group in
+            for request in requests.prefix(4) {
+                group.addTask { await request.perform(client: client, userID: user.id) }
+            }
+            var nextRequest = 4
+            for await result in group {
+                guard generation == sessionGeneration,
+                      requestGeneration == discoveryGeneration,
+                      !Task.isCancelled else {
+                    group.cancelAll()
+                    break
+                }
+                switch result {
+                case .serverInfo(let info): serverInfo = info
+                case .libraries(let views):
+                    libraries = views.map { MediaLibrary(id: $0.id, name: $0.name, collectionType: $0.collectionType, itemCount: nil) }
+                case .movies(let page):
+                    if movieGeneration == movieQueryGeneration {
+                        movies = page.items.map { mediaItem(from: $0, client: client) }
+                        movieTotal = page.totalCount
+                        availableMovieGenres = Array(Set(movies.flatMap(\.genres))).sorted()
+                    }
+                case .shows(let page):
+                    if showGeneration == showQueryGeneration {
+                        shows = page.items.map { mediaItem(from: $0, client: client) }
+                        showTotal = page.totalCount
+                    }
+                case .discovery(let kind, let page):
+                    pages[kind] = page
+                    publishDiscoveryPages(pages, client: client)
+                case .genres(let genres): availableMovieGenres = genres.sorted()
+                case .failure(let message):
+                    if errorMessage == nil { errorMessage = message }
+                case .unauthorized:
+                    group.cancelAll()
+                    logout()
+                    errorMessage = "Your Silo session expired. Sign in again."
+                }
+                guard generation == sessionGeneration else { break }
+                if nextRequest < requests.count {
+                    let request = requests[nextRequest]
+                    nextRequest += 1
+                    group.addTask { await request.perform(client: client, userID: user.id) }
+                }
             }
         }
     }
@@ -258,6 +340,8 @@ final class LibraryService {
         if reset {
             if isMovie, signature == movieQuerySignature, !movies.isEmpty { return }
             if !isMovie, signature == showQuerySignature, !shows.isEmpty { return }
+            // The startup request for the default sort is already in flight.
+            if (isLoading || pendingSessionRestore) && signature == "Title||All" { return }
             if isMovie {
                 movieQueryGeneration += 1; movies = []; movieTotal = 0
                 movieQuerySignature = signature; isLoadingMoreMovies = false
@@ -306,21 +390,7 @@ final class LibraryService {
                                totalCount: page.totalCount)
     }
 
-    private func loadDiscoveryRows(generation: Int) async {
-        guard let user, token != nil else { return }
-        let client = makeClient()
-        discoveryGeneration += 1
-        let requestGeneration = discoveryGeneration
-        var pages: [DiscoveryKind: JellyfinItemsPage] = [:]
-        await withTaskGroup(of: (DiscoveryKind, JellyfinItemsPage?).self) { group in
-            for kind in DiscoveryKind.allCases {
-                group.addTask { (kind, try? await client.discoveryPage(kind, userID: user.id)) }
-            }
-            for await (kind, page) in group {
-                if let page { pages[kind] = page }
-            }
-        }
-        guard generation == sessionGeneration, requestGeneration == discoveryGeneration else { return }
+    private func publishDiscoveryPages(_ pages: [DiscoveryKind: JellyfinItemsPage], client: JellyfinAPIClient) {
         var seen = Set<String>()
         featuredItem = nil
         nextUpEpisodes = pages[.nextUp]?.items.map { mediaItem(from: $0, client: client) } ?? []
@@ -343,9 +413,6 @@ final class LibraryService {
                                 hasMore: page.items.count < page.totalCount,
                                 nextStartIndex: page.items.count)
         }
-        let genres = try? await client.genres(userID: user.id)
-        guard generation == sessionGeneration else { return }
-        availableMovieGenres = genres?.sorted() ?? Array(Set(movies.flatMap(\.genres))).sorted()
     }
 
     func loadMoreDiscovery(_ kind: DiscoveryKind) async {
@@ -413,4 +480,37 @@ final class LibraryService {
     }
 
     private struct Session: Codable { let serverURL: String; let token: String; let userID: String; let userName: String }
+}
+
+private enum StartupRequest {
+    case serverInfo, libraries, movies, shows, discovery(DiscoveryKind), genres
+
+    func perform(client: JellyfinAPIClient, userID: String) async -> StartupResult {
+        do {
+            switch self {
+            case .serverInfo: return .serverInfo(try await client.serverInfo())
+            case .libraries: return .libraries(try await client.libraries(userID: userID))
+            case .movies: return .movies(try await client.itemPage(userID: userID, types: "Movie"))
+            case .shows: return .shows(try await client.itemPage(userID: userID, types: "Series"))
+            case .discovery(let kind):
+                return .discovery(kind, try await client.discoveryPage(kind, userID: userID))
+            case .genres: return .genres(try await client.genres(userID: userID))
+            }
+        } catch JellyfinAPIError.unauthorized {
+            return .unauthorized
+        } catch {
+            return .failure(error.localizedDescription)
+        }
+    }
+}
+
+private enum StartupResult {
+    case serverInfo(JellyfinServerInfo)
+    case libraries([JellyfinItem])
+    case movies(JellyfinItemsPage)
+    case shows(JellyfinItemsPage)
+    case discovery(DiscoveryKind, JellyfinItemsPage)
+    case genres([String])
+    case failure(String)
+    case unauthorized
 }

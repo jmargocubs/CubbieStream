@@ -38,11 +38,12 @@ struct FeaturedCarousel: View {
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 0) {
                     ForEach(items) { item in
+                        let hasNextUp = service.nextUpEpisode(for: item) != nil
                         FeaturedPage(
                             item: item,
                             service: service,
                             isPreparing: isPreparing,
-                            actionTitle: FeaturedTitleSelector.actionTitle(for: item, hasNextUp: service.nextUpEpisode(for: item) != nil),
+                            primaryAction: FeaturedTitleSelector.primaryAction(for: item, hasNextUp: hasNextUp),
                             onPlay: { startFeaturedPlayback(item) },
                             onDetails: { detailItem = item },
                             onPressChange: { pressed in isPressing = pressed }
@@ -145,7 +146,7 @@ private struct FeaturedPage: View {
     let item: MediaItem
     let service: LibraryService
     let isPreparing: Bool
-    let actionTitle: String
+    let primaryAction: FeaturedPrimaryAction
     let onPlay: () -> Void
     let onDetails: () -> Void
     let onPressChange: (Bool) -> Void
@@ -154,13 +155,13 @@ private struct FeaturedPage: View {
         ZStack(alignment: .bottomLeading) {
             FeaturedBackdrop(item: item, service: service)
             LinearGradient(
-                stops: [.init(color: .black.opacity(0.05), location: 0),
-                        .init(color: .black.opacity(0.18), location: 0.45),
-                        .init(color: .black.opacity(0.85), location: 0.82),
+                stops: [.init(color: .black.opacity(0.02), location: 0),
+                        .init(color: .black.opacity(0.12), location: 0.5),
+                        .init(color: .black.opacity(0.82), location: 0.85),
                         .init(color: AppPalette.background, location: 1.0)],
                 startPoint: .top, endPoint: .bottom
             )
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 Spacer(minLength: 0)
                 titleView
                 Text(FeaturedTitleSelector.metadataLine(for: item))
@@ -168,18 +169,27 @@ private struct FeaturedPage: View {
                 if let overview = item.overview, !overview.isEmpty {
                     Text(overview)
                         .font(.subheadline).foregroundStyle(.white.opacity(0.72))
-                        .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
-                HStack(spacing: 12) {
-                    playButton
-                    detailsButton
-                }
-                .padding(.top, 4)
+                actionRow
+                    .padding(.top, 6)
             }
             .padding(.horizontal, 24)
-            .padding(.bottom, 26)
+            .padding(.bottom, 34)
         }
         .frame(height: 470)
+    }
+
+    @ViewBuilder private var actionRow: some View {
+        switch primaryAction {
+        case .play(let title):
+            HStack(spacing: 12) {
+                playButton(title: title)
+                detailsButton
+            }
+        case .details:
+            singleDetailsButton
+        }
     }
 
     @ViewBuilder private var titleView: some View {
@@ -198,12 +208,12 @@ private struct FeaturedPage: View {
             .shadow(color: .black.opacity(0.55), radius: 8, y: 2)
     }
 
-    private var playButton: some View {
+    private func playButton(title: String) -> some View {
         Button(action: onPlay) {
             HStack(spacing: 8) {
                 Image(systemName: isPreparing ? "hourglass" : "play.fill")
                     .font(.subheadline.weight(.bold))
-                Text(isPreparing ? "Preparing…" : actionTitle)
+                Text(isPreparing ? "Preparing…" : title)
                     .font(.subheadline.weight(.semibold))
             }
             .foregroundStyle(.black)
@@ -224,6 +234,21 @@ private struct FeaturedPage: View {
             .padding(.horizontal, 18).frame(height: 46)
             .background(.white.opacity(0.16), in: Capsule())
             .overlay(Capsule().stroke(.white.opacity(0.25)))
+        }
+        .buttonStyle(PressTrackingButtonStyle(onChange: onPressChange))
+    }
+
+    /// Single affordance for titles that cannot be played directly, so the card
+    /// never shows two identical Details buttons.
+    private var singleDetailsButton: some View {
+        Button(action: onDetails) {
+            HStack(spacing: 8) {
+                Image(systemName: "info.circle").font(.subheadline.weight(.bold))
+                Text("Details").font(.subheadline.weight(.semibold))
+            }
+            .foregroundStyle(.black)
+            .padding(.horizontal, 20).frame(height: 46)
+            .background(.white, in: Capsule())
         }
         .buttonStyle(PressTrackingButtonStyle(onChange: onPressChange))
     }

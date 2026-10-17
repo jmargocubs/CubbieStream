@@ -71,6 +71,16 @@ struct FeaturedCarouselTests {
         precondition(noArt.map(\.id) == ["x", "y"], "Missing artwork does not drop a title")
         precondition(noArt.allSatisfy { $0.backdropURL == nil })
 
+        // 9. Primary action collapses to a single Details affordance when a title
+        //    cannot be played directly, so the card never renders Details twice.
+        precondition(FeaturedTitleSelector.primaryAction(for: movie("m"), hasNextUp: false) == .play(title: "Play"))
+        precondition(FeaturedTitleSelector.primaryAction(for: movie("m", progress: 1_000), hasNextUp: false) == .play(title: "Resume"))
+        precondition(FeaturedTitleSelector.primaryAction(for: s1, hasNextUp: true) == .play(title: "Play Episode"))
+        precondition(FeaturedTitleSelector.primaryAction(for: s1, hasNextUp: false) == .details)
+        precondition(FeaturedTitleSelector.primaryAction(for: live, hasNextUp: false) == .details)
+        precondition(FeaturedTitleSelector.actionTitle(for: s1, hasNextUp: false) == "Details",
+                     "Label and primary action stay in sync")
+
         print("Featured carousel tests passed")
     }
 }

@@ -20,7 +20,6 @@ struct CubbieStreamRootView: View {
             }
         }
         .toolbarBackground(AppPalette.background, for: .tabBar)
-        .toolbarBackground(.visible, for: .tabBar)
         .overlay {
             if playback.mountsVideo(.mini), let session = playback.session {
                 GeometryReader { geo in
@@ -89,52 +88,63 @@ struct HomeView: View {
     let model: AppViewModel
     private var service: LibraryService { model.libraryService }
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 30) {
-                HStack(spacing: 14) {
-                    Text("Discover")
-                        .font(.system(size: 32, weight: .bold, design: .rounded))
-                    Spacer()
-                    Button { model.selectedTab = .settings } label: {
-                        Image(systemName: "person.crop.circle")
-                            .font(.title3.weight(.semibold))
-                            .frame(width: 40, height: 40)
-                            .background(.white.opacity(0.08), in: Circle())
+        ZStack(alignment: .topTrailing) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 30) {
+                    if !service.featuredItems.isEmpty {
+                        FeaturedCarousel(items: service.featuredItems, service: service,
+                                         isActive: model.selectedTab == .home)
+                    } else if service.isLoading {
+                        ProgressView("Loading your library…")
+                            .frame(maxWidth: .infinity, minHeight: 250)
+                            .padding(.top, 80)
+                    } else {
+                        VStack(spacing: 14) {
+                            EmptyState(title: "Your library is empty", message: service.errorMessage ?? "Refresh your library to check for media.", icon: "film.stack")
+                            Button("Refresh library", action: model.connect).buttonStyle(.borderedProminent)
+                        }.padding(.horizontal, 20).padding(.top, 80)
                     }
-                    .accessibilityLabel("Profile")
-                    Button { model.selectedTab = .settings } label: {
-                        Image(systemName: "gearshape")
-                            .font(.title3.weight(.semibold))
-                            .frame(width: 40, height: 40)
-                            .background(.white.opacity(0.08), in: Circle())
+                    ForEach(service.discoveryRows.filter { $0.kind != .nextUp }) { row in
+                        DiscoveryContentRow(row: row, service: service)
                     }
-                    .accessibilityLabel("Settings")
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 20)
-                .padding(.top, 12)
-                if !service.featuredItems.isEmpty {
-                    FeaturedCarousel(items: service.featuredItems, service: service,
-                                     isActive: model.selectedTab == .home)
-                } else if service.isLoading {
-                    ProgressView("Loading your library…").frame(maxWidth: .infinity, minHeight: 250)
-                } else {
-                    VStack(spacing: 14) {
-                        EmptyState(title: "Your library is empty", message: service.errorMessage ?? "Refresh your library to check for media.", icon: "film.stack")
-                        Button("Refresh library", action: model.connect).buttonStyle(.borderedProminent)
-                    }.padding(.horizontal, 20)
-                }
-                ForEach(service.discoveryRows.filter { $0.kind != .nextUp }) { row in
-                    DiscoveryContentRow(row: row, service: service)
-                }
-                if service.discoveryRows.isEmpty && service.isLoading && !service.featuredItems.isEmpty {
-                    ProgressView("Finding more to watch…").frame(maxWidth: .infinity)
-                }
-            }.padding(.bottom, 30)
+                    if service.discoveryRows.isEmpty && service.isLoading && !service.featuredItems.isEmpty {
+                        ProgressView("Finding more to watch…").frame(maxWidth: .infinity)
+                    }
+                }.padding(.bottom, 30)
+            }
+            .ignoresSafeArea(edges: .top)
+            homeToolbar
         }
         .background(AppPalette.background)
         .scrollIndicators(.hidden)
         .toolbar(.hidden, for: .navigationBar)
+    }
+
+    /// Floating profile/settings controls that sit over the featured artwork
+    /// without adding a solid header bar above it.
+    private var homeToolbar: some View {
+        HStack(spacing: 12) {
+            Button { model.selectedTab = .settings } label: {
+                Image(systemName: "person.crop.circle")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().stroke(.white.opacity(0.18), lineWidth: 1))
+            }
+            .accessibilityLabel("Profile")
+            Button { model.selectedTab = .settings } label: {
+                Image(systemName: "gearshape")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().stroke(.white.opacity(0.18), lineWidth: 1))
+            }
+            .accessibilityLabel("Settings")
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
     }
 }
 
@@ -793,8 +803,8 @@ struct FullScreenPlaybackView: View {
                 .accessibilityLabel("Start Picture in Picture")
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 14)
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
     }
 
     private var cinematicBottomControls: some View {
@@ -985,8 +995,8 @@ struct FullScreenPlaybackView: View {
                 }
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 20)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 16)
     }
 
     private func playerTitle(for item: MediaItem?) -> String {

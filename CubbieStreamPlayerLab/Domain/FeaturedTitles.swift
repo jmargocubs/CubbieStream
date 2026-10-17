@@ -32,16 +32,26 @@ enum FeaturedTitleSelector {
         item.resumePositionTicks > 0
     }
 
-    /// Label for the primary action, accounting for series that need an episode.
-    static func actionTitle(for item: MediaItem, hasNextUp: Bool) -> String {
+    /// The carousel's primary button. Titles that cannot be played directly
+    /// (a series with no resolvable episode, or a live channel) collapse to a
+    /// single Details action so the card never shows two identical buttons.
+    static func primaryAction(for item: MediaItem, hasNextUp: Bool) -> FeaturedPrimaryAction {
         switch item.kind {
         case .movie, .episode:
-            return isResumable(item) ? "Resume" : "Play"
+            return .play(title: isResumable(item) ? "Resume" : "Play")
         case .series:
-            guard hasNextUp else { return "Details" }
-            return isResumable(item) ? "Resume" : "Play Episode"
+            guard hasNextUp else { return .details }
+            return .play(title: isResumable(item) ? "Resume" : "Play Episode")
         case .live:
-            return "Details"
+            return .details
+        }
+    }
+
+    /// Label for the primary action, accounting for series that need an episode.
+    static func actionTitle(for item: MediaItem, hasNextUp: Bool) -> String {
+        switch primaryAction(for: item, hasNextUp: hasNextUp) {
+        case .play(let title): return title
+        case .details: return "Details"
         }
     }
 
@@ -66,6 +76,13 @@ enum FeaturedTitleSelector {
 enum FeaturedPlaybackPlan: Equatable {
     case play(itemID: String)
     case openDetails
+}
+
+/// Primary carousel affordance: either a play/resume button with its label, or a
+/// single Details action for titles that cannot be played directly.
+enum FeaturedPrimaryAction: Equatable {
+    case play(title: String)
+    case details
 }
 
 enum FeaturedPlaybackRouter {

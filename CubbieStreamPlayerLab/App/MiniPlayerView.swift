@@ -35,6 +35,18 @@ struct MiniPlayerView: View {
                     .padding(7)
                 }
                 Spacer()
+                HStack {
+                    Spacer()
+                    Button { playback.expand() } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(.black.opacity(0.72), in: Circle())
+                    }
+                    .accessibilityLabel("Expand to full player")
+                    .padding(7)
+                }
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

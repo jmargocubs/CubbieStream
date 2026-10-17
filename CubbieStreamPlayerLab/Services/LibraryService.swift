@@ -99,17 +99,32 @@ final class LibraryService {
     }
 
     func seasons(for series: MediaItem) async throws -> [MediaItem] {
+        try await seasons(seriesID: series.id)
+    }
+
+    /// Series-ID entry point so the in-player episode picker can load a show's
+    /// seasons from a playing episode (which only carries `seriesID`).
+    func seasons(seriesID: String) async throws -> [MediaItem] {
         guard let user, token != nil else { throw JellyfinAPIError.unauthorized }
         let client = makeClient()
-        return try await client.seasons(seriesID: series.id, userID: user.id).map { season in
-            MediaItem(id: season.id, title: season.name, subtitle: season.indexNumber.map { "Season \($0)" } ?? "Season", kind: .series, imageURL: client.imageURL(itemID: season.id, tag: season.imageTags?["Primary"]), accent: "orange")
+        return try await client.seasons(seriesID: seriesID, userID: user.id).map { season in
+            MediaItem(id: season.id, title: season.name,
+                      subtitle: season.indexNumber.map { "Season \($0)" } ?? "Season",
+                      kind: .series,
+                      imageURL: client.imageURL(itemID: season.id, tag: season.imageTags?["Primary"]),
+                      accent: "orange",
+                      seasonNumber: season.indexNumber)
         }
     }
 
     func episodes(for series: MediaItem, season: MediaItem) async throws -> [MediaItem] {
+        try await episodes(seriesID: series.id, seasonID: season.id)
+    }
+
+    func episodes(seriesID: String, seasonID: String) async throws -> [MediaItem] {
         guard let user, token != nil else { throw JellyfinAPIError.unauthorized }
         let client = makeClient()
-        return try await client.episodes(seriesID: series.id, seasonID: season.id, userID: user.id).map { episode in
+        return try await client.episodes(seriesID: seriesID, seasonID: seasonID, userID: user.id).map { episode in
             mediaItem(from: episode, client: client)
         }
     }

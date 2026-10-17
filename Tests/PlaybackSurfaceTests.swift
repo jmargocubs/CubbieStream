@@ -75,6 +75,31 @@ struct PlaybackSurfaceTests {
         precondition(!PlaybackLoadingPolicy.showSpinner(
             isBuffering: true, elapsed: 1, currentTime: 2, audioOnlyBackend: true))
 
+        // The cinematic loading surface: a branded splash only while the engine is
+        // still loading its first frame, a compact indicator only while rebuffering.
+        precondition(PlaybackLoadingPolicy.presentation(
+            engineState: .loading, isBuffering: false, elapsed: 0, currentTime: 0, audioOnlyBackend: false) == .splash)
+        precondition(PlaybackLoadingPolicy.presentation(
+            engineState: .idle, isBuffering: false, elapsed: 0, currentTime: 0, audioOnlyBackend: false) == .splash,
+                     "The splash shows from the instant a screen is requested")
+        precondition(PlaybackLoadingPolicy.presentation(
+            engineState: .playing, isBuffering: true, elapsed: 1, currentTime: 12, audioOnlyBackend: false) == .compact)
+        precondition(PlaybackLoadingPolicy.presentation(
+            engineState: .playing, isBuffering: false, elapsed: 0, currentTime: 12, audioOnlyBackend: false) == .none)
+        precondition(PlaybackLoadingPolicy.presentation(
+            engineState: .paused, isBuffering: true, elapsed: 1, currentTime: 0, audioOnlyBackend: false) == .compact)
+        precondition(PlaybackLoadingPolicy.presentation(
+            engineState: .playing, isBuffering: true, elapsed: 9, currentTime: 30, audioOnlyBackend: false) == .none,
+                     "A stalled rebuffer must not re-flash the splash or keep the compact indicator")
+        precondition(PlaybackLoadingPolicy.presentation(
+            engineState: .loading, isBuffering: true, elapsed: 9, currentTime: 0, audioOnlyBackend: false) == .splash,
+                     "The initial splash persists while the first frame is still loading")
+        precondition(PlaybackLoadingPolicy.presentation(
+            engineState: .failed("x"), isBuffering: false, elapsed: 0, currentTime: 0, audioOnlyBackend: false) == .none)
+        precondition(PlaybackLoadingPolicy.presentation(
+            engineState: .playing, isBuffering: true, elapsed: 1, currentTime: 5, audioOnlyBackend: true) == .none,
+                     "Video recovery owns the surface when only audio plays")
+
         print("Playback surface tests passed")
     }
 }

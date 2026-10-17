@@ -30,6 +30,30 @@ enum VideoSurfacePolicy {
 enum PlaybackLoadingPolicy {
     static let stalledVideoThreshold: TimeInterval = 8
 
+    /// How the cinematic loading surface presents itself while playback prepares.
+    /// `splash` is the branded full-cover overlay shown from the moment a screen is
+    /// requested until the engine leaves its initial load; `compact` is the small
+    /// mid-playback rebuffer indicator that must not re-flash the full splash.
+    enum LoadingPresentation: Equatable {
+        case none
+        case splash
+        case compact
+    }
+
+    static func presentation(engineState: PlayerEngineState, isBuffering: Bool, elapsed: TimeInterval,
+                             currentTime: TimeInterval, audioOnlyBackend: Bool) -> LoadingPresentation {
+        if showVideoRecovery(currentTime: currentTime, audioOnlyBackend: audioOnlyBackend) { return .none }
+        switch engineState {
+        case .idle, .loading:
+            return .splash
+        case .failed, .stopped:
+            return .none
+        case .ready, .playing, .paused:
+            return showSpinner(isBuffering: isBuffering, elapsed: elapsed,
+                               currentTime: currentTime, audioOnlyBackend: audioOnlyBackend) ? .compact : .none
+        }
+    }
+
     static func showSpinner(isBuffering: Bool, elapsed: TimeInterval, currentTime: TimeInterval,
                             audioOnlyBackend: Bool) -> Bool {
         if showVideoRecovery(currentTime: currentTime, audioOnlyBackend: audioOnlyBackend) { return false }

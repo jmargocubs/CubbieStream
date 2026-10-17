@@ -567,6 +567,8 @@ struct FullScreenPlaybackView: View {
     @State private var nextEpisodeItem: MediaItem?
     @State private var isPreparingNextEpisode = false
     @State private var nextEpisodeError: String?
+    @State private var showEpisodePicker = false
+    @State private var isPreparingEpisodeSelection = false
 
     init(model: PlaybackViewModel, playback: PlaybackCoordinator, service: LibraryService? = nil) {
         _model = State(initialValue: model)
@@ -624,13 +626,7 @@ struct FullScreenPlaybackView: View {
                     .transition(.opacity)
                 }
 
-                if model.showSpinner {
-                    ProgressView()
-                        .tint(.white)
-                        .scaleEffect(1.4)
-                        .offset(y: -50)
-                        .allowsHitTesting(false)
-                }
+                cinematicLoadingSurface
                 if model.showVideoRecovery {
                     VStack(spacing: 12) {
                         Text("Video isn’t available. Audio is still playing.")
@@ -755,6 +751,54 @@ struct FullScreenPlaybackView: View {
                 UIScreen.main.brightness = CGFloat(original)
             }
         }
+        .sheet(isPresented: $showEpisodePicker) {
+            if let context = episodePickerContext, let service {
+                EpisodePickerSheet(
+                    seriesID: context.seriesID,
+                    seriesName: context.seriesName,
+                    currentEpisodeID: currentPlayerItem?.id,
+                    currentSeasonNumber: context.seasonNumber,
+                    service: service,
+                    isPreparing: isPreparingEpisodeSelection,
+                    onSelect: { selectEpisode($0) },
+                    onClose: { showEpisodePicker = false })
+            }
+        }
+    }
+
+    /// The branded splash for initial load and the compact indicator for
+    /// mid-playback rebuffering, both from `PlaybackViewModel.loadingPresentation`.
+    @ViewBuilder
+    private var cinematicLoadingSurface: some View {
+        Group {
+            switch model.loadingPresentation {
+            case .splash:
+                CinematicLoadingOverlay(
+                    style: .splash,
+                    item: model.mediaItem ?? playback.currentItem,
+                    service: service)
+                    .transition(.opacity)
+            case .compact:
+                CinematicLoadingOverlay(style: .compact)
+                    .transition(.opacity)
+            case .none:
+                EmptyView()
+            }
+        }
+        .animation(.easeInOut(duration: 0.45), value: model.loadingPresentation)
+    }
+
+    private var currentPlayerItem: MediaItem? {
+        model.mediaItem ?? playback.currentItem
+    }
+
+    /// Non-nil only for an on-demand series episode: never live IPTV, never a movie.
+    private var episodePickerContext: (seriesID: String, seriesName: String?, seasonNumber: Int?)? {
+        guard let item = currentPlayerItem,
+              item.kind == .episode,
+              let seriesID = item.seriesID,
+              !model.source.isLive else { return nil }
+        return (seriesID, item.seriesName, item.seasonNumber)
     }
 
     private var minimalTopBar: some View {
@@ -844,6 +888,11 @@ struct FullScreenPlaybackView: View {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.white.opacity(0.65))
                 }
+                if let meta = episodeMetaLine(for: currentItem) {
+                    Text(meta)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.65))
+                }
             }
 
             // Timeline Scrubber
@@ -896,7 +945,12 @@ struct FullScreenPlaybackView: View {
                 }
                 .accessibilityLabel("Minimize player")
 
-                // Playback controls stay grouped toward the lower left for a quieter cinematic overlay.
+                // The transport cluster stays centered between two equal spacers
+                // for a quieter, Nuvio-style cinematic overlay. The spacers
+                // compress gracefully on narrow portrait widths.
+                Spacer(minLength: 12)
+
+                // Playback controls stay grouped and centered for a quieter cinematic overlay.
                 HStack(spacing: 14) {
                     Button {
                         controls.activity()
@@ -961,10 +1015,26 @@ struct FullScreenPlaybackView: View {
                     }
                 }
 
-                Spacer(minLength: 18)
+                Spacer(minLength: 12)
 
-                // Trailing cluster: Audio/Subtitle shortcut, Settings
+                // Trailing cluster: Episodes (series only), Audio/Subtitle shortcut, Settings
                 HStack(spacing: 12) {
+                    if episodePickerContext != nil {
+                        Button {
+                            controls.activity()
+                            showSettings = false
+                            controls.setSettingsOpen(false)
+                            showEpisodePicker = true
+                        } label: {
+                            Image(systemName: "list.bullet.rectangle")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
+                        .accessibilityLabel("Episodes")
+                    }
+
                     Button {
                         controls.activity()
                         selectedSettingsCategory = .subtitles
@@ -1007,6 +1077,16 @@ struct FullScreenPlaybackView: View {
         return item.title
     }
 
+    private func episodeMetaLine(for item: MediaItem?) -> String? {
+        guard let item, item.kind == .episode else { return nil }
+        switch (item.seasonNumber, item.episodeNumber) {
+        case let (season?, episode?): return "Season \(season) · Episode \(episode)"
+        case let (nil, episode?): return "Episode \(episode)"
+        case let (season?, nil): return "Season \(season)"
+        default: return nil
+        }
+    }
+
     private func checkNextEpisode() async {
         guard let service,
               let item = model.mediaItem ?? playback.currentItem,
@@ -1027,6 +1107,25 @@ struct FullScreenPlaybackView: View {
             do {
                 let source = try await service.playbackSource(for: next)
                 playback.start(source: source, itemID: next.id, title: next.title, item: next)
+            } catch {
+                nextEpisodeError = error.localizedDescription
+            }
+        }
+    }
+
+    /// Switches episodes from the picker using the exact same path as
+    /// "next episode", so the Aether engine is reused rather than remounted.
+    private func selectEpisode(_ episode: MediaItem) {
+        showEpisodePicker = false
+        guard let service, !isPreparingEpisodeSelection else { return }
+        if episode.id == currentPlayerItem?.id { return }
+        isPreparingEpisodeSelection = true
+        Task {
+            defer { isPreparingEpisodeSelection = false }
+            do {
+                let source = try await service.playbackSource(for: episode)
+                playback.start(source: source, itemID: episode.id, title: episode.title, item: episode)
+                await checkNextEpisode()
             } catch {
                 nextEpisodeError = error.localizedDescription
             }
@@ -1588,6 +1687,18 @@ final class PlaybackViewModel {
     private(set) var showVideoRecovery = false
     private var bufferingStarted: Date?
     var isPlaying: Bool { wantsToPlay }
+    /// Single source of truth for the cinematic loading surface, shared by every
+    /// presentation so the branded splash and the compact rebuffer indicator can
+    /// never both show (and never a bare ProgressView).
+    var loadingPresentation: PlaybackLoadingPolicy.LoadingPresentation {
+        let elapsed = bufferingStarted.map { Date().timeIntervalSince($0) } ?? 0
+        return PlaybackLoadingPolicy.presentation(
+            engineState: diagnostics.state,
+            isBuffering: diagnostics.isBuffering,
+            elapsed: elapsed,
+            currentTime: diagnostics.currentTime,
+            audioOnlyBackend: engine?.isAudioOnlyBackend ?? false)
+    }
     var volume: Double {
         get { volumeLevel }
         set {

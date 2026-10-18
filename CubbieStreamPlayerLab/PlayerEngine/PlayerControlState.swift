@@ -55,10 +55,25 @@ enum PlayerTimeFormatter {
         }
     }
 
+    /// "elapsed / total" for the bottom-right readout. An unknown duration shows only the elapsed time.
+    static func formatPosition(current: TimeInterval, duration: TimeInterval) -> String {
+        guard duration.isFinite, duration > 0 else { return formatElapsed(current) }
+        return "\(formatElapsed(min(max(0, current), duration))) / \(formatElapsed(duration))"
+    }
+
     static func formatRemaining(current: TimeInterval, duration: TimeInterval) -> String {
         guard current.isFinite, duration.isFinite, duration > 0 else { return "-0:00" }
         let remaining = max(0, duration - current)
         return "-" + formatElapsed(remaining)
+    }
+}
+
+enum PlayerMetadataFormatter {
+    /// "S1 E3 • Episode title"; missing numbers are skipped.
+    static func episodeLine(season: Int?, episode: Int?, title: String) -> String {
+        let code = [season.map { "S\($0)" }, episode.map { "E\($0)" }].compactMap { $0 }.joined(separator: " ")
+        if code.isEmpty { return title }
+        return title.isEmpty ? code : "\(code) • \(title)"
     }
 }
 

@@ -770,6 +770,7 @@ struct FullScreenPlaybackView: View {
     @State private var nextEpisodeError: String?
     @State private var showEpisodePicker = false
     @State private var isPreparingEpisodeSelection = false
+    @State private var toolbarExpanded = false
 
     init(model: PlaybackViewModel, playback: PlaybackCoordinator, service: LibraryService? = nil) {
         _model = State(initialValue: model)
@@ -799,32 +800,28 @@ struct FullScreenPlaybackView: View {
                     }
                     .accessibilityLabel("Unlock player controls")
                 } else if controls.isVisible && !showSettings {
-                    // Soft bottom gradient
-                    VStack {
+                    // Subtle legibility gradients: top for the icons, bottom for the title and scrubber.
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 110)
                         Spacer()
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear, location: 0),
-                                .init(color: .black.opacity(0.35), location: 0.35),
-                                .init(color: .black.opacity(0.85), location: 0.8),
-                                .init(color: .black.opacity(0.95), location: 1.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(height: min(geometry.size.height * 0.55, 264))
-                        .allowsHitTesting(false)
+                        LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom)
+                            .frame(height: min(geometry.size.height * 0.5, 240))
                     }
                     .ignoresSafeArea()
+                    .allowsHitTesting(false)
                     .transition(.opacity)
 
-                    // Minimal top controls & Cinematic bottom controls
+                    // Nuvio-style layout: top icons, centered transport, title + scrubber + toolbar.
                     VStack(spacing: 0) {
                         minimalTopBar
                         Spacer()
                         cinematicBottomControls
                     }
                     .transition(.opacity)
+
+                    centerTransportControls
+                        .transition(.opacity)
                 }
 
                 cinematicLoadingSurface
@@ -980,7 +977,10 @@ struct FullScreenPlaybackView: View {
                     service: service)
                     .transition(.opacity)
             case .compact:
+                // Top-center, so the buffering badge never covers the centered transport.
                 CinematicLoadingOverlay(style: .compact)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 56)
                     .transition(.opacity)
             case .none:
                 EmptyView()
@@ -1002,58 +1002,72 @@ struct FullScreenPlaybackView: View {
         return (seriesID, item.seriesName, item.seasonNumber)
     }
 
+    /// Flat white glyph with a soft shadow and a 44 pt hit target.
+    private func playerIcon(_ systemName: String, size: CGFloat) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.45), radius: 4)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+    }
+
+    /// Lock and back sit at the top right, as in the reference.
     private var minimalTopBar: some View {
-        HStack {
+        HStack(spacing: 10) {
+            Spacer()
+            Button {
+                showSettings = false
+                controls.toggleLock()
+            } label: { playerIcon("lock.fill", size: 17) }
+            .accessibilityLabel("Lock player controls")
+
             Button {
                 controls.cancelTimer()
                 if playback.isLive { playback.returnToLiveGuide() }
                 else { playback.dismissFullscreen() }
-            } label: {
-                Image(systemName: playback.isLive ? "list.bullet" : "xmark")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 38, height: 38)
-                    .background(Color.black.opacity(0.4), in: Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
-            }
+            } label: { playerIcon("arrow.left", size: 19) }
             .accessibilityLabel(playback.isLive ? "Return to guide" : "Close player")
+        }
+        .padding(.horizontal, 28)
+        .padding(.top, 14)
+    }
 
-            Spacer()
+    /// Rewind, play/pause, and forward sit over the video with no backing circles.
+    /// The actions are the same ones the previous row used.
+    private var centerTransportControls: some View {
+        HStack(spacing: 64) {
+            Button {
+                controls.activity()
+                if model.source.isLive { playback.previousLiveChannel() }
+                else {
+                    showSeekFeedback(-1)
+                    Task { await model.skip(by: -10) }
+                }
+            } label: { playerIcon(model.source.isLive ? "backward.end.fill" : "gobackward.10", size: 28).frame(width: 64, height: 64) }
+            .accessibilityLabel(model.source.isLive ? "Previous channel" : "Rewind 10 seconds")
 
             Button {
-                showSettings = false
-                controls.toggleLock()
-            } label: {
-                Image(systemName: controls.isLocked ? "lock.fill" : "lock.open")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 38, height: 38)
-                    .background(Color.black.opacity(0.4), in: Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
-            }
-            .accessibilityLabel(controls.isLocked ? "Unlock player controls" : "Lock player controls")
+                model.togglePlayPause()
+                controls.setPaused(!model.isPlaying)
+                if model.isPlaying { controls.activity() }
+            } label: { playerIcon(model.isPlaying ? "pause.fill" : "play.fill", size: 42).frame(width: 64, height: 64) }
+            .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
 
-            if playback.isPictureInPictureAvailable {
-                Button {
-                    controls.activity()
-                    playback.startPictureInPicture()
-                } label: {
-                    Image(systemName: "pip.enter")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .background(Color.black.opacity(0.4), in: Circle())
-                        .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
+            Button {
+                controls.activity()
+                if model.source.isLive { playback.nextLiveChannel() }
+                else {
+                    showSeekFeedback(1)
+                    Task { await model.skip(by: 10) }
                 }
-                .accessibilityLabel("Start Picture in Picture")
-            }
+            } label: { playerIcon(model.source.isLive ? "forward.end.fill" : "goforward.10", size: 28).frame(width: 64, height: 64) }
+            .accessibilityLabel(model.source.isLive ? "Next channel" : "Forward 10 seconds")
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 10)
     }
 
     private var cinematicBottomControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 2) {
             // Error notice if any
             if let error = model.errorMessage ?? model.diagnostics.lastError {
                 Text(error)
@@ -1070,8 +1084,8 @@ struct FullScreenPlaybackView: View {
                     .background(Color.red.opacity(0.7), in: RoundedRectangle(cornerRadius: 8))
             }
 
-            // Content Information
-            VStack(alignment: .leading, spacing: 5) {
+            // Title, with the episode line underneath for TV.
+            VStack(alignment: .leading, spacing: 3) {
                 if model.source.isLive {
                     Text("LIVE")
                         .font(.caption2.weight(.bold)).tracking(1.2)
@@ -1081,29 +1095,24 @@ struct FullScreenPlaybackView: View {
                 }
                 let currentItem = model.mediaItem ?? playback.currentItem
                 Text(playerTitle(for: currentItem))
-                    .font(.headline.weight(.bold))
+                    .font(.title2.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(2)
-                if let year = currentItem?.year, currentItem?.kind == .movie {
-                    Text(String(year))
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.6))
-                }
                 if let meta = episodeMetaLine(for: currentItem) {
                     Text(meta)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .font(.callout)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(1)
+                } else if let year = currentItem?.year, currentItem?.kind == .movie {
+                    Text(String(year))
+                        .font(.callout)
+                        .foregroundStyle(.white.opacity(0.85))
                 }
             }
+            .shadow(color: .black.opacity(0.4), radius: 3)
 
-            // Timeline Scrubber
+            // Thin full-width scrubber below the metadata.
             if !model.source.isLive {
-            HStack(spacing: 12) {
-                Text(PlayerTimeFormatter.formatElapsed(isScrubbing ? scrubPosition : model.diagnostics.currentTime))
-                    .font(.caption2.monospacedDigit().weight(.medium))
-                    .foregroundStyle(.white.opacity(0.8))
-                    .frame(width: 44, alignment: .leading)
-
                 if model.diagnostics.duration > 0 {
                     PlayerScrubberView(
                         currentTime: model.diagnostics.currentTime,
@@ -1117,175 +1126,111 @@ struct FullScreenPlaybackView: View {
                         Task { await model.seek(to: target) }
                     }
                 } else {
-                    Capsule().fill(.white.opacity(0.18)).frame(height: 3)
+                    Capsule().fill(.white.opacity(0.18)).frame(height: 5).frame(height: 30)
                 }
-
-                Text(PlayerTimeFormatter.formatRemaining(
-                    current: isScrubbing ? scrubPosition : model.diagnostics.currentTime,
-                    duration: model.diagnostics.duration
-                ))
-                .font(.caption2.monospacedDigit().weight(.medium))
-                .foregroundStyle(.white.opacity(0.8))
-                .frame(width: 48, alignment: .trailing)
-            }
             }
 
-            // Playback Controls Row
-            HStack(alignment: .center, spacing: 0) {
-                // Leading: Minimize
-                Button {
-                    controls.cancelTimer()
-                    playback.minimize()
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .background(Color.black.opacity(0.4), in: Circle())
-                        .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
-                }
-                .accessibilityLabel("Minimize player")
-
-                // The transport cluster stays centered between two equal spacers
-                // for a quieter, Nuvio-style cinematic overlay. The spacers
-                // compress gracefully on narrow portrait widths.
-                Spacer(minLength: 12)
-
-                // Playback controls stay grouped and centered for a quieter cinematic overlay.
-                HStack(spacing: 12) {
-                    Button {
-                        controls.activity()
-                        if model.source.isLive { playback.previousLiveChannel() }
-                        else {
-                            showSeekFeedback(-1)
-                            Task { await model.skip(by: -10) }
-                        }
-                    } label: {
-                        Image(systemName: model.source.isLive ? "backward.end.fill" : "gobackward.10")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 42, height: 42)
-                            .background(.ultraThinMaterial, in: Circle())
-                    }
-                    .accessibilityLabel(model.source.isLive ? "Previous channel" : "Rewind 10 seconds")
-
-                    Button {
-                        model.togglePlayPause()
-                        controls.setPaused(!model.isPlaying)
-                        if model.isPlaying { controls.activity() }
-                    } label: {
-                        Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 22, weight: .bold))
-                            .foregroundStyle(Color.black)
-                            .frame(width: 56, height: 56)
-                            .background(.white.opacity(0.94), in: Circle())
-                            .shadow(color: Color.black.opacity(0.3), radius: 8)
-                    }
-                    .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
-
-                    Button {
-                        controls.activity()
-                        if model.source.isLive { playback.nextLiveChannel() }
-                        else {
-                            showSeekFeedback(1)
-                            Task { await model.skip(by: 10) }
-                        }
-                    } label: {
-                        Image(systemName: model.source.isLive ? "forward.end.fill" : "goforward.10")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 42, height: 42)
-                            .background(.ultraThinMaterial, in: Circle())
-                    }
-                    .accessibilityLabel(model.source.isLive ? "Next channel" : "Forward 10 seconds")
-
-                    if let next = nextEpisodeItem {
-                        Button {
-                            controls.activity()
-                            startNextEpisode(next)
-                        } label: {
-                            Image(systemName: isPreparingNextEpisode ? "hourglass" : "forward.end.fill")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 42, height: 42)
-                                .background(Color.black.opacity(0.4), in: Circle())
-                                .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
-                        }
-                        .disabled(isPreparingNextEpisode)
-                        .accessibilityLabel("Next Episode: \(next.title)")
-                    }
-                }
-
-                Spacer(minLength: 12)
-
-                // Trailing cluster: Episodes (series only), Audio/Subtitle shortcut, Settings
-                HStack(spacing: 10) {
-                    if episodePickerContext != nil {
-                        Button {
-                            controls.activity()
-                            showSettings = false
-                            controls.setSettingsOpen(false)
-                            showEpisodePicker = true
-                        } label: {
-                            Image(systemName: "list.bullet.rectangle")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 38, height: 38)
-                                .background(.ultraThinMaterial, in: Circle())
-                        }
-                        .accessibilityLabel("Episodes")
-                    }
-
-                    Button {
-                        controls.activity()
-                        selectedSettingsCategory = .subtitles
-                        showSettings.toggle()
-                        controls.setSettingsOpen(showSettings)
-                    } label: {
-                        Image(systemName: "captions.bubble.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 38, height: 38)
-                            .background(.ultraThinMaterial, in: Circle())
-                    }
-                    .accessibilityLabel("Audio and Subtitles")
-
-                    Button {
-                        controls.activity()
-                        selectedSettingsCategory = .info
-                        showSettings.toggle()
-                        controls.setSettingsOpen(showSettings)
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 38, height: 38)
-                            .background(.ultraThinMaterial, in: Circle())
-                    }
-                    .accessibilityLabel("Playback Settings")
+            // Toolbar on the left, elapsed / total on the right of the same row.
+            HStack(alignment: .center, spacing: 12) {
+                bottomToolbar
+                if !model.source.isLive {
+                    Text(PlayerTimeFormatter.formatPosition(
+                        current: isScrubbing ? scrubPosition : model.diagnostics.currentTime,
+                        duration: model.diagnostics.duration))
+                        .font(.body.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.9))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .shadow(color: .black.opacity(0.4), radius: 3)
                 }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 14)
+        .padding(.horizontal, 28)
+        .padding(.bottom, 4)
     }
 
+    /// Icon-only action row. The first group is always shown; the chevron
+    /// reveals the rest. Every item calls an action the player already had.
+    private var bottomToolbar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                if let next = nextEpisodeItem {
+                    toolbarButton(isPreparingNextEpisode ? "hourglass" : "forward.end.fill", "Next Episode: \(next.title)") {
+                        controls.activity()
+                        startNextEpisode(next)
+                    }
+                    .disabled(isPreparingNextEpisode)
+                }
+                toolbarButton("captions.bubble", "Subtitles") { openSettings(.subtitles) }
+                toolbarButton("speaker.wave.2", "Audio") { openSettings(.audio) }
+                if episodePickerContext != nil {
+                    toolbarButton("rectangle.stack", "Episodes") {
+                        controls.activity()
+                        showSettings = false
+                        controls.setSettingsOpen(false)
+                        showEpisodePicker = true
+                    }
+                }
+                if toolbarExpanded {
+                    toolbarButton("aspectratio", model.currentGravity == .resizeAspect ? "Fill screen" : "Fit screen") {
+                        controls.activity()
+                        model.setVideoGravity(model.currentGravity == .resizeAspect ? .resizeAspectFill : .resizeAspect)
+                    }
+                    toolbarButton("speedometer", "Playback speed") { openSettings(.video) }
+                    if playback.isPictureInPictureAvailable {
+                        toolbarButton("pip.enter", "Start Picture in Picture") {
+                            controls.activity()
+                            playback.startPictureInPicture()
+                        }
+                    }
+                    toolbarButton("arrow.down.right.and.arrow.up.left", "Minimize player") {
+                        controls.cancelTimer()
+                        playback.minimize()
+                    }
+                    toolbarButton("info.circle.fill", "Playback info") { openSettings(.info) }
+                    toolbarButton("wrench.fill", "Playback stats") { openSettings(.stats) }
+                }
+                toolbarButton(toolbarExpanded ? "chevron.left" : "chevron.right",
+                              toolbarExpanded ? "Show fewer controls" : "Show more controls") {
+                    controls.activity()
+                    withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded.toggle() }
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func openSettings(_ category: PlaybackSettingsCategory) {
+        controls.activity()
+        selectedSettingsCategory = category
+        showSettings.toggle()
+        controls.setSettingsOpen(showSettings)
+    }
+
+    private func toolbarButton(_ systemName: String, _ label: String,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.4), radius: 3)
+                .frame(width: 46, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(label)
+    }
+
+    /// Series name for an episode; the episode line carries the rest.
     private func playerTitle(for item: MediaItem?) -> String {
         guard let item else { return playback.title ?? "Now Playing" }
-        if item.kind == .episode, let seriesName = item.seriesName {
-            return "\(seriesName) · \(item.title)"
-        }
+        if item.kind == .episode, let seriesName = item.seriesName { return seriesName }
         return item.title
     }
 
     private func episodeMetaLine(for item: MediaItem?) -> String? {
         guard let item, item.kind == .episode else { return nil }
-        switch (item.seasonNumber, item.episodeNumber) {
-        case let (season?, episode?): return "Season \(season) · Episode \(episode)"
-        case let (nil, episode?): return "Episode \(episode)"
-        case let (season?, nil): return "Season \(season)"
-        default: return nil
-        }
+        return PlayerMetadataFormatter.episodeLine(
+            season: item.seasonNumber, episode: item.episodeNumber, title: item.title)
     }
 
     private func checkNextEpisode() async {
@@ -1446,24 +1391,26 @@ struct PlayerScrubberView: View {
                 // Background track
                 Capsule()
                     .fill(Color.white.opacity(0.24))
-                    .frame(height: isScrubbing ? 6 : 3)
+                    .frame(height: isScrubbing ? 8 : 5)
 
                 // Buffered track
                 Capsule()
                     .fill(Color.white.opacity(0.42))
-                    .frame(width: max(0, width * CGFloat(buffered)), height: isScrubbing ? 6 : 3)
+                    .frame(width: max(0, width * CGFloat(buffered)), height: isScrubbing ? 8 : 5)
 
                 // Progress track
                 Capsule()
                     .fill(Color.white)
-                    .frame(width: max(0, width * CGFloat(progress)), height: isScrubbing ? 6 : 3)
+                    .frame(width: max(0, width * CGFloat(progress)), height: isScrubbing ? 8 : 5)
 
-                // Thumb
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: isScrubbing ? 16 : 12, height: isScrubbing ? 16 : 12)
-                    .shadow(color: Color.black.opacity(0.5), radius: 3)
-                    .offset(x: max(0, min(width - (isScrubbing ? 16 : 12), width * CGFloat(progress) - (isScrubbing ? 8 : 6))))
+                // Thumb appears only while dragging, as in the reference.
+                if isScrubbing {
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 16, height: 16)
+                        .shadow(color: Color.black.opacity(0.5), radius: 3)
+                        .offset(x: max(0, min(width - 16, width * CGFloat(progress) - 8)))
+                }
             }
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())

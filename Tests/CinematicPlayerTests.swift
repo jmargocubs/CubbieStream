@@ -62,6 +62,15 @@ struct CinematicPlayerTests {
         precondition(PlayerTimeFormatter.formatRemaining(current: 100, duration: 100) == "-0:00")
         precondition(PlayerTimeFormatter.formatRemaining(current: 120, duration: 100) == "-0:00", "Remaining clamps to 0")
 
+        precondition(PlayerTimeFormatter.formatPosition(current: 65, duration: 5400) == "1:05 / 1:30:00")
+        precondition(PlayerTimeFormatter.formatPosition(current: 9000, duration: 5400) == "1:30:00 / 1:30:00",
+                     "Elapsed never exceeds the total")
+        precondition(PlayerTimeFormatter.formatPosition(current: 12, duration: 0) == "0:12", "Unknown duration shows elapsed only")
+
+        precondition(PlayerMetadataFormatter.episodeLine(season: 1, episode: 3, title: "Magic Ticket Sweepstakes") == "S1 E3 • Magic Ticket Sweepstakes")
+        precondition(PlayerMetadataFormatter.episodeLine(season: nil, episode: 4, title: "Pilot") == "E4 • Pilot")
+        precondition(PlayerMetadataFormatter.episodeLine(season: nil, episode: nil, title: "Special") == "Special")
+
         // Seek bounds and accumulation
         let seekBack = PlayerGestureMath.seekTarget(from: 5, by: -10, duration: 120)
         precondition(seekBack == 0, "Seeking back past zero clamps to zero")

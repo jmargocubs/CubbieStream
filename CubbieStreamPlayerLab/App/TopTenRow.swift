@@ -87,14 +87,16 @@ private struct TopTenCard: View {
         } else {
             simklPoster
                 .overlay(alignment: .bottom) {
-                    Text("Not in library")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(.black.opacity(0.7), in: Capsule())
-                        .padding(.bottom, 8)
+                    if !entry.matchPending {
+                        Text("Not in library")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(.black.opacity(0.7), in: Capsule())
+                            .padding(.bottom, 8)
+                    }
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Number \(entry.ranked.rank), \(entry.ranked.title), not in your library")
+                .accessibilityLabel("Number \(entry.ranked.rank), \(entry.ranked.title)\(entry.matchPending ? "" : ", not in your library")")
         }
     }
 

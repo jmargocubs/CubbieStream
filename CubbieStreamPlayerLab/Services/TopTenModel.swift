@@ -10,18 +10,30 @@ final class TopTenModel {
         let ranked: SimklRankedTitle
         /// Non-nil only when Silo has the title, matched on a shared external ID.
         let libraryItem: MediaItem?
+        /// Ranking is ready, but the Silo catalog lookup has not finished.
+        let matchPending: Bool
         var id: Int { ranked.id }
+
+        init(ranked: SimklRankedTitle, libraryItem: MediaItem?, matchPending: Bool = false) {
+            self.ranked = ranked
+            self.libraryItem = libraryItem
+            self.matchPending = matchPending
+        }
     }
 
     private(set) var movies: [Entry] = []
     private(set) var shows: [Entry] = []
     @ObservationIgnored private var activeScope: String?
-    @ObservationIgnored private let entryLoader: ((SimklKind, LibraryService) async -> [Entry])?
+    @ObservationIgnored private var resolvedKinds = Set<SimklKind>()
+    @ObservationIgnored private let rankingLoader: (SimklKind) async -> [SimklRankedTitle]
+    @ObservationIgnored private let entryResolver: (([SimklRankedTitle], SimklKind, LibraryService) async -> [Entry])?
     @ObservationIgnored private let retryPause: (UInt64) async -> Void
 
-    init(entryLoader: ((SimklKind, LibraryService) async -> [Entry])? = nil,
+    init(rankingLoader: @escaping (SimklKind) async -> [SimklRankedTitle] = SimklTrendingStore.ranking,
+         entryResolver: (([SimklRankedTitle], SimklKind, LibraryService) async -> [Entry])? = nil,
          retryPause: @escaping (UInt64) async -> Void = { try? await Task.sleep(nanoseconds: $0) }) {
-        self.entryLoader = entryLoader
+        self.rankingLoader = rankingLoader
+        self.entryResolver = entryResolver
         self.retryPause = retryPause
     }
 
@@ -31,30 +43,48 @@ final class TopTenModel {
             activeScope = scope
             movies = []
             shows = []
+            resolvedKinds = []
         }
         let retryDelays: [UInt64] = [3_000_000_000, 8_000_000_000, 20_000_000_000, 60_000_000_000]
         var retry = 0
-        while !Task.isCancelled && activeScope == scope && (movies.isEmpty || shows.isEmpty) {
-            async let movieEntries = movies.isEmpty ? loadEntries(for: .movie, service: service) : movies
-            async let showEntries = shows.isEmpty ? loadEntries(for: .tv, service: service) : shows
-            let (loadedMovies, loadedShows) = await (movieEntries, showEntries)
+        while !Task.isCancelled && activeScope == scope &&
+              (movies.isEmpty || shows.isEmpty || resolvedKinds.count < 2) {
+            let loadMovies = movies.isEmpty || !resolvedKinds.contains(.movie)
+            let loadShows = shows.isEmpty || !resolvedKinds.contains(.tv)
+            async let movieEntries = loadMovies ? entries(for: .movie, scope: scope, service: service) : movies
+            async let showEntries = loadShows ? entries(for: .tv, scope: scope, service: service) : shows
+            _ = await (movieEntries, showEntries)
             guard !Task.isCancelled, activeScope == scope else { return }
-            if !loadedMovies.isEmpty { movies = loadedMovies }
-            if !loadedShows.isEmpty { shows = loadedShows }
-            guard movies.isEmpty || shows.isEmpty else { return }
+            guard movies.isEmpty || shows.isEmpty || resolvedKinds.count < 2 else { return }
             await retryPause(retryDelays[min(retry, retryDelays.count - 1)])
             retry += 1
         }
     }
 
-    private func loadEntries(for kind: SimklKind, service: LibraryService) async -> [Entry] {
-        if let entryLoader { return await entryLoader(kind, service) }
-        return await entries(for: kind, service: service)
+    private func entries(for kind: SimklKind, scope: String, service: LibraryService) async -> [Entry] {
+        let existing = kind == .movie ? movies : shows
+        let ranked = existing.isEmpty ? await rankingLoader(kind) : existing.map(\.ranked)
+        guard !ranked.isEmpty else { return [] }
+        guard !Task.isCancelled, activeScope == scope else { return [] }
+        // The public ranking is sufficient to show the row. Silo matching can
+        // take multiple catalog pages and must not hold the whole row hidden.
+        if existing.isEmpty {
+            let provisional = ranked.map { Entry(ranked: $0, libraryItem: nil, matchPending: true) }
+            if kind == .movie { movies = provisional } else { shows = provisional }
+        }
+        let resolved: [Entry]
+        if let entryResolver { resolved = await entryResolver(ranked, kind, service) }
+        else { resolved = await resolveEntries(ranked, for: kind, service: service) }
+        guard !Task.isCancelled, activeScope == scope else { return [] }
+        if !resolved.isEmpty {
+            if kind == .movie { movies = resolved } else { shows = resolved }
+            resolvedKinds.insert(kind)
+        }
+        return resolved
     }
 
-    private func entries(for kind: SimklKind, service: LibraryService) async -> [Entry] {
-        let ranked = await SimklTrendingStore.ranking(for: kind)
-        guard !ranked.isEmpty else { return [] }
+    private func resolveEntries(_ ranked: [SimklRankedTitle], for kind: SimklKind,
+                                service: LibraryService) async -> [Entry] {
         let catalog = await service.providerIndex(for: kind.libraryItemType)
         var matches: [Int: (itemID: String, via: LibraryProviderIndex.Via)] = [:]
         if let catalog {

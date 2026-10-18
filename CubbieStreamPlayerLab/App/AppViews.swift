@@ -142,11 +142,16 @@ struct HomeView: View {
                             Button("Refresh library", action: model.connect).buttonStyle(.borderedProminent)
                         }.padding(.horizontal, 20).padding(.top, 80)
                     }
-                    ForEach(service.discoveryRows.filter { $0.kind != .nextUp }) { row in
+                    // Featured, Continue Watching, the two Top 10 rows, then the rest.
+                    let rows = service.discoveryRows.filter { $0.kind != .nextUp }
+                    ForEach(rows.filter { $0.kind == .continueWatching }) { row in
                         DiscoveryContentRow(row: row, service: service)
                     }
                     TopTenRow(kind: .movie, entries: topTen.movies, service: service)
                     TopTenRow(kind: .tv, entries: topTen.shows, service: service)
+                    ForEach(rows.filter { $0.kind != .continueWatching }) { row in
+                        DiscoveryContentRow(row: row, service: service)
+                    }
                     if service.discoveryRows.isEmpty && service.isLoading && !service.featuredItems.isEmpty {
                         ProgressView("Finding more to watch…").frame(maxWidth: .infinity)
                     }

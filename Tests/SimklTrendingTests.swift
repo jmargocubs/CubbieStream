@@ -22,7 +22,6 @@ struct SimklTrendingTests {
         precondition(titles[0].year == 2026 && titles[0].tvdb == "426606", "Numeric IDs are read as text")
         precondition(titles[1].tmdb == "777" && titles[1].imdb == nil)
         precondition(titles[2].posterPath == nil, "An empty poster path is no poster")
-        precondition(titles[0].providerQuery == ["Imdb.tt0000011", "Tmdb.213375", "Tvdb.426606"])
 
         // Only ten are kept, and bad data never crashes.
         let many = "[" + (1...30).map { "{\"title\":\"T\($0)\",\"ids\":{\"simkl_id\":\($0)}}" }.joined(separator: ",") + "]"
@@ -31,16 +30,32 @@ struct SimklTrendingTests {
         precondition(SimklTrendingParser.parse(Data("not json".utf8), kind: .tv).isEmpty)
         precondition(SimklTrendingParser.parse(Data("{}".utf8), kind: .tv).isEmpty)
 
-        // Matching needs a shared external ID; the title is never used.
-        let entry = titles[0]
-        precondition(SimklMatcher.isMatch(entry, providerIDs: ["Imdb": "TT0000011"]), "Case-insensitive IMDb match")
-        precondition(SimklMatcher.isMatch(entry, providerIDs: ["Tmdb": "213375"]))
-        precondition(SimklMatcher.isMatch(entry, providerIDs: ["Tvdb": "426606"]))
-        precondition(!SimklMatcher.isMatch(entry, providerIDs: ["Imdb": "tt9999999"]))
-        precondition(!SimklMatcher.isMatch(entry, providerIDs: [:]), "No IDs, no match")
+        // Matching uses the library's own external IDs, never the title.
+        var index = LibraryProviderIndex()
+        index.add(itemID: "A", providerIDs: ["Imdb": "TT0000011", "Tmdb": "999"])      // Alpha by IMDb
+        index.add(itemID: "B", providerIDs: ["Tmdb": "777"])                            // Bravo by TMDB only
+        index.add(itemID: "C", providerIDs: ["Tvdb": "426606"])                         // TVDB only
+        index.add(itemID: "D", providerIDs: nil)                                        // no IDs at all
+        index.add(itemID: "E", providerIDs: ["Imdb": "tt0000011"])                      // duplicate IMDb: first wins
+        let alpha = titles[0], bravo = titles[1], charlie = titles[2]
+        precondition(index.match(alpha)?.itemID == "A" && index.match(alpha)?.via == .imdb, "Case-insensitive IMDb match, first item wins")
+        precondition(index.match(bravo)?.itemID == "B" && index.match(bravo)?.via == .tmdb, "A TMDB-only library item still matches")
+        precondition(index.match(charlie) == nil, "Charlie's IMDb id is not in the library")
+        let tvdbOnly = SimklRankedTitle(kind: .tv, rank: 1, simklID: 5, title: "X", year: nil, imdb: nil, tmdb: nil, tvdb: "426606", posterPath: nil)
+        precondition(index.match(tvdbOnly)?.itemID == "C" && index.match(tvdbOnly)?.via == .tvdb)
         let remake = SimklRankedTitle(kind: .movie, rank: 1, simklID: 99, title: "Alpha", year: 2026,
                                       imdb: nil, tmdb: nil, tvdb: nil, posterPath: nil)
-        precondition(!SimklMatcher.isMatch(remake, providerIDs: ["Imdb": "tt0000011"]), "A same-titled entry with no IDs never matches")
+        precondition(index.match(remake) == nil, "A same-titled entry with no IDs never matches")
+        let whitespace = SimklRankedTitle(kind: .movie, rank: 1, simklID: 98, title: "W", year: nil, imdb: " ", tmdb: "", tvdb: nil, posterPath: nil)
+        precondition(index.match(whitespace) == nil, "Blank IDs never match")
+        precondition(index.itemCount == 5 && index.withIMDb == 2 && index.withTMDb == 2 && index.withTVDb == 1,
+                     "Counts show which ID kinds the library exposes")
+        precondition(LibraryProviderIndex().match(alpha) == nil, "An empty library matches nothing")
+        // IMDb wins over a conflicting TMDB hit.
+        var conflict = LibraryProviderIndex()
+        conflict.add(itemID: "T", providerIDs: ["Tmdb": "213375"])
+        conflict.add(itemID: "I", providerIDs: ["Imdb": "tt0000011"])
+        precondition(conflict.match(alpha)?.itemID == "I")
 
         // Feeds, attribution, and the library type.
         precondition(SimklKind.movie.feedURL.absoluteString == "https://data.simkl.in/discover/trending/movies/week_100.json")

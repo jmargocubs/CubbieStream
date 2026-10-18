@@ -31,10 +31,6 @@ struct SimklRankedTitle: Codable, Equatable, Identifiable {
 
     var id: Int { simklID }
 
-    /// `Provider.Id` pairs for Jellyfin's `AnyProviderIdEquals`.
-    var providerQuery: [String] {
-        [imdb.map { "Imdb.\($0)" }, tmdb.map { "Tmdb.\($0)" }, tvdb.map { "Tvdb.\($0)" }].compactMap { $0 }
-    }
 }
 
 enum SimklTrendingParser {
@@ -101,16 +97,40 @@ enum SimklTrendingParser {
     }
 }
 
-/// A Simkl title counts as a library match only on a shared external ID.
-/// Titles and years are never compared, so a remake cannot match an original.
-enum SimklMatcher {
-    static func isMatch(_ entry: SimklRankedTitle, providerIDs: [String: String]) -> Bool {
-        let ids = Dictionary(uniqueKeysWithValues: providerIDs.map { ($0.key.lowercased(), $0.value.lowercased()) })
-        func same(_ key: String, _ wanted: String?) -> Bool {
-            guard let wanted = wanted?.lowercased(), !wanted.isEmpty else { return false }
-            return ids[key] == wanted
+/// External IDs of every item of one library type, built from the server's own
+/// `ProviderIds`. A Simkl title matches only on a shared external ID, tried in
+/// the order IMDb, TMDB, TVDB. Titles and years are never compared, so a remake
+/// cannot match an original, and an item without IDs is never matched.
+struct LibraryProviderIndex {
+    private var imdb: [String: String] = [:]
+    private var tmdb: [String: String] = [:]
+    private var tvdb: [String: String] = [:]
+    private(set) var itemCount = 0
+    private(set) var withIMDb = 0
+    private(set) var withTMDb = 0
+    private(set) var withTVDb = 0
+
+    /// First item wins when two share an ID, so results are stable.
+    mutating func add(itemID: String, providerIDs: [String: String]?) {
+        itemCount += 1
+        let ids = Dictionary((providerIDs ?? [:]).map { ($0.key.lowercased(), $0.value.trimmingCharacters(in: .whitespaces).lowercased()) },
+                             uniquingKeysWith: { first, _ in first })
+        if let value = ids["imdb"], !value.isEmpty { withIMDb += 1; if imdb[value] == nil { imdb[value] = itemID } }
+        if let value = ids["tmdb"], !value.isEmpty { withTMDb += 1; if tmdb[value] == nil { tmdb[value] = itemID } }
+        if let value = ids["tvdb"], !value.isEmpty { withTVDb += 1; if tvdb[value] == nil { tvdb[value] = itemID } }
+    }
+
+    enum Via: String { case imdb, tmdb, tvdb }
+
+    func match(_ entry: SimklRankedTitle) -> (itemID: String, via: Via)? {
+        func lookup(_ value: String?, _ table: [String: String], _ via: Via) -> (String, Via)? {
+            guard let value = value?.lowercased(), !value.isEmpty, let id = table[value] else { return nil }
+            return (id, via)
         }
-        return same("imdb", entry.imdb) || same("tmdb", entry.tmdb) || same("tvdb", entry.tvdb)
+        if let hit = lookup(entry.imdb, imdb, .imdb) ?? lookup(entry.tmdb, tmdb, .tmdb) ?? lookup(entry.tvdb, tvdb, .tvdb) {
+            return (hit.0, hit.1)
+        }
+        return nil
     }
 }
 

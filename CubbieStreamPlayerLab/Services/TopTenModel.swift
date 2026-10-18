@@ -31,15 +31,44 @@ final class TopTenModel {
 
     private func entries(for kind: SimklKind, service: LibraryService) async -> [Entry] {
         let ranked = await SimklTrendingStore.ranking(for: kind)
-        return await withTaskGroup(of: (Int, MediaItem?).self) { group in
-            for title in ranked {
-                group.addTask { (title.rank, await service.resolveLibraryItem(for: title)) }
+        guard !ranked.isEmpty else { return [] }
+        let catalog = await service.providerIndex(for: kind.libraryItemType)
+        var matches: [Int: (itemID: String, via: LibraryProviderIndex.Via)] = [:]
+        if let catalog {
+            for title in ranked { if let hit = catalog.index.match(title) { matches[title.rank] = hit } }
+        }
+#if DEBUG || ARTWORK_DIAGNOSTICS
+        logMatching(kind: kind, ranked: ranked, catalog: catalog, matches: matches)
+#endif
+        let items = await withTaskGroup(of: (Int, MediaItem?).self) { group in
+            for (rank, hit) in matches {
+                group.addTask { (rank, await service.libraryItem(id: hit.itemID)) }
             }
-            var matches: [Int: MediaItem] = [:]
-            for await (rank, item) in group { if let item { matches[rank] = item } }
-            return ranked.map { Entry(ranked: $0, libraryItem: matches[$0.rank]) }
+            var resolved: [Int: MediaItem] = [:]
+            for await (rank, item) in group { if let item { resolved[rank] = item } }
+            return resolved
+        }
+        return ranked.map { Entry(ranked: $0, libraryItem: items[$0.rank]) }
+    }
+
+#if DEBUG || ARTWORK_DIAGNOSTICS
+    /// IDs and counts only: no titles, tokens, or URLs.
+    private func logMatching(kind: SimklKind, ranked: [SimklRankedTitle],
+                             catalog: (index: LibraryProviderIndex, complete: Bool)?,
+                             matches: [Int: (itemID: String, via: LibraryProviderIndex.Via)]) {
+        guard let catalog else {
+            ArtworkDiagnostics.record("top10 \(kind.rawValue) catalog=unavailable")
+            return
+        }
+        let index = catalog.index
+        ArtworkDiagnostics.record("top10 \(kind.rawValue) catalog items=\(index.itemCount) imdb=\(index.withIMDb) tmdb=\(index.withTMDb) tvdb=\(index.withTVDb) complete=\(catalog.complete)")
+        for title in ranked {
+            let has = [title.imdb != nil ? "imdb" : nil, title.tmdb != nil ? "tmdb" : nil, title.tvdb != nil ? "tvdb" : nil]
+                .compactMap { $0 }.joined(separator: ",")
+            ArtworkDiagnostics.record("top10 \(kind.rawValue) rank=\(title.rank) simkl=\(title.simklID) ids=\(has.isEmpty ? "none" : has) match=\(matches[title.rank]?.via.rawValue ?? "none")")
         }
     }
+#endif
 }
 
 /// Fetches and caches the parsed Top 10 for about a day. A failed fetch falls

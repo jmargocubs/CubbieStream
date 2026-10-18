@@ -86,7 +86,6 @@ private struct TopTenCard: View {
             .accessibilityLabel("Number \(entry.ranked.rank), \(entry.ranked.title)")
         } else {
             simklPoster
-                .opacity(0.5)
                 .overlay(alignment: .bottom) {
                     Text("Not in library")
                         .font(.caption2.weight(.semibold))

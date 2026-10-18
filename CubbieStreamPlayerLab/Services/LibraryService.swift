@@ -536,16 +536,31 @@ final class LibraryService {
             discoveryRows[currentIndex].nextStartIndex < page.totalCount
     }
 
-    /// The Silo item that shares an external ID with a Simkl title, or nil. Never
-    /// matches on title alone.
-    func resolveLibraryItem(for entry: SimklRankedTitle) async -> MediaItem? {
+    /// External IDs of the whole library for one type, read through the
+    /// authenticated catalog (movies and series are indexed separately). Pages are
+    /// bounded; the returned flag says whether the catalog was read in full.
+    func providerIndex(for type: String) async -> (index: LibraryProviderIndex, complete: Bool)? {
         guard let user, token != nil else { return nil }
         let client = makeClient()
-        guard let candidates = try? await client.itemsMatching(
-            userID: user.id, type: entry.kind.libraryItemType, providerIDs: entry.providerQuery),
-              let hit = candidates.first(where: { SimklMatcher.isMatch(entry, providerIDs: $0.providerIds ?? [:]) })
-        else { return nil }
-        return mediaItem(from: hit, client: client)
+        var index = LibraryProviderIndex()
+        let pageSize = 500, maxPages = 20
+        var start = 0
+        for _ in 0..<maxPages {
+            guard let page = try? await client.providerIDPage(userID: user.id, type: type, startIndex: start, limit: pageSize)
+            else { return index.itemCount > 0 ? (index, false) : nil }
+            for item in page.items { index.add(itemID: item.id, providerIDs: item.providerIds) }
+            start += page.items.count
+            if page.items.isEmpty || start >= page.totalCount { return (index, true) }
+        }
+        return (index, false)
+    }
+
+    /// The full library item for a matched ID, in the shape the detail page expects.
+    func libraryItem(id: String) async -> MediaItem? {
+        guard let user, token != nil else { return nil }
+        let client = makeClient()
+        guard let item = try? await client.item(userID: user.id, itemID: id) else { return nil }
+        return mediaItem(from: item, client: client)
     }
 
     private func makeClient() -> JellyfinAPIClient {

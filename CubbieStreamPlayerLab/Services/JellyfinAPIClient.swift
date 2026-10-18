@@ -85,21 +85,26 @@ struct JellyfinAPIClient {
         return JellyfinItemsPage(items: response.items, totalCount: response.totalRecordCount ?? startIndex + response.items.count)
     }
 
-    /// Library items that share an external ID with a ranked title. The server may
-    /// ignore the filter, so callers must still check `providerIds` themselves.
-    func itemsMatching(userID: String, type: String, providerIDs: [String]) async throws -> [JellyfinItem] {
-        guard !providerIDs.isEmpty else { return [] }
+    /// One page of a library type with only the fields needed to read its external
+    /// IDs. Matching happens locally, so no server-side provider filter is used.
+    func providerIDPage(userID: String, type: String, startIndex: Int, limit: Int) async throws -> JellyfinItemsPage {
         var components = URLComponents(url: serverURL.appendingPathComponent("Users/\(userID)/Items"), resolvingAgainstBaseURL: false)!
         components.queryItems = [
             .init(name: "IncludeItemTypes", value: type),
             .init(name: "Recursive", value: "true"),
-            .init(name: "Limit", value: "25"),
-            .init(name: "AnyProviderIdEquals", value: providerIDs.joined(separator: ",")),
-            .init(name: "Fields", value: "DateCreated,Genres,Overview,People,ProviderIds"),
-            .init(name: "EnableUserData", value: "true")
+            .init(name: "StartIndex", value: String(startIndex)),
+            .init(name: "Limit", value: String(limit)),
+            .init(name: "Fields", value: "ProviderIds"),
+            .init(name: "EnableImages", value: "false"),
+            .init(name: "EnableUserData", value: "false")
         ]
         let response: JellyfinItemsResponse = try await request(path: components.url!.absoluteString)
-        return response.items
+        return JellyfinItemsPage(items: response.items, totalCount: response.totalRecordCount ?? startIndex + response.items.count)
+    }
+
+    /// A single item with the detail fields the detail page uses.
+    func item(userID: String, itemID: String) async throws -> JellyfinItem {
+        try await request(path: "Users/\(userID)/Items/\(itemID)")
     }
 
     func resumeItems(userID: String, startIndex: Int = 0, limit: Int = 50) async throws -> JellyfinItemsPage {

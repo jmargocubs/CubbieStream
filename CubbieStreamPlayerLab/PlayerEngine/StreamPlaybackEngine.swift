@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 protocol StreamPlaybackEngine: AnyObject {
     var name: String { get }
+    var capabilities: EngineCapabilities { get }
     var surface: AnyView { get }
     var diagnostics: PlayerDiagnostics { get }
     var volume: Float { get set }
@@ -36,6 +37,7 @@ protocol StreamPlaybackEngine: AnyObject {
 @MainActor
 final class AetherPlaybackEngine: StreamPlaybackEngine {
     var name: String { "AetherEngine \(AetherEngine.version)" }
+    let capabilities = EngineCapabilities.aether
     let player: AetherEngine
     private let cachedSurface: AnyView
     var surface: AnyView { cachedSurface }
@@ -231,6 +233,7 @@ final class AetherPlaybackEngine: StreamPlaybackEngine {
 @MainActor
 final class NativeStreamPlaybackEngine: StreamPlaybackEngine {
     let name = "AVPlayer"
+    let capabilities = EngineCapabilities.appleSystemPlayer
     private let engine: AVPlayerEngine
     private let cachedSurface: AnyView
     var surface: AnyView { cachedSurface }

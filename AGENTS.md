@@ -1,20 +1,40 @@
-# T3 cost-aware orchestration policy
+# Kyro model routing, delegation, and skill activation
 
-- Optimize for the lowest total cost of producing correct, maintainable, production-quality code — not simply the lowest per-token price.
-- The primary agent owns planning, architecture, integration, and final verification.
-- Discover the live provider/model catalog with T3's `orchestrator_capabilities` before delegation. Do not use a hardcoded model allowlist; any currently selectable model may be considered when its provider supports child tasks.
-- Select from the live catalog considering task complexity, model strengths, price, and recent agent performance. Free models remain preferred for bounded tasks when their demonstrated reliability is sufficient. Prefer free or inexpensive models for inspections, searches, diagnostics, and concise reports.
-- Allow inexpensive paid subagents when they offer a meaningful advantage in Swift/SwiftUI implementation quality, reliability, completion speed, or reduced rework. Do not repeatedly retry an underperforming free model when a reliable inexpensive paid alternative is available.
-- Reserve stronger reasoning models for architecture, difficult concurrency, playback, integration, and final review. Avoid expensive model escalation without a clear benefit. Require user approval before an unverified expensive or uncertain high-cost escalation.
-- Verify unfamiliar provider/model combinations with one bounded, read-only test before assigning substantial work. Never invent pricing, quota, or availability. If a model is unavailable, quota-exhausted, or fails, diagnose the failure and choose one appropriate verified alternative without an unbounded retry chain.
-- Keep complex SwiftUI architecture, playback behavior, AetherEngine lifecycle, concurrency, integration, and final decisions with the parent unless explicitly approved otherwise.
-- Delegate only substantial, well-defined, self-contained tasks. Pass the explicit project workspace path. Children must not recursively delegate, perform unbounded filesystem searches, or make overlapping edits. Keep child reports concise and verify findings before integration. Avoid unnecessary repeated audits.
-- Allow at most two concurrent children by default; do not impose a fixed total child-model allowlist. Avoid delegation when coordination costs exceed the benefit.
-- Report model choices and significant usage or cost tradeoffs concisely. Never modify production services without explicit authorization.
+## Model routing
+
+- The default main engineer is `codex/gpt-6-luna` for ordinary engineering, tests, and debugging. The parent owns planning, architecture decisions, integration, and final verification.
+- Use `claudeAgent/claude-sonnet-5-5` for normal SwiftUI implementation and UI polish. Use `claudeAgent/claude-opus-5-5` for the hardest coding tasks, complex SwiftUI architecture, major refactors, and difficult bugs.
+- Route sensitive authentication, Keychain, concurrency, and server architecture work to `codex/gpt-6-sol`.
+- Reserve `codex/gpt-6-astra` for exceptional escalation when Luna, Sol, Sonnet, and Opus have demonstrably failed or an unusually high-stakes reasoning task requires it. Do not escalate speculatively.
+- For bounded independent child tasks, prefer `opencode/opencode/deepseek-v4.1-flash-free`; use `opencode/opencode/glm-5.3-flash-free` as the backup. `antigravity/gemini-3.8-flash-low` and `opencode/opencode/gemini-3.5-flash-lite` are additional alternatives when their capabilities fit. These are exact provider-instance/model pairs from the live T3 catalog; recheck availability before use.
+- Prefer the cheapest model with demonstrated ability for the task. Correctness and reduced rework take priority over the lowest per-call price. Do not assume a model's price, free status, quota, or billing source from its name or from another product's direct-use price list. Mark unverified T3 billing UNKNOWN.
+- Before delegation, call T3 `orchestrator_capabilities`. Use only currently listed providers and models whose provider supports child tasks. Catalog availability does not prove successful execution, quota, quality, or cost.
+
+## Delegation and escalation
+
+- Do not delegate trivial work, tightly coupled steps, or work where coordination costs exceed the benefit. Use shell searches, compiler output, logs, and targeted tests before model investigation.
+- Limit parallel children to two. Give each child an explicit workspace path, named files or bounded question, and concise deliverable. Prohibit recursive delegation, unbounded searches, and overlapping edits. Children must return evidence and must not own final integration.
+- Do not make an expensive model repeat a child's investigation. Verify the decisive evidence once in the parent, then integrate and run only the relevant checks.
+- On a transient child failure, retry once. If the model is unavailable, quota-limited, or demonstrably insufficient, choose one suitable backup. Escalate further only when evidence shows the cheaper model failed; stop after one escalation and report remaining uncertainty. Never run an unbounded retry chain.
+- Keep complex playback behavior, AetherEngine lifecycle, concurrency, authentication decisions, shared architecture, integration, and final review under parent ownership. Delegate only isolated analysis unless the user explicitly approves more.
+- Separate latency gains from token or credit savings: parallel children may finish sooner while using more total inference. Do not spawn children just to meet a routing rule.
+
+## Automatic skill routing
+
+- For a SwiftUI, layout, view-state, or animation task, select and load only `.agents/skills/kyro-swiftui/SKILL.md` before acting.
+- For debugging, crashes, playback, or API failures, select and load only `.agents/skills/kyro-debug/SKILL.md` before acting.
+- For tests, builds, or regression verification, select and load only `.agents/skills/kyro-test/SKILL.md` before acting.
+- For mixed tasks, load the one skill matching the primary requested work. Load another only when the task contains a distinct required workstream covered by it. Do not load all Kyro skills by default.
+- These routing rules are the reliable fallback if native implicit skill selection does not occur. Skill frontmatter and `agents/openai.yaml` must remain consistent and enable model invocation for automatic selection. Do not claim a skill was loaded unless its `SKILL.md` instructions were actually read.
+
+## Resource and safety limits
+
+- This project is developed on an Apple M2 MacBook Air with 8 GB RAM. Run one Xcode build or simulator-heavy job at a time; prefer captured build output for child analysis and avoid parallel local builds or multiple simulators.
+- Report model choices and material usage tradeoffs concisely. Never invent pricing, quota, or availability. Never modify production services without explicit authorization.
 
 # Autonomous mission execution
 
-- For an approved mission, proceed automatically with the agent's recommended plan, task breakdown, model selection, delegation, implementation, coding, testing, local builds, and IPA generation. Do not present approval questions for these routine steps, and never ask for approval merely to follow your own recommended option.
+- For an approved mission, proceed automatically with the agent's recommended plan, task breakdown, model selection, implementation, and relevant testing. Delegate only under the routing and scope rules above. Build locally or generate an IPA only when the task requires it. Do not present approval questions for routine in-scope steps.
 - Allowed: bounded retries; choosing suitable alternative child models automatically, including inexpensive paid models when a free model underperforms or a paid option clearly reduces total cost of correct delivery. Not allowed: expensive or uncertain high-cost escalation without clear benefit and, when unverified, without user approval.
 - After successful verification, automatically create focused Git commits and push normally (fast-forward) to the existing private CubbieStream repository on origin/main.
 - Ask the user only for: genuinely ambiguous product decisions, unexpected significant paid usage, destructive changes, production infrastructure changes, authentication requiring user interaction, or actions outside the mission's scope.

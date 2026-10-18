@@ -1,6 +1,6 @@
 interface:
   display_name: "Kyro SwiftUI"
-  short_description: "Explicit-only Kyro SwiftUI edits"
-  default_prompt: "Use $kyro-swiftui for this SwiftUI change."
+  short_description: "Kyro SwiftUI screens and UI polish"
+  default_prompt: "Use the Kyro SwiftUI skill for this screen, layout, state, or animation task."
 policy:
   allow_implicit_invocation: true

@@ -1,15 +1,14 @@
 ---
 name: kyro-test
-description: "Explicit-only focused checks for the Kyro iOS app. Use only when the user invokes /kyro-test or $kyro-test. Not for release builds or device installs."
+description: "Use for Kyro unit-test investigation, focused tests, builds, and regression verification. Not for release builds or device installs unless requested."
 user-invocable: true
-disable-model-invocation: true
 metadata:
-  short-description: Explicit-only Kyro test checks
+  short-description: Kyro tests, builds, and regression verification
 ---
 
 # Kyro tests
 
-Apply this only after an explicit `/kyro-test` or `$kyro-test` invocation. Otherwise stop without editing.
+Use this skill for unit-test investigation, focused tests, builds, and regression verification. For SwiftUI implementation or diagnosis of a runtime failure, use the matching Kyro skill instead.
 
 `Tests/` holds standalone `@main` programs. There is no XCTest target. Compile the test with the production Swift files it names, then run the binary. Use fixture hosts such as `fixture.invalid` and `example.test`.
 

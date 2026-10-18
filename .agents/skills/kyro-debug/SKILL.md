@@ -1,15 +1,14 @@
 ---
 name: kyro-debug
-description: "Explicit-only debugging for the Kyro iOS app. Use only when the user invokes /kyro-debug or $kyro-debug. Not for feature work, UI polish, or an IPA build."
+description: "Use for Kyro debugging, crashes, playback failures, and API failures. Not for ordinary feature work, UI polish, tests, or an IPA build."
 user-invocable: true
-disable-model-invocation: true
 metadata:
-  short-description: Explicit-only Kyro debugging
+  short-description: Kyro debugging, crashes, playback, and API failures
 ---
 
 # Kyro debug
 
-Apply this only after an explicit `/kyro-debug` or `$kyro-debug` invocation. Otherwise stop without editing.
+Use this skill for debugging, crashes, playback failures, and API failures. For SwiftUI implementation or test/build verification, use the matching Kyro skill instead.
 
 Write the symptom, the last evidence that still holds, and the smallest check that can falsify the current guess. Read the owning type before editing it.
 

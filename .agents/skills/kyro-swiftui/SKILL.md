@@ -1,15 +1,14 @@
 ---
 name: kyro-swiftui
-description: "Explicit-only SwiftUI edits and UI polish for the Kyro iOS app. Use only when the user invokes /kyro-swiftui or $kyro-swiftui. Not for playback bugs, tests, builds, or artwork-cache work."
+description: "Use for Kyro SwiftUI screens, layouts, view-state changes, animations, and UI polish. Do not use for playback debugging, tests, builds, or artwork-cache work."
 user-invocable: true
-disable-model-invocation: true
 metadata:
-  short-description: Explicit-only Kyro SwiftUI edits
+  short-description: Kyro SwiftUI screens and UI polish
 ---
 
 # Kyro SwiftUI
 
-Apply this only after an explicit `/kyro-swiftui` or `$kyro-swiftui` invocation. Otherwise stop without editing.
+Use this skill for SwiftUI screens, layouts, view-state changes, animations, and UI polish. For playback/debugging, tests, or build verification, use the matching Kyro skill instead.
 
 iOS 18+ SwiftUI in `CubbieStreamPlayerLab`. One app target. Do not add packages, targets, or a second design system.
 

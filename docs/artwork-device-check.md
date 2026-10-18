@@ -24,7 +24,13 @@ They never include credentials, tokens, or full server URLs.
 Scroll-flash lines are kept in a separate buffer so HTTP traffic cannot drop
 them. Copy Diagnostics includes that buffer under `--- flash`.
 
-- `paint-appear` is the branch chosen when a card appears. `branch=placeholder`
+- `paint-appear` is the branch chosen when a card appears. `raw=hit` means
+  the downloaded bytes are already stored, `raw=inflight` means that download
+  is still running, and `raw=miss` means it has not started. `decoding=true`
+  means a decode task is in flight. A dark card with `cache=true` or
+  `reason=live-cache` had a decoded image and still painted the placeholder.
+  `display-cancelled` includes `decoded=` and `raw=` at the moment the cell's
+  task stopped. `branch=placeholder`
   with `state=false` means SwiftUI recreated the cell and did not have a
   matching image in view state. `reason=cache` means the decoded image was
   painted from memory. `reason=evicted` means that key was stored and later

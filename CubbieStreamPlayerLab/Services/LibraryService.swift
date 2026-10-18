@@ -112,6 +112,16 @@ final class LibraryService {
         artworkCache.removeAll()
     }
 
+#if DEBUG || ARTWORK_DIAGNOSTICS
+    /// `hit` is stored bytes, `inflight` is a download still running, `miss` is neither.
+    /// The lookup does not count as a use of the raw cache.
+    func artworkAvailability(for url: URL) -> String {
+        if artworkCache.contains(url) { return "hit" }
+        if artworkTasks[url] != nil { return "inflight" }
+        return "miss"
+    }
+#endif
+
     func artworkData(for item: MediaItem) async -> Data? {
         guard let imageURL = item.imageURL else { return nil }
         return await artworkData(at: imageURL)
@@ -583,6 +593,8 @@ private final class RawArtworkCache {
     init(limit: Int) {
         budget = ArtworkMemoryBudget(limit: limit)
     }
+
+    func contains(_ url: URL) -> Bool { bytes[url] != nil }
 
     func data(for url: URL) -> Data? {
         guard let data = bytes[url] else { return nil }

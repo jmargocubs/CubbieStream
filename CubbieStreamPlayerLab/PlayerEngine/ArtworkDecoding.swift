@@ -50,6 +50,18 @@ enum ArtworkDecoding {
         return cache.image(for: key)
     }
 
+#if DEBUG || ARTWORK_DIAGNOSTICS
+    /// Whether a bitmap is stored. Unlike `cachedImage`, this does not update
+    /// recency, so a diagnostic read cannot keep an off-screen image alive.
+    static func hasDecodedImage(for key: ArtworkRequestKey) -> Bool {
+        cache.contains(key)
+    }
+
+    static func isDecoding(_ key: ArtworkRequestKey) -> Bool {
+        inFlight[key] != nil
+    }
+#endif
+
     /// Release decoded artwork immediately when the authenticated library scope changes.
     static func clearCache() {
 #if DEBUG || ARTWORK_DIAGNOSTICS
@@ -193,6 +205,8 @@ private final class DecodedArtworkCache {
     init(limit: Int) {
         budget = ArtworkMemoryBudget(limit: limit)
     }
+
+    func contains(_ key: ArtworkRequestKey) -> Bool { images[key] != nil }
 
     func image(for key: ArtworkRequestKey) -> UIImage? {
         guard let image = images[key] else { return nil }

@@ -639,14 +639,16 @@ struct ArtworkView: View {
                 event: "paint-appear", surface: wide ? "card-wide" : "card-poster",
                 mediaID: item.id, requestedWidth: Int(targetPixelWidth.rounded(.up)),
                 requests: requests, branch: branch, stateHit: stateHit, cacheHit: cachedArtwork != nil,
-                liveCacheHit: requests.contains { ArtworkDecoding.cachedImage(for: $0) != nil })
+                liveCacheHit: requests.contains { ArtworkDecoding.hasDecodedImage(for: $0) },
+                raw: rawAvailability(requests), decoding: requests.contains { ArtworkDecoding.isDecoding($0) })
         }
         .onChange(of: paintToken) { _, _ in
             ArtworkCacheMonitor.logPaint(
                 event: "paint-branch", surface: wide ? "card-wide" : "card-poster",
                 mediaID: item.id, requestedWidth: Int(targetPixelWidth.rounded(.up)),
                 requests: requests, branch: branch, stateHit: stateHit, cacheHit: cachedArtwork != nil,
-                liveCacheHit: requests.contains { ArtworkDecoding.cachedImage(for: $0) != nil })
+                liveCacheHit: requests.contains { ArtworkDecoding.hasDecodedImage(for: $0) },
+                raw: rawAvailability(requests), decoding: requests.contains { ArtworkDecoding.isDecoding($0) })
         }
 #endif
         .task(id: identity) {
@@ -676,7 +678,7 @@ struct ArtworkView: View {
                 let image = await ArtworkDecoding.image(for: request, service: service)
                 guard !Task.isCancelled else {
 #if DEBUG || ARTWORK_DIAGNOSTICS
-                    ArtworkDiagnostics.record("display-cancelled media=\(ArtworkDiagnostics.media(item.id)) asset=\(ArtworkDiagnostics.asset(request.url)) art=\(ArtworkDiagnostics.kind(request.url))")
+                    ArtworkDiagnostics.record("display-cancelled media=\(ArtworkDiagnostics.media(item.id)) asset=\(ArtworkDiagnostics.asset(request.url)) art=\(ArtworkDiagnostics.kind(request.url)) decoded=\(ArtworkDecoding.hasDecodedImage(for: request)) raw=\(service.artworkAvailability(for: request.url))")
 #endif
                     return
                 }
@@ -698,6 +700,13 @@ struct ArtworkView: View {
             }
         }
     }
+
+#if DEBUG || ARTWORK_DIAGNOSTICS
+    private func rawAvailability(_ requests: [ArtworkRequestKey]) -> String {
+        guard let url = requests.first?.url else { return "none" }
+        return service.artworkAvailability(for: url)
+    }
+#endif
 
     /// Quiet Black Orchid placeholder while decoding. Avoids bright indigo
     /// flashes when Lazy stacks recreate cards before a cache hit lands.

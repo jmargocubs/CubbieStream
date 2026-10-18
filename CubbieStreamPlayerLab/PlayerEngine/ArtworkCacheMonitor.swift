@@ -81,7 +81,8 @@ enum ArtworkCacheMonitor {
 
     static func logPaint(event: String, surface: String, mediaID: String, requestedWidth: Int,
                          requests: [ArtworkRequestKey], branch: ArtworkPaint.Branch,
-                         stateHit: Bool, cacheHit: Bool, liveCacheHit: Bool = false) {
+                         stateHit: Bool, cacheHit: Bool, liveCacheHit: Bool = false,
+                         raw: String = "none", decoding: Bool = false) {
         installIfNeeded()
         let signature = requests.map {
             "\(ArtworkDiagnostics.asset($0.url)):\(ArtworkDiagnostics.kind($0.url)):w\($0.pixelWidth)"
@@ -94,7 +95,7 @@ enum ArtworkCacheMonitor {
         let previous = history.note(id: "\(ArtworkDiagnostics.media(mediaID))|\(surface)", signature: shown)
         let stats = summaryUnlocked()
         lock.unlock()
-        var line = "\(event) surface=\(surface) media=\(ArtworkDiagnostics.media(mediaID)) branch=\(branch.rawValue) state=\(stateHit) cache=\(cacheHit) requested=\(requestedWidth) width=\(width) scope=\(scope) keys=\(shown) reason=\(reason) \(stats) prefetch=\(PrefetchActivityProbe.shared.get())"
+        var line = "\(event) surface=\(surface) media=\(ArtworkDiagnostics.media(mediaID)) branch=\(branch.rawValue) state=\(stateHit) cache=\(cacheHit) raw=\(raw) decoding=\(decoding) requested=\(requestedWidth) width=\(width) scope=\(scope) keys=\(shown) reason=\(reason) \(stats) prefetch=\(PrefetchActivityProbe.shared.get())"
         if let previous { line += " previousKeys=\(previous)" }
         ArtworkDiagnostics.recordFlash(line)
     }

@@ -123,6 +123,7 @@ struct CubbieStreamRootView: View {
 struct HomeView: View {
     let model: AppViewModel
     private var service: LibraryService { model.libraryService }
+    @State private var topTen = TopTenModel()
     var body: some View {
         ZStack(alignment: .topTrailing) {
             ScrollView {
@@ -144,6 +145,8 @@ struct HomeView: View {
                     ForEach(service.discoveryRows.filter { $0.kind != .nextUp }) { row in
                         DiscoveryContentRow(row: row, service: service)
                     }
+                    TopTenRow(kind: .movie, entries: topTen.movies, service: service)
+                    TopTenRow(kind: .tv, entries: topTen.shows, service: service)
                     if service.discoveryRows.isEmpty && service.isLoading && !service.featuredItems.isEmpty {
                         ProgressView("Finding more to watch…").frame(maxWidth: .infinity)
                     }
@@ -155,6 +158,10 @@ struct HomeView: View {
         .background(AppPalette.background)
         .scrollIndicators(.hidden)
         .toolbar(.hidden, for: .navigationBar)
+        .task(id: service.isAuthenticated) {
+            guard service.isAuthenticated else { return }
+            await topTen.load(service: service)
+        }
     }
 
     /// Floating profile/settings controls that sit over the featured artwork

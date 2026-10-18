@@ -536,6 +536,18 @@ final class LibraryService {
             discoveryRows[currentIndex].nextStartIndex < page.totalCount
     }
 
+    /// The Silo item that shares an external ID with a Simkl title, or nil. Never
+    /// matches on title alone.
+    func resolveLibraryItem(for entry: SimklRankedTitle) async -> MediaItem? {
+        guard let user, token != nil else { return nil }
+        let client = makeClient()
+        guard let candidates = try? await client.itemsMatching(
+            userID: user.id, type: entry.kind.libraryItemType, providerIDs: entry.providerQuery),
+              let hit = candidates.first(where: { SimklMatcher.isMatch(entry, providerIDs: $0.providerIds ?? [:]) })
+        else { return nil }
+        return mediaItem(from: hit, client: client)
+    }
+
     private func makeClient() -> JellyfinAPIClient {
         JellyfinAPIClient(serverURL: serverURL, accessToken: token, session: httpSession)
     }

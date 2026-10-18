@@ -85,6 +85,23 @@ struct JellyfinAPIClient {
         return JellyfinItemsPage(items: response.items, totalCount: response.totalRecordCount ?? startIndex + response.items.count)
     }
 
+    /// Library items that share an external ID with a ranked title. The server may
+    /// ignore the filter, so callers must still check `providerIds` themselves.
+    func itemsMatching(userID: String, type: String, providerIDs: [String]) async throws -> [JellyfinItem] {
+        guard !providerIDs.isEmpty else { return [] }
+        var components = URLComponents(url: serverURL.appendingPathComponent("Users/\(userID)/Items"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            .init(name: "IncludeItemTypes", value: type),
+            .init(name: "Recursive", value: "true"),
+            .init(name: "Limit", value: "25"),
+            .init(name: "AnyProviderIdEquals", value: providerIDs.joined(separator: ",")),
+            .init(name: "Fields", value: "DateCreated,Genres,Overview,People,ProviderIds"),
+            .init(name: "EnableUserData", value: "true")
+        ]
+        let response: JellyfinItemsResponse = try await request(path: components.url!.absoluteString)
+        return response.items
+    }
+
     func resumeItems(userID: String, startIndex: Int = 0, limit: Int = 50) async throws -> JellyfinItemsPage {
         let response: JellyfinItemsResponse = try await request(path: "Users/\(userID)/Items/Resume?IncludeItemTypes=Movie,Episode&StartIndex=\(startIndex)&Limit=\(limit)&Fields=Overview,Genres,People&EnableUserData=true")
         return JellyfinItemsPage(items: response.items, totalCount: response.totalRecordCount ?? startIndex + response.items.count)

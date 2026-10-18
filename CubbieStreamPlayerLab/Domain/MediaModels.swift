@@ -167,9 +167,11 @@ struct JellyfinItem: Codable, Identifiable {
     let seriesID: String?
     let userData: JellyfinUserData?
     let people: [JellyfinPerson]?
+    /// External IDs (Imdb, Tmdb, Tvdb) when the request asks for the ProviderIds field.
+    var providerIds: [String: String]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id = "Id", name = "Name", type = "Type", overview = "Overview", imageTags = "ImageTags", backdropImageTags = "BackdropImageTags", premiereDate = "PremiereDate", genres = "Genres", runTimeTicks = "RunTimeTicks", collectionType = "CollectionType", indexNumber = "IndexNumber", parentIndexNumber = "ParentIndexNumber", dateCreated = "DateCreated", communityRating = "CommunityRating", seriesName = "SeriesName", seriesID = "SeriesId", userData = "UserData", people = "People"
+        case id = "Id", name = "Name", type = "Type", overview = "Overview", imageTags = "ImageTags", backdropImageTags = "BackdropImageTags", premiereDate = "PremiereDate", genres = "Genres", runTimeTicks = "RunTimeTicks", collectionType = "CollectionType", indexNumber = "IndexNumber", parentIndexNumber = "ParentIndexNumber", dateCreated = "DateCreated", communityRating = "CommunityRating", seriesName = "SeriesName", seriesID = "SeriesId", userData = "UserData", people = "People", providerIds = "ProviderIds"
     }
 }
 

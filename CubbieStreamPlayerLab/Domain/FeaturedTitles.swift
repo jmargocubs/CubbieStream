@@ -133,6 +133,13 @@ enum ArtworkPriority {
             .filter { seen.insert($0).inserted }
     }
 
+    /// The one source allowed to fill a full-screen widescreen surface such as
+    /// the playback loader: a backdrop, a thumb, or an episode's own still.
+    /// A movie or series poster is never used, so it cannot be stretched.
+    static func fullscreenBackdropURL(_ item: MediaItem) -> URL? {
+        item.backdropURL ?? item.thumbURL ?? (item.kind == .episode ? item.imageURL : nil)
+    }
+
     /// URL chain for a portrait (poster) surface: primary poster first, then
     /// available wide art, then the poster-sized parent image.
     static func portraitURLs(_ item: MediaItem) -> [URL] {

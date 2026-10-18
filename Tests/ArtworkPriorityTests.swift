@@ -48,6 +48,13 @@ struct ArtworkPriorityTests {
         precondition(ArtworkPriority.sourcePixelWidth(for: poster, in: duplicate, wide: true, target: 720) == 720)
         precondition(ArtworkPriority.sourcePixelWidth(for: poster, in: nothingWide, wide: true, target: 240) == 240)
 
+        // The full-screen loader only takes genuinely wide art; a poster is never stretched.
+        precondition(ArtworkPriority.fullscreenBackdropURL(withBackdrop) == backdrop)
+        precondition(ArtworkPriority.fullscreenBackdropURL(noBackdrop) == thumb, "Thumb when no backdrop")
+        precondition(ArtworkPriority.fullscreenBackdropURL(nothingWide) == nil, "A movie poster is not used")
+        precondition(ArtworkPriority.fullscreenBackdropURL(stillOnly) == poster, "An episode still is wide art")
+        precondition(ArtworkPriority.fullscreenBackdropURL(bare) == nil)
+
         // Decode target is bounded to display pixels, never below screen scale.
         precondition(ArtworkPriority.pixelWidth(for: 200, screenScale: 3) == 600)
         precondition(ArtworkPriority.pixelWidth(for: 200, screenScale: 0) == 200)

@@ -142,6 +142,14 @@ struct PlaybackSurfaceTests {
             engineState: .failed("x"), isBuffering: true, elapsed: 3, currentTime: 0, audioOnlyBackend: false,
             hasPlayed: false) == .none)
 
+        // The cinematic splash belongs to a session's first frame only.
+        precondition(PlaybackLoadingPolicy.presentation(
+            engineState: .idle, isBuffering: true, elapsed: 0.1, currentTime: 300, audioOnlyBackend: false,
+            hasPlayed: true) != .splash, "No splash for any loading phase after the first frame")
+        precondition(PlaybackLoadingPolicy.presentation(
+            engineState: .loading, isBuffering: true, elapsed: 0.1, currentTime: 300, audioOnlyBackend: false,
+            hasPlayed: true) != .splash)
+
         print("Playback surface tests passed")
     }
 }

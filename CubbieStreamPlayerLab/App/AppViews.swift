@@ -829,6 +829,9 @@ struct FullScreenPlaybackView: View {
                 }
 
                 cinematicLoadingSurface
+                if model.loadingPresentation == .splash && !controls.isLocked {
+                    VStack(spacing: 0) { minimalTopBar; Spacer() }
+                }
                 if model.showVideoRecovery {
                     VStack(spacing: 12) {
                         Text("Video isn’t available. Audio is still playing.")
@@ -975,7 +978,10 @@ struct FullScreenPlaybackView: View {
         Group {
             switch model.loadingPresentation {
             case .splash:
-                CinematicLoadingOverlay(style: .splash)
+                CinematicLoadingOverlay(
+                    style: .splash,
+                    item: model.mediaItem ?? playback.currentItem,
+                    service: service)
                     .transition(.opacity)
             case .compact:
                 // Top-center, so the buffering badge never covers the centered transport.
@@ -1013,22 +1019,33 @@ struct FullScreenPlaybackView: View {
             .contentShape(Rectangle())
     }
 
-    /// Lock and back sit at the top right, as in the reference.
+    /// Close at the top left; lock and Picture in Picture at the top right.
+    /// Close stops the stream. PiP keeps it playing. A live channel keeps its
+    /// existing "back to guide" action in the close slot.
     private var minimalTopBar: some View {
         HStack(spacing: 10) {
+            Button {
+                controls.cancelTimer()
+                if playback.isLive { playback.returnToLiveGuide() }
+                else { playback.close() }
+            } label: { playerIcon(playback.isLive ? "list.bullet" : "xmark", size: 19) }
+            .accessibilityLabel(playback.isLive ? "Return to guide" : "Close and stop playback")
+
             Spacer()
+
             Button {
                 showSettings = false
                 controls.toggleLock()
             } label: { playerIcon("lock.fill", size: 17) }
             .accessibilityLabel("Lock player controls")
 
-            Button {
-                controls.cancelTimer()
-                if playback.isLive { playback.returnToLiveGuide() }
-                else { playback.dismissFullscreen() }
-            } label: { playerIcon("arrow.left", size: 19) }
-            .accessibilityLabel(playback.isLive ? "Return to guide" : "Close player")
+            if playback.isPictureInPictureAvailable {
+                Button {
+                    controls.activity()
+                    playback.startPictureInPicture()
+                } label: { playerIcon("pip.enter", size: 18) }
+                .accessibilityLabel("Start Picture in Picture")
+            }
         }
         .padding(.horizontal, 28)
         .padding(.top, 14)
@@ -1178,12 +1195,6 @@ struct FullScreenPlaybackView: View {
                         model.setVideoGravity(model.currentGravity == .resizeAspect ? .resizeAspectFill : .resizeAspect)
                     }
                     toolbarButton("speedometer", "Speed and video") { openSettings(.video) }
-                    if playback.isPictureInPictureAvailable {
-                        toolbarButton("pip.enter", "Start Picture in Picture") {
-                            controls.activity()
-                            playback.startPictureInPicture()
-                        }
-                    }
                     toolbarButton("arrow.down.right.and.arrow.up.left", "Minimize player") {
                         controls.cancelTimer()
                         playback.minimize()

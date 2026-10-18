@@ -314,6 +314,7 @@ private struct FeaturedBackdrop: View {
     let loadsArtwork: Bool
     @State private var image: UIImage?
     @State private var loadedKey: ArtworkRequestKey?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let source = ArtworkPriority.preferred(wide: true, for: item) ?? item.imageURL
@@ -334,6 +335,7 @@ private struct FeaturedBackdrop: View {
                     Image(uiImage: visibleImage).resizable().scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .clipped()
+                        .transition(.opacity)
                 }
             }
         }
@@ -394,8 +396,12 @@ private struct FeaturedBackdrop: View {
 #if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.record("display-success media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) asset=\(ArtworkDiagnostics.asset(key.url)) art=\(ArtworkDiagnostics.kind(key.url)) surface=featured")
 #endif
-            image = decoded
-            loadedKey = key
+            // Only a finished download fades in; the cache paths above do not.
+            let fade = ArtworkReveal.fades(isNewDownload: true, reduceMotion: reduceMotion)
+            withAnimation(fade ? KyroTheme.Motion.artworkFade : nil) {
+                image = decoded
+                loadedKey = key
+            }
         }
     }
 }

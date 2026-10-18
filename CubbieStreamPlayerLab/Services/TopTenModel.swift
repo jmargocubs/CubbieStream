@@ -15,18 +15,41 @@ final class TopTenModel {
 
     private(set) var movies: [Entry] = []
     private(set) var shows: [Entry] = []
-    @ObservationIgnored private var loadedScope: String?
+    @ObservationIgnored private var activeScope: String?
+    @ObservationIgnored private let entryLoader: ((SimklKind, LibraryService) async -> [Entry])?
+    @ObservationIgnored private let retryPause: (UInt64) async -> Void
+
+    init(entryLoader: ((SimklKind, LibraryService) async -> [Entry])? = nil,
+         retryPause: @escaping (UInt64) async -> Void = { try? await Task.sleep(nanoseconds: $0) }) {
+        self.entryLoader = entryLoader
+        self.retryPause = retryPause
+    }
 
     func load(service: LibraryService) async {
         let scope = service.artworkScope
-        guard loadedScope != scope else { return }
-        loadedScope = scope
-        async let movieEntries = entries(for: .movie, service: service)
-        async let showEntries = entries(for: .tv, service: service)
-        let (loadedMovies, loadedShows) = await (movieEntries, showEntries)
-        guard loadedScope == scope else { return }
-        movies = loadedMovies
-        shows = loadedShows
+        if activeScope != scope {
+            activeScope = scope
+            movies = []
+            shows = []
+        }
+        let retryDelays: [UInt64] = [3_000_000_000, 8_000_000_000, 20_000_000_000, 60_000_000_000]
+        var retry = 0
+        while !Task.isCancelled && activeScope == scope && (movies.isEmpty || shows.isEmpty) {
+            async let movieEntries = movies.isEmpty ? loadEntries(for: .movie, service: service) : movies
+            async let showEntries = shows.isEmpty ? loadEntries(for: .tv, service: service) : shows
+            let (loadedMovies, loadedShows) = await (movieEntries, showEntries)
+            guard !Task.isCancelled, activeScope == scope else { return }
+            if !loadedMovies.isEmpty { movies = loadedMovies }
+            if !loadedShows.isEmpty { shows = loadedShows }
+            guard movies.isEmpty || shows.isEmpty else { return }
+            await retryPause(retryDelays[min(retry, retryDelays.count - 1)])
+            retry += 1
+        }
+    }
+
+    private func loadEntries(for kind: SimklKind, service: LibraryService) async -> [Entry] {
+        if let entryLoader { return await entryLoader(kind, service) }
+        return await entries(for: kind, service: service)
     }
 
     private func entries(for kind: SimklKind, service: LibraryService) async -> [Entry] {

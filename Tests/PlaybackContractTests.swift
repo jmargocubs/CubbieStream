@@ -14,7 +14,7 @@ struct PlaybackContractTests {
         {"Type":"Audio","Codec":"dts"}]}]}
         """
         let decoder = JSONDecoder()
-        let direct = try PlaybackSource.select(from: decoder.decode(JellyfinPlaybackInfo.self, from: Data(directJSON.utf8)), client: client)
+        let direct = try SiloPlaybackSourceSelector.select(from: decoder.decode(JellyfinPlaybackInfo.self, from: Data(directJSON.utf8)), client: client)
         precondition(direct.mode == .directPlay)
         precondition(direct.container == "mkv" && direct.videoCodec == "hevc" && direct.audioCodec == "dts")
         precondition(direct.resolution == "1920×1080")
@@ -27,7 +27,7 @@ struct PlaybackContractTests {
         "SupportsDirectStream":false,"SupportsTranscoding":true,
         "TranscodingUrl":"/Videos/movie-2/master.m3u8?PlaySessionId=session-2"}]}
         """
-        let transcode = try PlaybackSource.select(from: decoder.decode(JellyfinPlaybackInfo.self, from: Data(transcodeJSON.utf8)), client: client)
+        let transcode = try SiloPlaybackSourceSelector.select(from: decoder.decode(JellyfinPlaybackInfo.self, from: Data(transcodeJSON.utf8)), client: client)
         precondition(transcode.mode == .transcoding && transcode.container == "HLS")
 
         let remuxJSON = """
@@ -35,7 +35,7 @@ struct PlaybackContractTests {
         "SupportsDirectStream":true,"SupportsTranscoding":false,
         "DirectStreamUrl":"/Videos/episode-1/stream?static=false&PlaySessionId=session-3"}]}
         """
-        let remux = try PlaybackSource.select(from: decoder.decode(JellyfinPlaybackInfo.self, from: Data(remuxJSON.utf8)), client: client)
+        let remux = try SiloPlaybackSourceSelector.select(from: decoder.decode(JellyfinPlaybackInfo.self, from: Data(remuxJSON.utf8)), client: client)
         precondition(remux.mode == .directStream && remux.container == "MP4 remux")
 
         let unsupportedJSON = """
@@ -43,11 +43,11 @@ struct PlaybackContractTests {
         "SupportsDirectStream":false,"SupportsTranscoding":false,
         "DirectStreamUrl":"/Videos/movie-4/stream?static=true"}]}
         """
-        do { _ = try PlaybackSource.select(from: decoder.decode(JellyfinPlaybackInfo.self, from: Data(unsupportedJSON.utf8)), client: client); fatalError("Expected unsupported format") }
+        do { _ = try SiloPlaybackSourceSelector.select(from: decoder.decode(JellyfinPlaybackInfo.self, from: Data(unsupportedJSON.utf8)), client: client); fatalError("Expected unsupported format") }
         catch is JellyfinAPIError { }
 
         let unavailable = try decoder.decode(JellyfinPlaybackInfo.self, from: Data("{\"MediaSources\":[],\"ErrorCode\":\"NoCompatibleStream\"}".utf8))
-        do { _ = try PlaybackSource.select(from: unavailable, client: client); fatalError("Expected a compatibility error") }
+        do { _ = try SiloPlaybackSourceSelector.select(from: unavailable, client: client); fatalError("Expected a compatibility error") }
         catch let error as JellyfinAPIError { precondition(error.localizedDescription.contains("NoCompatibleStream")) }
 
         do { _ = try client.resolvedPlaybackURL("https://other.example.test/Videos/1/stream"); fatalError("Expected a cross-server URL error") }

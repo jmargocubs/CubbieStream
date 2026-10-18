@@ -10,9 +10,6 @@ enum SimklKind: String, Codable, Equatable {
         URL(string: "https://data.simkl.in/discover/trending/\(self == .movie ? "movies" : "tv")/week_100.json")!
     }
 
-    /// The Jellyfin item type that corresponds to this list.
-    var libraryItemType: String { self == .movie ? "Movie" : "Series" }
-
     /// Simkl's attribution rule: the title must include "Simkl" with "Most Watched".
     var heading: String { self == .movie ? "Top 10 Most Watched Movies on Simkl" : "Top 10 Most Watched TV Shows on Simkl" }
 }

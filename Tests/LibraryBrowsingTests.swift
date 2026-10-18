@@ -29,8 +29,8 @@ struct LibraryBrowsingTests {
         let client = JellyfinAPIClient(serverURL: URL(string: "https://jellyfin.example.test")!,
                                       accessToken: "test-token", session: URLSession(configuration: configuration))
         let page = try await client.itemPage(userID: "user-1", types: "Movie", startIndex: 50,
-                                             sortBy: LibrarySort.rating.serverKey,
-                                             sortOrder: LibrarySort.rating.serverOrder,
+                                             sortBy: "CommunityRating",
+                                             sortOrder: "Descending",
                                              genre: "Science Fiction", isPlayed: false)
         precondition(page.totalCount == 51 && page.items.count == 1)
         precondition(page.items[0].communityRating == 8.4)

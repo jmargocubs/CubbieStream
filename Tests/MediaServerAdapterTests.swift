@@ -1,0 +1,157 @@
+import Foundation
+
+private final class AdapterProtocol: URLProtocol {
+    static let lock = NSLock()
+    static var requests: [URLRequest] = []
+    static var authenticationFields: [String: String] = [:]
+    static var rejectInfo = false
+
+    static func snapshot() -> [URLRequest] {
+        lock.lock(); defer { lock.unlock() }
+        return requests
+    }
+
+    static func expireSession() {
+        lock.lock(); defer { lock.unlock() }
+        rejectInfo = true
+    }
+
+    static func authSnapshot() -> [String: String] {
+        lock.lock(); defer { lock.unlock() }
+        return authenticationFields
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let url = request.url!
+        if url.path == "/Users/AuthenticateByName",
+           let body = request.httpBody ?? Self.readBodyStream(request.httpBodyStream),
+           let fields = try? JSONSerialization.jsonObject(with: body) as? [String: String] {
+            Self.lock.lock(); Self.authenticationFields = fields; Self.lock.unlock()
+        }
+        Self.lock.lock()
+        Self.requests.append(request)
+        let rejectInfo = Self.rejectInfo
+        Self.lock.unlock()
+        let status = rejectInfo && url.path == "/System/Info" ? 401 : 200
+        let body: String
+        switch url.path {
+        case "/Users/AuthenticateByName":
+            body = "{\"AccessToken\":\"fixture-token\",\"User\":{\"Id\":\"u1\",\"Name\":\"Fixture\"}}"
+        case "/System/Info":
+            body = "{\"ServerName\":\"Silo Fixture\",\"Version\":\"1\",\"Id\":\"server-1\"}"
+        case "/Users/u1/Views":
+            body = "{\"Items\":[{\"Id\":\"library-1\",\"Name\":\"Movies\",\"Type\":\"CollectionFolder\",\"CollectionType\":\"movies\"}]}"
+        case "/Users/u1/Items/m1":
+            body = Self.movie
+        case "/Shows/s1/Seasons":
+            body = "{\"Items\":[{\"Id\":\"season-1\",\"Name\":\"Season 1\",\"Type\":\"Season\",\"IndexNumber\":1}]}"
+        case "/Shows/s1/Episodes", "/Shows/NextUp":
+            body = "{\"Items\":[{\"Id\":\"episode-1\",\"Name\":\"Pilot\",\"Type\":\"Episode\",\"SeriesId\":\"s1\",\"IndexNumber\":2,\"ParentIndexNumber\":1,\"UserData\":{\"Played\":false,\"PlaybackPositionTicks\":300000000}}]}"
+        case "/Items/m1/PlaybackInfo":
+            body = "{\"MediaSources\":[{\"Id\":\"source-1\",\"Container\":\"mkv\",\"SupportsDirectPlay\":true,\"SupportsDirectStream\":true,\"SupportsTranscoding\":false,\"DirectStreamUrl\":\"/Videos/m1/stream?api_key=fixture-token&PlaySessionId=play-1\"}]}"
+        case "/Users/u1/Items":
+            if url.query?.contains("Fields=ProviderIds") == true {
+                body = "{\"Items\":[{\"Id\":\"m1\",\"Name\":\"Film\",\"Type\":\"Movie\",\"ProviderIds\":{\"Imdb\":\"tt1\"}}],\"TotalRecordCount\":1}"
+            } else {
+                body = "{\"Items\":[\(Self.movie)],\"TotalRecordCount\":51}"
+            }
+        default:
+            body = "{}"
+        }
+        let image = url.path.contains("/Images/")
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
+                                       headerFields: ["Content-Type": image ? "image/jpeg" : "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: image ? Data([0xFF, 0xD8, 0xFF]) : Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    private static func readBodyStream(_ stream: InputStream?) -> Data? {
+        guard let stream else { return nil }
+        stream.open(); defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count >= 0 else { return nil }
+            if count == 0 { break }
+            data.append(contentsOf: buffer.prefix(count))
+        }
+        return data
+    }
+
+    private static let movie = """
+    {"Id":"m1","Name":"Film","Type":"Movie","PremiereDate":"2026-01-01T00:00:00Z",
+    "RunTimeTicks":72000000000,"CommunityRating":8.4,"Genres":["Drama"],
+    "ImageTags":{"Primary":"poster-tag"},"BackdropImageTags":["backdrop-tag"],
+    "UserData":{"Played":false,"IsFavorite":true,"PlaybackPositionTicks":120000000}}
+    """
+}
+
+@main
+struct MediaServerAdapterTests {
+    static func main() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [AdapterProtocol.self]
+        let adapter: any MediaServerAdapter = SiloMediaServerAdapter(session: URLSession(configuration: config))
+        let url = URL(string: "https://fixture.invalid")!
+        precondition(adapter.provider == .silo)
+        precondition(adapter.operations.contains(.playbackSources) && adapter.operations.contains(.resumePositions))
+        let session = try await adapter.authenticate(serverURL: url, username: "user", password: "password")
+        precondition(session.userID == "u1" && session.userName == "Fixture")
+        let authBody = AdapterProtocol.authSnapshot()
+        precondition(authBody["Username"] == "user" && authBody["Pw"] == "password")
+        let saved = try adapter.storedCredential(for: session)
+        precondition(adapter.restoreSession(from: saved)?.credential == session.credential)
+        precondition(adapter.restoreSession(from: "corrupt") == nil)
+        let info = try await adapter.serverInfo(session: session)
+        precondition(info.serverName == "Silo Fixture")
+        let libraries = try await adapter.libraries(session: session)
+        precondition(libraries.first?.id == "library-1")
+
+        let page = try await adapter.libraryPage(session: session, kind: .movie, startIndex: 50,
+                                                  sort: .rating, genre: "Drama", watchFilter: .unwatched)
+        precondition(page.totalCount == 51 && page.items.count == 1)
+        let movie = page.items[0]
+        precondition(movie.title == "Film" && movie.kind == .movie && movie.year == 2026)
+        precondition(movie.runtimeMinutes == 120 && movie.isFavorite && !movie.isPlayed)
+        precondition(movie.resumePositionTicks == 120_000_000)
+        precondition(movie.imageURL?.path == "/Items/m1/Images/Primary")
+        let pageRequest = AdapterProtocol.snapshot().last { $0.url?.path == "/Users/u1/Items" }!
+        let query = URLComponents(url: pageRequest.url!, resolvingAgainstBaseURL: false)!.queryItems!
+        func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
+        precondition(value("StartIndex") == "50" && value("SortBy") == "CommunityRating")
+        precondition(value("Genres") == "Drama" && value("IsPlayed") == "false")
+
+        let favorites = try await adapter.discoveryPage(session: session, kind: .favorites, startIndex: 0)
+        precondition(favorites.items.first?.isFavorite == true)
+        let search = try await adapter.search(session: session, query: "Film", startIndex: 0)
+        precondition(search.items.count == 1)
+        let detail = try await adapter.item(session: session, id: "m1")
+        precondition(detail.id == "m1")
+        let seasons = try await adapter.seasons(session: session, seriesID: "s1")
+        precondition(seasons.first?.seasonNumber == 1)
+        let episodes = try await adapter.episodes(session: session, seriesID: "s1", seasonID: "season-1")
+        precondition(episodes.first?.episodeNumber == 2 && episodes.first?.resumePositionTicks == 300_000_000)
+        let nextUp = try await adapter.nextUpPage(session: session, seriesID: "s1", limit: 1)
+        precondition(nextUp.items.first?.id == "episode-1")
+        let ids = try await adapter.providerIDPage(session: session, kind: .movie, startIndex: 0, limit: 500)
+        precondition(ids.items.first?.ids?["Imdb"] == "tt1")
+        let artwork = try await adapter.artworkData(session: session, at: movie.imageURL!)
+        precondition(artwork.count == 3)
+        let source = try await adapter.playbackSource(session: session, itemID: "m1")
+        precondition(source.mode == .directPlay && source.url.query?.contains("PlaySessionId=play-1") == true)
+        precondition(source.url.query?.contains("api_key") != true)
+        precondition(source.httpHeaders["X-Emby-Authorization"] == "MediaBrowser Token=fixture-token")
+
+        AdapterProtocol.expireSession()
+        do { _ = try await adapter.serverInfo(session: session); fatalError("Expected expired session") }
+        catch { precondition(adapter.isAuthenticationFailure(error)) }
+        print("Media server adapter tests passed")
+    }
+}

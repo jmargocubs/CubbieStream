@@ -47,6 +47,8 @@ struct ConnectionStoreTests {
         precondition(store.activeSiloSession()?.userName == "Original User")
         precondition(store.credential(for: ConnectionStore.legacyConnectionID) == legacy,
                      "Migration must preserve the exact legacy JSON")
+        precondition(store.activeSiloCredential() == legacy,
+                     "The adapter must receive the exact migrated Keychain value")
         precondition(!String(decoding: metadata.values[ConnectionStore.primaryKey]!, as: UTF8.self).contains("test-secret-1"))
         let restored = try ConnectionStore(metadata: metadata, credentials: credentials, now: { date })
         precondition(restored.activeSiloSession()?.token == "test-secret-1")
@@ -60,6 +62,8 @@ struct ConnectionStoreTests {
         precondition(restored.activeConnectionID == ConnectionStore.legacyConnectionID)
         try restored.select(id: "second")
         precondition(restored.activeConnectionID == "second")
+        precondition(restored.activeSiloCredential() == nil,
+                     "An inactive Silo credential must not be exposed as the active session")
         precondition(restored.activeConnection?.lastUsedAt == date)
         var renamed = second
         renamed.displayName = "Renamed"

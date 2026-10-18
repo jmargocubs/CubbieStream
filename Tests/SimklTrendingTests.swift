@@ -60,7 +60,6 @@ struct SimklTrendingTests {
         // Feeds, attribution, and the library type.
         precondition(SimklKind.movie.feedURL.absoluteString == "https://data.simkl.in/discover/trending/movies/week_100.json")
         precondition(SimklKind.tv.feedURL.absoluteString == "https://data.simkl.in/discover/trending/tv/week_100.json")
-        precondition(SimklKind.movie.libraryItemType == "Movie" && SimklKind.tv.libraryItemType == "Series")
         for kind in [SimklKind.movie, .tv] {
             precondition(kind.heading.contains("Simkl") && kind.heading.contains("Most Watched"), "Attribution in the heading")
         }

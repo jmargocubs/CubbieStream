@@ -8,7 +8,7 @@ import UIKit
 final class LibraryService {
     private static let migrationLog = Logger(subsystem: "com.cubbiestream.app", category: "ConnectionMigration")
     var serverURL = URL(string: "https://jellyfin.jmargocubs.us")!
-    private(set) var serverInfo: JellyfinServerInfo?
+    private(set) var serverInfo: MediaServerInfo?
     private(set) var libraries: [MediaLibrary] = []
     private(set) var movies: [MediaItem] = []
     private(set) var shows: [MediaItem] = []
@@ -21,7 +21,7 @@ final class LibraryService {
     private(set) var availableMovieGenres: [String] = []
     private(set) var isLoadingMoreMovies = false
     private(set) var isLoadingMoreShows = false
-    private(set) var user: JellyfinUser?
+    private(set) var user: MediaServerUser?
     private(set) var isLoading = false
     private(set) var isAuthenticated = false
     private(set) var errorMessage: String?
@@ -29,7 +29,7 @@ final class LibraryService {
     private let keychain: any SessionStorage
     private let connectionStore: ConnectionStore?
     private(set) var connectionMigrationFailed = false
-    private let httpSession: URLSession
+    private let adapter: any MediaServerAdapter
     private let artworkInstanceID = UUID()
     private var pendingSessionRestore = false
     private var sessionGeneration = 0
@@ -63,10 +63,17 @@ final class LibraryService {
 
     var artworkScope: String { "\(artworkInstanceID)|\(sessionGeneration)|\(user?.id ?? "")|\(serverURL.absoluteString)" }
 
+    private var currentSession: MediaServerSession? {
+        guard let user, let token else { return nil }
+        return MediaServerSession(serverURL: serverURL, userID: user.id,
+                                  userName: user.name, credential: token)
+    }
+
     init(keychain: any SessionStorage = KeychainStore(), session: URLSession = .shared,
-         connectionStore suppliedConnectionStore: ConnectionStore? = nil) {
+         connectionStore suppliedConnectionStore: ConnectionStore? = nil,
+         adapter suppliedAdapter: (any MediaServerAdapter)? = nil) {
         self.keychain = keychain
-        self.httpSession = session
+        self.adapter = suppliedAdapter ?? SiloMediaServerAdapter(session: session)
         if let suppliedConnectionStore {
             connectionStore = suppliedConnectionStore
         } else if keychain is KeychainStore {
@@ -94,10 +101,10 @@ final class LibraryService {
             }
         }
         let saved = keychain.read(account: "session")
-        let restored = connectionStore?.activeSiloSession()
-            ?? saved.flatMap { try? JSONDecoder().decode(SiloSessionCredential.self, from: Data($0.utf8)) }
-        if let session = restored, let url = URL(string: session.serverURL) {
-            serverURL = url; token = session.token; user = JellyfinUser(id: session.userID, name: session.userName); isAuthenticated = true
+        let restored = (connectionStore?.activeSiloCredential() ?? saved).flatMap(adapter.restoreSession(from:))
+        if let restored {
+            serverURL = restored.serverURL; token = restored.credential
+            user = MediaServerUser(id: restored.userID, name: restored.userName); isAuthenticated = true
             pendingSessionRestore = true
         }
     }
@@ -113,13 +120,13 @@ final class LibraryService {
         isLoading = true; errorMessage = nil
         defer { isLoading = false }
         do {
-            let response = try await JellyfinAPIClient(serverURL: serverURL, session: httpSession).authenticate(username: username, password: password)
+            let authenticated = try await adapter.authenticate(serverURL: serverURL, username: username, password: password)
             sessionGeneration += 1
             pendingSessionRestore = false
-            token = response.accessToken; user = response.user; isAuthenticated = true
-            let session = SiloSessionCredential(serverURL: serverURL.absoluteString, token: response.accessToken, userID: response.user.id, userName: response.user.name)
-            let data = try JSONEncoder().encode(session)
-            let saved = String(decoding: data, as: UTF8.self)
+            token = authenticated.credential
+            user = MediaServerUser(id: authenticated.userID, name: authenticated.userName)
+            isAuthenticated = true
+            let saved = try adapter.storedCredential(for: authenticated)
             if let connectionStore {
                 do {
                     try connectionStore.saveSiloSession(saved)
@@ -190,7 +197,8 @@ final class LibraryService {
 #if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.record("download-start asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url))")
 #endif
-            let client = makeClient()
+            guard let context = currentSession else { return nil }
+            let adapter = adapter
             let gate = artworkDownloadGate
             let downloadLane = lane
             let downloadID = UUID()
@@ -203,7 +211,7 @@ final class LibraryService {
                     self.finishArtworkDownload(url: url, downloadID: downloadID)
                     return nil
                 }
-                let data = try? await client.artworkData(url: url)
+                let data = try? await adapter.artworkData(session: context, at: url)
                 await gate.release()
                 if let data, generation == self.sessionGeneration {
                     self.artworkCache.store(data, for: url)
@@ -292,16 +300,8 @@ final class LibraryService {
     /// Series-ID entry point so the in-player episode picker can load a show's
     /// seasons from a playing episode (which only carries `seriesID`).
     func seasons(seriesID: String) async throws -> [MediaItem] {
-        guard let user, token != nil else { throw JellyfinAPIError.unauthorized }
-        let client = makeClient()
-        return try await client.seasons(seriesID: seriesID, userID: user.id).map { season in
-            MediaItem(id: season.id, title: season.name,
-                      subtitle: season.indexNumber.map { "Season \($0)" } ?? "Season",
-                      kind: .series,
-                      imageURL: season.imageTags?["Primary"].flatMap { client.imageURL(itemID: season.id, tag: $0) },
-                      accent: "orange",
-                      seasonNumber: season.indexNumber)
-        }
+        guard let context = currentSession else { throw MediaServerError.unauthorized }
+        return try await adapter.seasons(session: context, seriesID: seriesID)
     }
 
     func episodes(for series: MediaItem, season: MediaItem) async throws -> [MediaItem] {
@@ -309,18 +309,13 @@ final class LibraryService {
     }
 
     func episodes(seriesID: String, seasonID: String) async throws -> [MediaItem] {
-        guard let user, token != nil else { throw JellyfinAPIError.unauthorized }
-        let client = makeClient()
-        return try await client.episodes(seriesID: seriesID, seasonID: seasonID, userID: user.id).map { episode in
-            mediaItem(from: episode, client: client)
-        }
+        guard let context = currentSession else { throw MediaServerError.unauthorized }
+        return try await adapter.episodes(session: context, seriesID: seriesID, seasonID: seasonID)
     }
 
     func playbackSource(for item: MediaItem) async throws -> PlaybackSource {
-        guard let user, token != nil else { throw JellyfinAPIError.unauthorized }
-        let client = makeClient()
-        let result = try await client.playbackInfo(itemID: item.id, userID: user.id)
-        return try PlaybackSource.select(from: result, client: client)
+        guard let context = currentSession else { throw MediaServerError.unauthorized }
+        return try await adapter.playbackSource(session: context, itemID: item.id)
     }
 
     func nextUpEpisode(for series: MediaItem) -> MediaItem? {
@@ -353,10 +348,9 @@ final class LibraryService {
     }
 
     func fetchNextUpEpisode(for series: MediaItem) async throws -> MediaItem? {
-        guard let user, token != nil else { throw JellyfinAPIError.unauthorized }
-        let client = makeClient()
-        let page = try await client.nextUpItems(userID: user.id, seriesID: series.id, limit: 1)
-        return page.items.first.map { mediaItem(from: $0, client: client) }
+        guard let context = currentSession else { throw MediaServerError.unauthorized }
+        let page = try await adapter.nextUpPage(session: context, seriesID: series.id, limit: 1)
+        return page.items.first
     }
 
     func nextEpisode(after episode: MediaItem) async -> MediaItem? {
@@ -367,23 +361,22 @@ final class LibraryService {
         if let next = try? await fetchNextUpEpisode(for: episode) {
             if next.id != episode.id { return next }
         }
-        guard let user, token != nil else { return nil }
-        let client = makeClient()
+        guard let context = currentSession else { return nil }
         if let seasonNum = episode.seasonNumber, let epNum = episode.episodeNumber {
-            if let seasons = try? await client.seasons(seriesID: seriesID, userID: user.id) {
-                if let seasonItem = seasons.first(where: { $0.indexNumber == seasonNum }) {
-                    if let eps = try? await client.episodes(seriesID: seriesID, seasonID: seasonItem.id, userID: user.id) {
-                        let sortedEps = eps.sorted(by: { ($0.indexNumber ?? 0) < ($1.indexNumber ?? 0) })
-                        if let nextInSeason = sortedEps.first(where: { ($0.indexNumber ?? 0) > epNum }) {
-                            return mediaItem(from: nextInSeason, client: client)
+            if let seasons = try? await adapter.seasons(session: context, seriesID: seriesID) {
+                if let seasonItem = seasons.first(where: { $0.seasonNumber == seasonNum }) {
+                    if let eps = try? await adapter.episodes(session: context, seriesID: seriesID, seasonID: seasonItem.id) {
+                        let sortedEps = eps.sorted(by: { ($0.episodeNumber ?? 0) < ($1.episodeNumber ?? 0) })
+                        if let nextInSeason = sortedEps.first(where: { ($0.episodeNumber ?? 0) > epNum }) {
+                            return nextInSeason
                         }
                     }
                 }
-                if let nextSeasonItem = seasons.first(where: { ($0.indexNumber ?? 0) > seasonNum }) {
-                    if let eps = try? await client.episodes(seriesID: seriesID, seasonID: nextSeasonItem.id, userID: user.id) {
-                        let sortedEps = eps.sorted(by: { ($0.indexNumber ?? 0) < ($1.indexNumber ?? 0) })
+                if let nextSeasonItem = seasons.first(where: { ($0.seasonNumber ?? 0) > seasonNum }) {
+                    if let eps = try? await adapter.episodes(session: context, seriesID: seriesID, seasonID: nextSeasonItem.id) {
+                        let sortedEps = eps.sorted(by: { ($0.episodeNumber ?? 0) < ($1.episodeNumber ?? 0) })
                         if let firstInNext = sortedEps.first {
-                            return mediaItem(from: firstInNext, client: client)
+                            return firstInNext
                         }
                     }
                 }
@@ -400,8 +393,8 @@ final class LibraryService {
     }
 
     private func loadLibraries(generation: Int) async {
-        guard let user else { return }
-        let client = makeClient()
+        guard let context = currentSession else { return }
+        let adapter = adapter
         movieQueryGeneration += 1; showQueryGeneration += 1
         movieQuerySignature = "Title||All"; showQuerySignature = "Title||All"
         isLoadingMoreMovies = false; isLoadingMoreShows = false
@@ -409,7 +402,7 @@ final class LibraryService {
         let showGeneration = showQueryGeneration
         discoveryGeneration += 1
         let requestGeneration = discoveryGeneration
-        var pages: [DiscoveryKind: JellyfinItemsPage] = [:]
+        var pages: [DiscoveryKind: MediaServerPage] = [:]
         // The first group can show Home content without waiting for library
         // metadata, and every request after it shares the same four-slot cap.
         let requests: [StartupRequest] = [
@@ -420,7 +413,7 @@ final class LibraryService {
         ]
         await withTaskGroup(of: StartupResult.self) { group in
             for request in requests.prefix(4) {
-                group.addTask { await request.perform(client: client, userID: user.id) }
+                group.addTask { await request.perform(adapter: adapter, session: context) }
             }
             var nextRequest = 4
             for await result in group {
@@ -432,22 +425,21 @@ final class LibraryService {
                 }
                 switch result {
                 case .serverInfo(let info): serverInfo = info
-                case .libraries(let views):
-                    libraries = views.map { MediaLibrary(id: $0.id, name: $0.name, collectionType: $0.collectionType, itemCount: nil) }
+                case .libraries(let views): libraries = views
                 case .movies(let page):
                     if movieGeneration == movieQueryGeneration {
-                        movies = page.items.map { mediaItem(from: $0, client: client) }
+                        movies = page.items
                         movieTotal = page.totalCount
                         availableMovieGenres = Array(Set(movies.flatMap(\.genres))).sorted()
                     }
                 case .shows(let page):
                     if showGeneration == showQueryGeneration {
-                        shows = page.items.map { mediaItem(from: $0, client: client) }
+                        shows = page.items
                         showTotal = page.totalCount
                     }
                 case .discovery(let kind, let page):
                     pages[kind] = page
-                    publishDiscoveryPages(pages, client: client)
+                    publishDiscoveryPages(pages)
                 case .genres(let genres): availableMovieGenres = genres.sorted()
                 case .failure(let message):
                     if errorMessage == nil { errorMessage = message }
@@ -460,7 +452,7 @@ final class LibraryService {
                 if nextRequest < requests.count {
                     let request = requests[nextRequest]
                     nextRequest += 1
-                    group.addTask { await request.perform(client: client, userID: user.id) }
+                    group.addTask { await request.perform(adapter: adapter, session: context) }
                 }
             }
         }
@@ -468,7 +460,7 @@ final class LibraryService {
 
     func loadLibraryPage(kind: MediaKind, sort: LibrarySort, genre: String?,
                          watchFilter: LibraryWatchFilter, reset: Bool) async {
-        guard let user, token != nil, kind == .movie || kind == .series else { return }
+        guard let context = currentSession, kind == .movie || kind == .series else { return }
         let signature = "\(sort.rawValue)|\(genre ?? "")|\(watchFilter.rawValue)"
         let isMovie = kind == .movie
         if reset {
@@ -499,16 +491,12 @@ final class LibraryService {
             if !isMovie, queryGeneration == showQueryGeneration { isLoadingMoreShows = false }
         }
         do {
-            let client = makeClient()
-            let page = try await client.itemPage(userID: user.id, types: isMovie ? "Movie" : "Series",
-                                                 startIndex: start, sortBy: sort.serverKey,
-                                                 sortOrder: sort.serverOrder, genre: genre,
-                                                 isPlayed: watchFilter.isPlayed)
+            let page = try await adapter.libraryPage(session: context, kind: kind, startIndex: start,
+                                                      sort: sort, genre: genre, watchFilter: watchFilter)
             guard session == sessionGeneration,
                   queryGeneration == (isMovie ? movieQueryGeneration : showQueryGeneration) else { return }
-            let mapped = page.items.map { mediaItem(from: $0, client: client) }
-            if isMovie { movies += mapped; movieTotal = page.totalCount }
-            else { shows += mapped; showTotal = page.totalCount }
+            if isMovie { movies += page.items; movieTotal = page.totalCount }
+            else { shows += page.items; showTotal = page.totalCount }
         } catch {
             guard session == sessionGeneration else { return }
             errorMessage = error.localizedDescription
@@ -516,32 +504,28 @@ final class LibraryService {
     }
 
     func search(query: String, startIndex: Int = 0) async throws -> MediaSearchPage {
-        guard let user, token != nil else { throw JellyfinAPIError.unauthorized }
-        let client = makeClient()
-        let page = try await client.itemPage(userID: user.id, types: "Movie,Series",
-                                             startIndex: startIndex, searchTerm: query)
-        return MediaSearchPage(items: page.items.map { mediaItem(from: $0, client: client) },
-                               totalCount: page.totalCount)
+        guard let context = currentSession else { throw MediaServerError.unauthorized }
+        let page = try await adapter.search(session: context, query: query, startIndex: startIndex)
+        return MediaSearchPage(items: page.items, totalCount: page.totalCount)
     }
 
-    private func publishDiscoveryPages(_ pages: [DiscoveryKind: JellyfinItemsPage], client: JellyfinAPIClient) {
+    private func publishDiscoveryPages(_ pages: [DiscoveryKind: MediaServerPage]) {
         var seen = Set<String>()
         featuredItem = nil
-        nextUpEpisodes = pages[.nextUp]?.items.map { mediaItem(from: $0, client: client) } ?? []
-        let recentMovieItems = pages[.recentMovies]?.items.map { mediaItem(from: $0, client: client) } ?? []
-        let recentEpisodeItems = pages[.recentEpisodes]?.items.map { mediaItem(from: $0, client: client) } ?? []
-        let favoriteItems = pages[.favorites]?.items.map { mediaItem(from: $0, client: client) } ?? []
-        let unwatchedItems = pages[.unwatched]?.items.map { mediaItem(from: $0, client: client) } ?? []
+        nextUpEpisodes = pages[.nextUp]?.items ?? []
+        let recentMovieItems = pages[.recentMovies]?.items ?? []
+        let recentEpisodeItems = pages[.recentEpisodes]?.items ?? []
+        let favoriteItems = pages[.favorites]?.items ?? []
+        let unwatchedItems = pages[.unwatched]?.items ?? []
         featuredItems = FeaturedTitleSelector.select(
             sources: [recentMovieItems, favoriteItems, unwatchedItems, recentEpisodeItems])
         if let featured = pages[.recentMovies]?.items.first ?? pages[.recentEpisodes]?.items.first {
-            featuredItem = mediaItem(from: featured, client: client)
+            featuredItem = featured
             seen.insert(featured.id)
         }
         discoveryRows = DiscoveryKind.allCases.filter { $0 != .nextUp }.compactMap { kind in
             guard let page = pages[kind] else { return nil }
-            let items = page.items.map { mediaItem(from: $0, client: client) }
-                .filter { seen.insert($0.id).inserted }
+            let items = page.items.filter { seen.insert($0.id).inserted }
             guard !items.isEmpty else { return nil }
             return DiscoveryRow(kind: kind, items: items,
                                 hasMore: page.items.count < page.totalCount,
@@ -552,24 +536,22 @@ final class LibraryService {
     func loadMoreDiscovery(_ kind: DiscoveryKind) async {
         guard let index = discoveryRows.firstIndex(where: { $0.kind == kind }),
               discoveryRows[index].hasMore, !discoveryRows[index].isLoadingMore,
-              let user, token != nil else { return }
+              let context = currentSession else { return }
         discoveryRows[index].isLoadingMore = true
         let start = discoveryRows[index].nextStartIndex
         let session = sessionGeneration
         let generation = discoveryGeneration
-        let client = makeClient()
         defer {
             if generation == discoveryGeneration,
                let index = discoveryRows.firstIndex(where: { $0.kind == kind }) {
                 discoveryRows[index].isLoadingMore = false
             }
         }
-        guard let page = try? await client.discoveryPage(kind, userID: user.id, startIndex: start),
+        guard let page = try? await adapter.discoveryPage(session: context, kind: kind, startIndex: start),
               session == sessionGeneration, generation == discoveryGeneration,
               let currentIndex = discoveryRows.firstIndex(where: { $0.kind == kind }) else { return }
         var seen = Set(discoveryRows.flatMap(\.items).map(\.id))
-        let newItems = page.items.map { mediaItem(from: $0, client: client) }
-            .filter { seen.insert($0.id).inserted }
+        let newItems = page.items.filter { seen.insert($0.id).inserted }
         discoveryRows[currentIndex].items += newItems
         discoveryRows[currentIndex].nextStartIndex += page.items.count
         discoveryRows[currentIndex].hasMore = page.items.count > 0 &&
@@ -579,16 +561,16 @@ final class LibraryService {
     /// External IDs of the whole library for one type, read through the
     /// authenticated catalog (movies and series are indexed separately). Pages are
     /// bounded; the returned flag says whether the catalog was read in full.
-    func providerIndex(for type: String) async -> (index: LibraryProviderIndex, complete: Bool)? {
-        guard let user, token != nil else { return nil }
-        let client = makeClient()
+    func providerIndex(for kind: MediaKind) async -> (index: LibraryProviderIndex, complete: Bool)? {
+        guard let context = currentSession else { return nil }
         var index = LibraryProviderIndex()
         let pageSize = 500, maxPages = 20
         var start = 0
         for _ in 0..<maxPages {
-            guard let page = try? await client.providerIDPage(userID: user.id, type: type, startIndex: start, limit: pageSize)
+            guard let page = try? await adapter.providerIDPage(session: context, kind: kind,
+                                                                startIndex: start, limit: pageSize)
             else { return index.itemCount > 0 ? (index, false) : nil }
-            for item in page.items { index.add(itemID: item.id, providerIDs: item.providerIds) }
+            for item in page.items { index.add(itemID: item.itemID, providerIDs: item.ids) }
             start += page.items.count
             if page.items.isEmpty || start >= page.totalCount { return (index, true) }
         }
@@ -597,48 +579,8 @@ final class LibraryService {
 
     /// The full library item for a matched ID, in the shape the detail page expects.
     func libraryItem(id: String) async -> MediaItem? {
-        guard let user, token != nil else { return nil }
-        let client = makeClient()
-        guard let item = try? await client.item(userID: user.id, itemID: id) else { return nil }
-        return mediaItem(from: item, client: client)
-    }
-
-    private func makeClient() -> JellyfinAPIClient {
-        JellyfinAPIClient(serverURL: serverURL, accessToken: token, session: httpSession)
-    }
-
-    private func mediaItem(from item: JellyfinItem, client: JellyfinAPIClient) -> MediaItem {
-        let kind: MediaKind = item.type == "Episode" ? .episode : item.type == "Movie" ? .movie : .series
-        let year = item.premiereDate.flatMap { Int($0.prefix(4)) }
-        let minutes = item.runTimeTicks.map { Int($0 / 600_000_000) }
-        let subtitle: String
-        if kind == .episode {
-            let episode = item.indexNumber.map { "E\($0)" } ?? "Episode"
-            let season = item.parentIndexNumber.map { "S\($0)" } ?? ""
-            subtitle = [item.seriesName, season + episode].compactMap { $0 }.joined(separator: " · ")
-        } else {
-            subtitle = [year.map(String.init), minutes.map { "\($0)m" }].compactMap { $0 }.joined(separator: " · ")
-        }
-        let primaryTag = item.imageTags?["Primary"]
-        let backdrop = item.backdropImageTags?.first.flatMap { client.backdropURL(itemID: item.id, tag: $0) }
-        let thumb = item.imageTags?["Thumb"].flatMap { client.thumbURL(itemID: item.id, tag: $0) }
-        let logo = item.imageTags?["Logo"].flatMap { client.logoURL(itemID: item.id, tag: $0) }
-        let cast = (item.people ?? []).filter { $0.type == nil || $0.type == "Actor" }.prefix(12).map { person in
-            MediaCastMember(id: person.id ?? "\(item.id)-\(person.name)", name: person.name, role: person.role,
-                            imageURL: person.id.flatMap { client.personImageURL(personID: $0, tag: person.primaryImageTag) })
-        }
-        return MediaItem(id: item.id, title: item.name, subtitle: subtitle, kind: kind,
-                         imageURL: primaryTag.flatMap { client.imageURL(itemID: item.id, tag: $0) },
-                         backdropURL: backdrop, thumbURL: thumb,
-                         logoURL: logo,
-                         accent: kind == .movie ? "purple" : "orange", overview: item.overview,
-                         year: year, genres: item.genres ?? [], runtimeMinutes: minutes,
-                         dateCreated: item.dateCreated, rating: item.communityRating,
-                         isPlayed: item.userData?.played ?? false, isFavorite: item.userData?.isFavorite ?? false,
-                         resumePositionTicks: item.userData?.playbackPositionTicks ?? 0,
-                         seriesName: item.seriesName, seriesID: item.seriesID,
-                         seasonNumber: item.parentIndexNumber, episodeNumber: item.indexNumber,
-                         unplayedItemCount: item.userData?.unplayedItemCount, cast: Array(cast))
+        guard let context = currentSession else { return nil }
+        return try? await adapter.item(session: context, id: id)
     }
 
     deinit {
@@ -686,31 +628,33 @@ private final class RawArtworkCache {
 private enum StartupRequest {
     case serverInfo, libraries, movies, shows, discovery(DiscoveryKind), genres
 
-    func perform(client: JellyfinAPIClient, userID: String) async -> StartupResult {
+    func perform(adapter: any MediaServerAdapter, session: MediaServerSession) async -> StartupResult {
         do {
             switch self {
-            case .serverInfo: return .serverInfo(try await client.serverInfo())
-            case .libraries: return .libraries(try await client.libraries(userID: userID))
-            case .movies: return .movies(try await client.itemPage(userID: userID, types: "Movie"))
-            case .shows: return .shows(try await client.itemPage(userID: userID, types: "Series"))
+            case .serverInfo: return .serverInfo(try await adapter.serverInfo(session: session))
+            case .libraries: return .libraries(try await adapter.libraries(session: session))
+            case .movies:
+                return .movies(try await adapter.libraryPage(session: session, kind: .movie, startIndex: 0,
+                                                              sort: .title, genre: nil, watchFilter: .all))
+            case .shows:
+                return .shows(try await adapter.libraryPage(session: session, kind: .series, startIndex: 0,
+                                                             sort: .title, genre: nil, watchFilter: .all))
             case .discovery(let kind):
-                return .discovery(kind, try await client.discoveryPage(kind, userID: userID))
-            case .genres: return .genres(try await client.genres(userID: userID))
+                return .discovery(kind, try await adapter.discoveryPage(session: session, kind: kind, startIndex: 0))
+            case .genres: return .genres(try await adapter.genres(session: session))
             }
-        } catch JellyfinAPIError.unauthorized {
-            return .unauthorized
         } catch {
-            return .failure(error.localizedDescription)
+            return adapter.isAuthenticationFailure(error) ? .unauthorized : .failure(error.localizedDescription)
         }
     }
 }
 
 private enum StartupResult {
-    case serverInfo(JellyfinServerInfo)
-    case libraries([JellyfinItem])
-    case movies(JellyfinItemsPage)
-    case shows(JellyfinItemsPage)
-    case discovery(DiscoveryKind, JellyfinItemsPage)
+    case serverInfo(MediaServerInfo)
+    case libraries([MediaLibrary])
+    case movies(MediaServerPage)
+    case shows(MediaServerPage)
+    case discovery(DiscoveryKind, MediaServerPage)
     case genres([String])
     case failure(String)
     case unauthorized

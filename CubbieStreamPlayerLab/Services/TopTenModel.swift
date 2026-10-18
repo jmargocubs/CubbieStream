@@ -85,7 +85,7 @@ final class TopTenModel {
 
     private func resolveEntries(_ ranked: [SimklRankedTitle], for kind: SimklKind,
                                 service: LibraryService) async -> [Entry] {
-        let catalog = await service.providerIndex(for: kind.libraryItemType)
+        let catalog = await service.providerIndex(for: kind == .movie ? .movie : .series)
         var matches: [Int: (itemID: String, via: LibraryProviderIndex.Via)] = [:]
         if let catalog {
             for title in ranked { if let hit = catalog.index.match(title) { matches[title.rank] = hit } }

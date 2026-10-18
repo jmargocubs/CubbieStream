@@ -175,6 +175,13 @@ final class ConnectionStore {
         return session
     }
 
+    /// Raw verified Keychain value for the active Silo adapter. The adapter
+    /// alone interprets this credential after migration.
+    func activeSiloCredential() -> String? {
+        guard activeSiloSession() != nil, let activeConnectionID else { return nil }
+        return credential(for: activeConnectionID)
+    }
+
     private func saveSiloSession(_ value: String, decoded session: SiloSessionCredential) throws {
         let id = Self.legacyConnectionID
         let existing = connections.first { $0.id == id }

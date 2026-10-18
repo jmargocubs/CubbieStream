@@ -63,7 +63,7 @@ struct MiniPlayerView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(.white.opacity(0.28), lineWidth: 1))
         .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
-        .overlay(alignment: .topTrailing) {
+        .overlay(alignment: .topLeading) {
             Button { playback.close() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .bold))
@@ -75,7 +75,7 @@ struct MiniPlayerView: View {
             .accessibilityLabel("Close player")
             .padding(3)
         }
-        .overlay(alignment: .bottomTrailing) {
+        .overlay(alignment: .topTrailing) {
             Button { playback.expand() } label: {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 12, weight: .bold))

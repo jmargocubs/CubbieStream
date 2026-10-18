@@ -40,11 +40,18 @@ enum PlaybackLoadingPolicy {
         case compact
     }
 
+    /// Aether reports seeks and rebuffers as `.loading`. After the first frame
+    /// (`hasPlayed`), those show only the compact indicator over the live video.
     static func presentation(engineState: PlayerEngineState, isBuffering: Bool, elapsed: TimeInterval,
-                             currentTime: TimeInterval, audioOnlyBackend: Bool) -> LoadingPresentation {
+                             currentTime: TimeInterval, audioOnlyBackend: Bool,
+                             hasPlayed: Bool = false) -> LoadingPresentation {
         if showVideoRecovery(currentTime: currentTime, audioOnlyBackend: audioOnlyBackend) { return .none }
         switch engineState {
         case .idle, .loading:
+            if hasPlayed {
+                return showSpinner(isBuffering: true, elapsed: elapsed, currentTime: currentTime,
+                                   audioOnlyBackend: audioOnlyBackend) ? .compact : .none
+            }
             return .splash
         case .failed, .stopped:
             return .none

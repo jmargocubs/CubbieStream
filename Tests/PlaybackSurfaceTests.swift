@@ -121,6 +121,18 @@ struct PlaybackSurfaceTests {
             engineState: .playing, isBuffering: true, elapsed: 1, currentTime: 5, audioOnlyBackend: true) == .none,
                      "Video recovery owns the surface when only audio plays")
 
+        // Aether maps seeking and rebuffering to `.loading`. After the first frame
+        // that must never bring back the poster splash.
+        precondition(PlaybackLoadingPolicy.presentation(
+            engineState: .loading, isBuffering: true, elapsed: 0.2, currentTime: 600, audioOnlyBackend: false,
+            hasPlayed: true) == .compact, "A seek shows the compact indicator, not the poster splash")
+        precondition(PlaybackLoadingPolicy.presentation(
+            engineState: .loading, isBuffering: true, elapsed: 9, currentTime: 600, audioOnlyBackend: false,
+            hasPlayed: true) == .none, "A long stall after playback started keeps the video uncovered")
+        precondition(PlaybackLoadingPolicy.presentation(
+            engineState: .loading, isBuffering: true, elapsed: 0, currentTime: 0, audioOnlyBackend: false,
+            hasPlayed: false) == .splash, "A new session still gets the splash until its first frame")
+
         print("Playback surface tests passed")
     }
 }

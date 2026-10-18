@@ -70,7 +70,11 @@ struct CubbieStreamRootView: View {
             set: { if !$0 { playback.dismissFullscreen() } }
         )) {
             if let session = playback.session {
+                // `FullScreenPlaybackView` keeps its session in @State, which SwiftUI
+                // preserves across re-inits. A new episode is a new session, so the
+                // view must take a new identity or it keeps the stopped engine's surface.
                 FullScreenPlaybackView(model: session, playback: playback, service: model.libraryService)
+                    .id(ObjectIdentifier(session))
             }
         }
         .onChange(of: model.libraryService.isAuthenticated) { _, authenticated in
@@ -1176,7 +1180,7 @@ struct FullScreenPlaybackView: View {
                         controls.activity()
                         model.setVideoGravity(model.currentGravity == .resizeAspect ? .resizeAspectFill : .resizeAspect)
                     }
-                    toolbarButton("speedometer", "Playback speed") { openSettings(.video) }
+                    toolbarButton("speedometer", "Speed and video") { openSettings(.video) }
                     if playback.isPictureInPictureAvailable {
                         toolbarButton("pip.enter", "Start Picture in Picture") {
                             controls.activity()
@@ -1187,8 +1191,7 @@ struct FullScreenPlaybackView: View {
                         controls.cancelTimer()
                         playback.minimize()
                     }
-                    toolbarButton("info.circle.fill", "Playback info") { openSettings(.info) }
-                    toolbarButton("wrench.fill", "Playback stats") { openSettings(.stats) }
+                    toolbarButton("info.circle.fill", "Info and stats") { openSettings(.info) }
                 }
                 toolbarButton(toolbarExpanded ? "chevron.left" : "chevron.right",
                               toolbarExpanded ? "Show fewer controls" : "Show more controls") {
@@ -1200,10 +1203,13 @@ struct FullScreenPlaybackView: View {
         .scrollBounceBehavior(.basedOnSize)
     }
 
+    /// Opens the panel on `category`. A second tap on the open category closes it;
+    /// another category switches tabs instead of closing.
     private func openSettings(_ category: PlaybackSettingsCategory) {
         controls.activity()
+        let wasOpenHere = showSettings && selectedSettingsCategory == category
         selectedSettingsCategory = category
-        showSettings.toggle()
+        showSettings = !wasOpenHere
         controls.setSettingsOpen(showSettings)
     }
 
@@ -1834,6 +1840,9 @@ final class PlaybackViewModel {
     private(set) var showSpinner = false
     private(set) var showVideoRecovery = false
     private var bufferingStarted: Date?
+    /// Set once the engine has been ready, playing, or paused. Later `.loading`
+    /// phases are seeks or rebuffers, which must not bring back the poster splash.
+    private(set) var hasPlayed = false
     var isPlaying: Bool { wantsToPlay }
     /// Single source of truth for the cinematic loading surface, shared by every
     /// presentation so the branded splash and the compact rebuffer indicator can
@@ -1845,7 +1854,8 @@ final class PlaybackViewModel {
             isBuffering: diagnostics.isBuffering,
             elapsed: elapsed,
             currentTime: diagnostics.currentTime,
-            audioOnlyBackend: engine?.isAudioOnlyBackend ?? false)
+            audioOnlyBackend: engine?.isAudioOnlyBackend ?? false,
+            hasPlayed: hasPlayed)
     }
     var volume: Double {
         get { volumeLevel }
@@ -1982,6 +1992,7 @@ final class PlaybackViewModel {
         engine = nil
         isTerminated = false
         didStartTransport = false
+        hasPlayed = false
         bufferingStarted = nil
         showSpinner = true
         showVideoRecovery = false
@@ -2002,6 +2013,10 @@ final class PlaybackViewModel {
 
     private func apply(_ updated: PlayerDiagnostics, audioOnly: Bool) {
         diagnostics = updated
+        switch updated.state {
+        case .ready, .playing, .paused: hasPlayed = true
+        default: break
+        }
         if didStartTransport {
             switch updated.state {
             case .playing: wantsToPlay = true

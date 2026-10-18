@@ -207,6 +207,8 @@ struct JellyfinAPIClient {
         return components?.url
     }
 
+    /// Silo stores one original and ignores `fillWidth`, `maxWidth`, and
+    /// `quality` on this route, so a smaller query still downloads the same bytes.
     func backdropURL(itemID: String, tag: String) -> URL? {
         var components = URLComponents(url: serverURL.appendingPathComponent("Items/\(itemID)/Images/Backdrop/0"), resolvingAgainstBaseURL: false)
         components?.queryItems = [URLQueryItem(name: "fillWidth", value: "1200"), URLQueryItem(name: "tag", value: tag)]

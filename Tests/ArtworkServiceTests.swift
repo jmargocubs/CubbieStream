@@ -68,6 +68,18 @@ struct ArtworkServiceTests {
         precondition(ArtworkServiceProtocol.counts["/rapid"] == 1,
                      "Rapid cell recreation must share the still-visible download")
 
+        let orphan = URL(string: "https://fixture.invalid/orphan")!
+        let scrolledAway = Task { await service.artworkData(at: orphan) }
+        try? await Task.sleep(for: .milliseconds(20))
+        scrolledAway.cancel()
+        _ = await scrolledAway.value
+        try? await Task.sleep(for: .milliseconds(500))
+        let scrolledBack = await service.artworkData(at: orphan)
+        precondition(scrolledBack == Data([0xFF, 0xD8, 0xFF]),
+                     "A scroll-away must keep a download that already started")
+        precondition(ArtworkServiceProtocol.counts["/orphan"] == 1,
+                     "Scrolling back uses the stored bytes instead of a second request")
+
         let pending = Task { await service.artworkData(at: URL(string: "https://fixture.invalid/late")!) }
         try? await Task.sleep(for: .milliseconds(10))
         service.logout()

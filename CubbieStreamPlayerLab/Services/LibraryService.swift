@@ -43,8 +43,10 @@ final class LibraryService {
         let lane: ArtworkFetchLane
         var waiters: Set<UUID>
         var cancelGeneration: UUID?
+        var started = false
     }
     @ObservationIgnored private var artworkTasks: [URL: ArtworkDownload] = [:]
+    @ObservationIgnored private var artworkOrphans = ArtworkOrphanRetention<URL>(limit: 2)
     /// Keep a download alive briefly after Lazy stack recycling cancels the
     /// last waiter, so the next visible card can join the same request.
     private static let artworkRecycleGraceNanoseconds: UInt64 = 350_000_000
@@ -106,6 +108,7 @@ final class LibraryService {
         resolvedNextUpBySeries = [:]; resolvedNextUpIdentifiers = []; inFlightNextUpResolutions = []; failedNextUpResolution = []
         artworkTasks.values.forEach { $0.task.cancel() }
         artworkTasks.removeAll()
+        artworkOrphans = ArtworkOrphanRetention<URL>(limit: 2)
         artworkCache.removeAll()
     }
 
@@ -130,6 +133,7 @@ final class LibraryService {
             if lane.isVisible { existing.lane.promoteToVisible() }
             existing.waiters.insert(waiterID)
             existing.cancelGeneration = nil
+            artworkOrphans.join(url)
             artworkTasks[url] = existing
             download = existing
         } else {
@@ -139,17 +143,25 @@ final class LibraryService {
             let client = makeClient()
             let gate = artworkDownloadGate
             let downloadLane = lane
-            let task = Task<Data?, Never> {
+            let downloadID = UUID()
+            let generation = sessionGeneration
+            let task = Task<Data?, Never> { @MainActor in
                 guard await gate.acquire(lane: downloadLane) else { return nil }
+                self.markArtworkDownloadStarted(url: url, downloadID: downloadID)
                 if Task.isCancelled {
                     await gate.release()
+                    self.finishArtworkDownload(url: url, downloadID: downloadID)
                     return nil
                 }
                 let data = try? await client.artworkData(url: url)
                 await gate.release()
+                if let data, generation == self.sessionGeneration {
+                    self.artworkCache.store(data, for: url)
+                }
+                self.finishArtworkDownload(url: url, downloadID: downloadID)
                 return data
             }
-            download = ArtworkDownload(id: UUID(), task: task, lane: downloadLane, waiters: [waiterID], cancelGeneration: nil)
+            download = ArtworkDownload(id: downloadID, task: task, lane: downloadLane, waiters: [waiterID], cancelGeneration: nil)
             artworkTasks[url] = download
         }
         let generation = sessionGeneration
@@ -176,17 +188,51 @@ final class LibraryService {
             artworkTasks[url] = download
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: Self.artworkRecycleGraceNanoseconds)
-                guard let self,
-                      var pending = self.artworkTasks[url], pending.id == downloadID,
-                      pending.cancelGeneration == generation,
-                      pending.waiters.isEmpty else { return }
-                self.artworkTasks[url] = nil
-                pending.task.cancel()
+                self?.expireArtworkDownload(at: url, downloadID: downloadID, generation: generation)
             }
         } else {
             download.cancelGeneration = nil
             artworkTasks[url] = download
         }
+    }
+
+    private func markArtworkDownloadStarted(url: URL, downloadID: UUID) {
+        guard var download = artworkTasks[url], download.id == downloadID else { return }
+        download.started = true
+        artworkTasks[url] = download
+    }
+
+    /// A cell that returns within the recycle grace joins this task. After that,
+    /// a transfer that has already started is allowed to finish into the raw
+    /// cache. One that is still waiting for a slot is cancelled, and only two
+    /// off-screen transfers are kept.
+    private func expireArtworkDownload(at url: URL, downloadID: UUID, generation: UUID) {
+        guard let pending = artworkTasks[url], pending.id == downloadID,
+              pending.cancelGeneration == generation, pending.waiters.isEmpty else { return }
+        let cancel = artworkOrphans.detach(key: url, started: pending.started)
+        for doomed in cancel {
+            cancelArtworkDownload(at: doomed)
+        }
+#if DEBUG || ARTWORK_DIAGNOSTICS
+        if pending.started && !cancel.contains(url) {
+            ArtworkDiagnostics.record("download-retain asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url))")
+        }
+#endif
+    }
+
+    private func cancelArtworkDownload(at url: URL) {
+        guard let download = artworkTasks.removeValue(forKey: url) else { return }
+        artworkOrphans.finish(url)
+        download.task.cancel()
+#if DEBUG || ARTWORK_DIAGNOSTICS
+        ArtworkDiagnostics.record("download-cancel asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url)) started=\(download.started)")
+#endif
+    }
+
+    private func finishArtworkDownload(url: URL, downloadID: UUID) {
+        artworkOrphans.finish(url)
+        guard artworkTasks[url]?.id == downloadID else { return }
+        artworkTasks[url] = nil
     }
 
     func seasons(for series: MediaItem) async throws -> [MediaItem] {

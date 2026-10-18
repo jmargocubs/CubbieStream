@@ -25,8 +25,12 @@ enum ArtworkDecoding {
         let id: UUID
         let task: Task<UIImage?, Never>
         var waiters: Set<UUID>
+        var cancelGeneration: UUID?
     }
     private static var inFlight: [ArtworkRequestKey: DecodeWork] = [:]
+    /// Keep shared decode work briefly after the last visible cell recycles so
+    /// a neighboring card can join instead of restarting the same download.
+    private static let recycleGraceNanoseconds: UInt64 = 350_000_000
 
     static func requestKey(at url: URL?, service: LibraryService?, targetPixelWidth: CGFloat) -> ArtworkRequestKey? {
         guard let url, let service, targetPixelWidth >= 32 else { return nil }
@@ -69,6 +73,7 @@ enum ArtworkDecoding {
             ArtworkDiagnostics.record("decode-joined asset=\(ArtworkDiagnostics.asset(key.url)) width=\(key.pixelWidth)")
 #endif
             existing.waiters.insert(waiterID)
+            existing.cancelGeneration = nil
             inFlight[key] = existing
             work = existing
         } else {
@@ -92,7 +97,7 @@ enum ArtworkDecoding {
                 cache.setObject(decoded, forKey: CacheKey(key), cost: max(1, cost))
                 return decoded
             }
-            work = DecodeWork(id: UUID(), task: task, waiters: [waiterID])
+            work = DecodeWork(id: UUID(), task: task, waiters: [waiterID], cancelGeneration: nil)
             inFlight[key] = work
         }
         return await withTaskCancellationHandler {
@@ -108,9 +113,19 @@ enum ArtworkDecoding {
         guard var work = inFlight[key], work.id == workID,
               work.waiters.remove(waiterID) != nil else { return }
         if work.waiters.isEmpty {
-            inFlight[key] = nil
-            work.task.cancel()
+            let generation = UUID()
+            work.cancelGeneration = generation
+            inFlight[key] = work
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: recycleGraceNanoseconds)
+                guard var pending = inFlight[key], pending.id == workID,
+                      pending.cancelGeneration == generation,
+                      pending.waiters.isEmpty else { return }
+                inFlight[key] = nil
+                pending.task.cancel()
+            }
         } else {
+            work.cancelGeneration = nil
             inFlight[key] = work
         }
     }

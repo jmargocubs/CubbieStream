@@ -73,6 +73,14 @@ struct FeaturedCarousel: View {
         .onAppear {
             isVisible = true
             if position == nil { position = items.first?.id }
+            ArtworkPrefetch.prefetch(
+                items: items, around: currentIndex, service: service,
+                wide: true, targetPixelWidth: 1200, ahead: 1, behind: 0)
+        }
+        .onChange(of: currentIndex) { _, index in
+            ArtworkPrefetch.prefetch(
+                items: items, around: index, service: service,
+                wide: true, targetPixelWidth: 1200, ahead: 1, behind: 0)
         }
         .onDisappear { isVisible = false }
         .navigationDestination(item: $detailItem) { item in

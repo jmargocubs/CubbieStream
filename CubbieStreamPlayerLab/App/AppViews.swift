@@ -218,9 +218,12 @@ struct MediaGridView: View {
                     }
                 } else {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 24) {
-                        ForEach(items) { item in
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                             MediaCard(item: item, service: service)
                                 .onAppear {
+                                    ArtworkPrefetch.prefetch(
+                                        items: items, around: index, service: service,
+                                        wide: false, targetPixelWidth: 480)
                                     if item.id == items.last?.id && items.count < total {
                                         Task { await loadNext() }
                                     }
@@ -286,9 +289,12 @@ struct SearchView: View {
                                icon: "magnifyingglass")
                 } else {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 24) {
-                        ForEach(results) { item in
+                        ForEach(Array(results.enumerated()), id: \.element.id) { index, item in
                             MediaCard(item: item, service: model.libraryService)
                                 .onAppear {
+                                    ArtworkPrefetch.prefetch(
+                                        items: results, around: index, service: model.libraryService,
+                                        wide: false, targetPixelWidth: 480)
                                     if item.id == results.last?.id && results.count < total {
                                         Task { await loadMore() }
                                     }
@@ -496,8 +502,13 @@ private struct DiscoveryContentRow: View {
             }.padding(.horizontal, 20)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(row.items) { item in
+                    ForEach(Array(row.items.enumerated()), id: \.element.id) { index, item in
                         DiscoveryCard(item: item, service: service, showsProgress: row.kind == .continueWatching)
+                            .onAppear {
+                                ArtworkPrefetch.prefetch(
+                                    items: row.items, around: index, service: service,
+                                    wide: true, targetPixelWidth: 720)
+                            }
                     }
                     if row.hasMore {
                         ProgressView()
@@ -592,10 +603,11 @@ struct ArtworkView: View {
             if !unique.contains(key) { unique.append(key) }
         }
         let identity = DisplayIdentity(itemID: item.id, requests: requests)
+        // Prefer decoded cache synchronously so Lazy stack recreation does not
+        // flash a placeholder when the image is already warm.
         let visibleArtwork = requests.compactMap { ArtworkDecoding.cachedImage(for: $0) }.first
             ?? (loadedIdentity == identity ? artwork : nil)
         ZStack {
-            LinearGradient(colors: [.indigo.opacity(0.8), .black], startPoint: .top, endPoint: .bottom)
             if let visibleArtwork { Image(uiImage: visibleArtwork).resizable().scaledToFill() }
             else if requests.isEmpty || failedIdentity == identity { fallbackGradient }
             else { placeholderGradient }
@@ -651,22 +663,21 @@ struct ArtworkView: View {
         }
     }
 
-    /// Restrained placeholder shown only while decoding: no icon flash during
-    /// scrolling, since a cache hit lands within a frame.
+    /// Quiet Black Orchid placeholder while decoding. Avoids bright indigo
+    /// flashes when Lazy stacks recreate cards before a cache hit lands.
     private var placeholderGradient: some View {
-        LinearGradient(colors: [.indigo.opacity(0.45), .black.opacity(0.9)],
+        LinearGradient(colors: [KyroTheme.surface.opacity(0.92), KyroTheme.background],
                        startPoint: .top, endPoint: .bottom)
     }
 
-    /// Restrained "no artwork available" fallback, shown only after a genuine
-    /// server-side miss so missing art is never mistaken for loading.
+    /// Quiet "no artwork available" fallback after a genuine server-side miss.
     private var fallbackGradient: some View {
-        LinearGradient(colors: [.indigo.opacity(0.45), .black.opacity(0.9)],
+        LinearGradient(colors: [KyroTheme.surface.opacity(0.92), KyroTheme.background],
                        startPoint: .top, endPoint: .bottom)
             .overlay {
                 Image(systemName: item.kind.icon)
                     .font(.title2)
-                    .foregroundStyle(.white.opacity(0.3))
+                    .foregroundStyle(KyroTheme.textSecondary.opacity(0.35))
             }
     }
 }

@@ -39,8 +39,12 @@ final class LibraryService {
         let id: UUID
         let task: Task<Data?, Never>
         var waiters: Set<UUID>
+        var cancelGeneration: UUID?
     }
     @ObservationIgnored private var artworkTasks: [URL: ArtworkDownload] = [:]
+    /// Keep a download alive briefly after Lazy stack recycling cancels the
+    /// last waiter, so the next visible card can join the same request.
+    private static let artworkRecycleGraceNanoseconds: UInt64 = 350_000_000
     /// Featured-series Next Up resolved beyond the prefetched page, tracked as
     /// observable state so carousel buttons update once resolution lands.
     private(set) var resolvedNextUpBySeries: [String: MediaItem] = [:]
@@ -115,6 +119,7 @@ final class LibraryService {
             ArtworkDiagnostics.record("download-joined asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url))")
 #endif
             existing.waiters.insert(waiterID)
+            existing.cancelGeneration = nil
             artworkTasks[url] = existing
             download = existing
         } else {
@@ -133,7 +138,7 @@ final class LibraryService {
                 await gate.release()
                 return data
             }
-            download = ArtworkDownload(id: UUID(), task: task, waiters: [waiterID])
+            download = ArtworkDownload(id: UUID(), task: task, waiters: [waiterID], cancelGeneration: nil)
             artworkTasks[url] = download
         }
         let generation = sessionGeneration
@@ -155,9 +160,20 @@ final class LibraryService {
         guard var download = artworkTasks[url], download.id == downloadID,
               download.waiters.remove(waiterID) != nil else { return }
         if download.waiters.isEmpty {
-            artworkTasks[url] = nil
-            download.task.cancel()
+            let generation = UUID()
+            download.cancelGeneration = generation
+            artworkTasks[url] = download
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: Self.artworkRecycleGraceNanoseconds)
+                guard let self,
+                      var pending = self.artworkTasks[url], pending.id == downloadID,
+                      pending.cancelGeneration == generation,
+                      pending.waiters.isEmpty else { return }
+                self.artworkTasks[url] = nil
+                pending.task.cancel()
+            }
         } else {
+            download.cancelGeneration = nil
             artworkTasks[url] = download
         }
     }

@@ -30,3 +30,11 @@ They never include credentials, tokens, or full server URLs.
 `display-hit` means a recreated tile reused a decoded image; `raw-hit` reused
 downloaded bytes; `download-joined` or `decode-joined` shared work. `http`
 shows status, received and expected bytes, duration, and cache-header flags.
+
+## Scroll placeholder flashes
+
+Home discovery rows and library grids warm a few neighboring cards ahead of the
+viewport. Recreated cells read the decoded cache synchronously on the first
+frame. Loading placeholders use a quiet Black Orchid surface instead of bright
+indigo. Cold first exposure can still show a short dark placeholder while the
+network and decode finish; revisiting a warm card should not flash blue.

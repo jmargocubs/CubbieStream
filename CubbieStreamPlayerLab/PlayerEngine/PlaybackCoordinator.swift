@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 @MainActor @Observable
 final class PlaybackCoordinator {
@@ -19,7 +20,7 @@ final class PlaybackCoordinator {
             self?.isPictureInPictureAvailable = $0
         }
         pictureInPictureManager.onStarted = { [weak self] in
-            self?.state.enterPictureInPicture()
+            self?.changePresentation { $0.enterPictureInPicture() }
         }
         pictureInPictureManager.onStopped = { [weak self] in
             guard let self, PictureInPictureStopPolicy.closesSession(presentation: self.presentation) else { return }
@@ -37,6 +38,14 @@ final class PlaybackCoordinator {
     }
 
     var presentation: PlaybackPresentation { state.presentation }
+
+    /// Every presentation change goes through here so the orientation request
+    /// is issued in the same turn as the change, before the player is shown.
+    private func changePresentation(_ change: (inout PlaybackSessionState) -> Void) {
+        let old = presentation
+        change(&state)
+        OrientationController.shared.apply(PlayerOrientationPolicy.request(from: old, to: presentation))
+    }
 
     func isCurrent(itemID: String) -> Bool {
         state.mediaID == itemID && session != nil
@@ -67,7 +76,14 @@ final class PlaybackCoordinator {
         }
         pictureInPictureManager.reset()
         pictureInPictureMessage = nil
-        guard state.begin(mediaID: itemID, presentation: presentation) else { return }
+        let oldPresentation = self.presentation
+        guard state.begin(mediaID: itemID, presentation: presentation) else {
+            OrientationController.shared.apply(
+                PlayerOrientationPolicy.request(from: oldPresentation, to: self.presentation))
+            return
+        }
+        OrientationController.shared.apply(
+            PlayerOrientationPolicy.request(from: oldPresentation, to: self.presentation))
         startTask?.cancel()
         session?.stop()
         let next = PlaybackViewModel(source: source, mediaItem: item)
@@ -102,18 +118,18 @@ final class PlaybackCoordinator {
                   inline: presentation == .inline)
     }
 
-    func returnToLiveGuide() { state.returnInline() }
+    func returnToLiveGuide() { changePresentation { $0.returnInline() } }
 
-    func minimize() { state.minimize() }
+    func minimize() { changePresentation { $0.minimize() } }
     func expand() {
         if state.presentation == .pictureInPicture {
             pictureInPictureManager.stopForInlineRestoration()
         }
-        state.expand()
+        changePresentation { $0.expand() }
     }
 
     func dismissFullscreen() {
-        state.dismissFullscreen()
+        changePresentation { $0.dismissFullscreen() }
     }
 
     func refreshPictureInPicture() {
@@ -149,7 +165,7 @@ final class PlaybackCoordinator {
     func close() {
         pictureInPictureManager.reset()
         pictureInPictureMessage = nil
-        state.close()
+        changePresentation { $0.close() }
         startTask?.cancel()
         startTask = nil
         session?.stop()

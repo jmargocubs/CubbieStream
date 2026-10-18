@@ -17,6 +17,22 @@ enum AutomaticPiPEligibility {
     }
 }
 
+/// What a presentation change asks of the interface orientation. Fullscreen
+/// video is landscape; leaving it returns to the app's normal browsing policy.
+enum PlayerOrientationPolicy {
+    enum Request: Equatable {
+        case none
+        case landscape
+        case restoreBrowsing
+    }
+
+    static func request(from old: PlaybackPresentation, to new: PlaybackPresentation) -> Request {
+        if new == .fullscreen && old != .fullscreen { return .landscape }
+        if old == .fullscreen && new != .fullscreen { return .restoreBrowsing }
+        return .none
+    }
+}
+
 enum PictureInPictureStopPolicy {
     /// A native PiP window that stops without a restore request was closed by the
     /// user (its X) or by the system. Neither should leave a second player

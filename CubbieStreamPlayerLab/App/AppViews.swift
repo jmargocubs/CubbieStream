@@ -934,6 +934,7 @@ struct FullScreenPlaybackView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                OrientationController.shared.reassertIfNeeded()
                 brightnessSession.begin(current: Double(UIScreen.main.brightness))
                 brightnessLevel = Double(UIScreen.main.brightness)
             } else if let original = brightnessSession.end() {

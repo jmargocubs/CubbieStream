@@ -62,6 +62,20 @@ struct PlaybackSessionTests {
             }
         }
 
+        // Fullscreen asks for landscape on entry from anywhere and restores
+        // browsing on exit; other changes leave the orientation alone.
+        for from: PlaybackPresentation in [.inactive, .inline, .mini, .pictureInPicture] {
+            precondition(PlayerOrientationPolicy.request(from: from, to: .fullscreen) == .landscape,
+                         "Entering fullscreen requests landscape (including PiP and mini-player restore)")
+        }
+        for to: PlaybackPresentation in [.inactive, .inline, .mini, .pictureInPicture] {
+            precondition(PlayerOrientationPolicy.request(from: .fullscreen, to: to) == .restoreBrowsing,
+                         "Leaving fullscreen restores browsing orientation")
+        }
+        precondition(PlayerOrientationPolicy.request(from: .fullscreen, to: .fullscreen) == .none)
+        precondition(PlayerOrientationPolicy.request(from: .mini, to: .inline) == .none)
+        precondition(PlayerOrientationPolicy.request(from: .inactive, to: .mini) == .none)
+
         // A native PiP window that stops without a restore closes the session;
         // it never falls back to the mini-player.
         precondition(PictureInPictureStopPolicy.closesSession(presentation: .pictureInPicture))

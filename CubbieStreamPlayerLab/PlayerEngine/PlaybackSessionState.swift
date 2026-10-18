@@ -33,6 +33,16 @@ enum PlayerOrientationPolicy {
     }
 }
 
+/// Fullscreen is a rotation, not a sheet. Sliding the cover in or out while the
+/// scene rotates shows a portrait sheet turning, and on exit an empty black
+/// player (its video surface unmounts in the same change). Those changes
+/// switch the slide off and let the rotation carry the motion.
+enum PresentationAnimationPolicy {
+    static func animates(from old: PlaybackPresentation, to new: PlaybackPresentation) -> Bool {
+        old != .fullscreen && new != .fullscreen
+    }
+}
+
 enum PictureInPictureStopPolicy {
     /// A native PiP window that stops without a restore request was closed by the
     /// user (its X) or by the system. Neither should leave a second player

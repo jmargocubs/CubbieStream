@@ -76,6 +76,15 @@ struct PlaybackSessionTests {
         precondition(PlayerOrientationPolicy.request(from: .mini, to: .inline) == .none)
         precondition(PlayerOrientationPolicy.request(from: .inactive, to: .mini) == .none)
 
+        // Fullscreen enters and leaves without the sheet slide; other changes keep their animation.
+        for other: PlaybackPresentation in [.inactive, .inline, .mini, .pictureInPicture] {
+            precondition(!PresentationAnimationPolicy.animates(from: other, to: .fullscreen))
+            precondition(!PresentationAnimationPolicy.animates(from: .fullscreen, to: other))
+        }
+        precondition(PresentationAnimationPolicy.animates(from: .mini, to: .inline))
+        precondition(PresentationAnimationPolicy.animates(from: .inactive, to: .mini))
+        precondition(PresentationAnimationPolicy.animates(from: .mini, to: .pictureInPicture))
+
         // A native PiP window that stops without a restore closes the session;
         // it never falls back to the mini-player.
         precondition(PictureInPictureStopPolicy.closesSession(presentation: .pictureInPicture))

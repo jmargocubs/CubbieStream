@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 import UIKit
 
 @MainActor @Observable
@@ -43,8 +44,19 @@ final class PlaybackCoordinator {
     /// is issued in the same turn as the change, before the player is shown.
     private func changePresentation(_ change: (inout PlaybackSessionState) -> Void) {
         let old = presentation
-        change(&state)
+        var probe = state
+        change(&probe)
+        withPresentationTransaction(from: old, to: probe.presentation) { change(&state) }
         OrientationController.shared.apply(PlayerOrientationPolicy.request(from: old, to: presentation))
+    }
+
+    /// Runs a presentation change without the cover's slide when fullscreen is involved.
+    private func withPresentationTransaction(from old: PlaybackPresentation, to new: PlaybackPresentation,
+                                             _ body: () -> Void) {
+        guard !PresentationAnimationPolicy.animates(from: old, to: new) else { body(); return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction, body)
     }
 
     func isCurrent(itemID: String) -> Bool {
@@ -77,7 +89,11 @@ final class PlaybackCoordinator {
         pictureInPictureManager.reset()
         pictureInPictureMessage = nil
         let oldPresentation = self.presentation
-        guard state.begin(mediaID: itemID, presentation: presentation) else {
+        var began = false
+        withPresentationTransaction(from: oldPresentation, to: presentation) {
+            began = state.begin(mediaID: itemID, presentation: presentation)
+        }
+        guard began else {
             OrientationController.shared.apply(
                 PlayerOrientationPolicy.request(from: oldPresentation, to: self.presentation))
             return

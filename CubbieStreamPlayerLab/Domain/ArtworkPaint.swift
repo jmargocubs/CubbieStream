@@ -16,6 +16,16 @@ enum ArtworkPaint {
     }
 }
 
+/// When newly arrived artwork fades in. Artwork already in the decoded cache
+/// paints at once, and Reduce Motion turns the fade off.
+enum ArtworkReveal {
+    static let duration: Double = 0.25
+
+    static func fades(isNewDownload: Bool, reduceMotion: Bool) -> Bool {
+        isNewDownload && !reduceMotion
+    }
+}
+
 /// Process-local record of decoded-cache inserts and removals. It stores no
 /// images, so it cannot keep a bitmap alive after `NSCache` drops it.
 struct ArtworkRetentionKey: Hashable {

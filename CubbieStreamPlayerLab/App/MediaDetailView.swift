@@ -301,6 +301,7 @@ private struct HeroArtworkView: View {
     let service: LibraryService
     @State private var image: UIImage?
     @State private var loadedKey: ArtworkRequestKey?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct HeroRequest: Hashable {
         let backdrop: ArtworkRequestKey?
@@ -322,12 +323,16 @@ private struct HeroArtworkView: View {
             ZStack {
                 LinearGradient(colors: [KyroTheme.burgundy.opacity(0.65), KyroTheme.background], startPoint: .top, endPoint: .bottom)
                 if let visibleImage {
+                    // The id makes a poster-to-backdrop swap a cross-fade. The
+                    // fade only runs when the task animates a download below.
                     Image(uiImage: visibleImage)
                         .resizable()
                         .scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .blur(radius: isPosterFallback ? 24 : 0)
                         .scaleEffect(isPosterFallback ? 1.12 : 1)
+                        .id(ObjectIdentifier(visibleImage))
+                        .transition(.opacity)
                 } else {
                     Image(systemName: item.kind.icon)
                         .font(.system(size: 70))
@@ -358,7 +363,7 @@ private struct HeroArtworkView: View {
 #if DEBUG || ARTWORK_DIAGNOSTICS
                     logHero("hero-success", "source=download stage=backdrop \(heroDetail(backdropKey)) ms=\(ArtworkDiagnostics.milliseconds(since: startedAt))")
 #endif
-                    image = backdrop; loadedKey = backdropKey
+                    reveal { image = backdrop; loadedKey = backdropKey }
                     return
                 }
                 guard !Task.isCancelled else {
@@ -400,9 +405,14 @@ private struct HeroArtworkView: View {
 #if DEBUG || ARTWORK_DIAGNOSTICS
             logHero("hero-success", "source=download stage=poster after=\(request.backdrop == nil ? "no-backdrop" : "backdrop-failed") \(heroDetail(posterKey)) ms=\(ArtworkDiagnostics.milliseconds(since: startedAt))")
 #endif
-            image = poster
-            loadedKey = posterKey
+            reveal { image = poster; loadedKey = posterKey }
         }
+    }
+
+    /// Newly downloaded artwork fades in; Reduce Motion and cache hits do not.
+    private func reveal(_ update: () -> Void) {
+        let fade = ArtworkReveal.fades(isNewDownload: true, reduceMotion: reduceMotion)
+        withAnimation(fade ? KyroTheme.Motion.artworkFade : nil, update)
     }
 
 #if DEBUG || ARTWORK_DIAGNOSTICS

@@ -595,6 +595,7 @@ struct ArtworkView: View {
     @State private var artwork: UIImage?
     @State private var loadedIdentity: DisplayIdentity?
     @State private var failedIdentity: DisplayIdentity?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct DisplayIdentity: Hashable {
         let itemID: String
@@ -625,13 +626,14 @@ struct ArtworkView: View {
 #if DEBUG || ARTWORK_DIAGNOSTICS
         let paintToken = "\(branch.rawValue)|\(requests.map { "\(ArtworkDiagnostics.asset($0.url)):\($0.pixelWidth)" }.joined(separator: ","))"
 #endif
-        ZStack {
+        // The placeholder stays under the image and sets the size, so a fade
+        // never changes layout. Only the task below animates the insertion.
+        Group {
+            if branch == .fallback { fallbackGradient } else { placeholderGradient }
+        }
+        .overlay {
             if branch == .image, let visibleArtwork {
-                Image(uiImage: visibleArtwork).resizable().scaledToFill()
-            } else if branch == .fallback {
-                fallbackGradient
-            } else {
-                placeholderGradient
+                Image(uiImage: visibleArtwork).resizable().scaledToFill().transition(.opacity)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -700,9 +702,12 @@ struct ArtworkView: View {
 #if DEBUG || ARTWORK_DIAGNOSTICS
                     ArtworkDiagnostics.record("display-success media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) asset=\(ArtworkDiagnostics.asset(request.url)) art=\(ArtworkDiagnostics.kind(request.url)) wide=\(wide)")
 #endif
-                    artwork = image
-                    loadedIdentity = identity
-                    failedIdentity = nil
+                    let fade = ArtworkReveal.fades(isNewDownload: true, reduceMotion: reduceMotion)
+                    withAnimation(fade ? KyroTheme.Motion.artworkFade : nil) {
+                        artwork = image
+                        loadedIdentity = identity
+                        failedIdentity = nil
+                    }
                     return
                 }
             }

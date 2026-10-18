@@ -12,6 +12,14 @@ struct ArtworkPaintTests {
         precondition(ArtworkPaint.branch(cacheHit: false, stateHit: false, requestsEmpty: false, failed: true) == .fallback)
         precondition(ArtworkPaint.branch(cacheHit: true, stateHit: false, requestsEmpty: true, failed: true) == .image)
 
+        precondition(ArtworkReveal.fades(isNewDownload: true, reduceMotion: false),
+                     "A newly downloaded image fades in")
+        precondition(!ArtworkReveal.fades(isNewDownload: false, reduceMotion: false),
+                     "A decoded-cache hit paints without animation")
+        precondition(!ArtworkReveal.fades(isNewDownload: true, reduceMotion: true),
+                     "Reduce Motion turns the fade off")
+        precondition((0.2...0.3).contains(ArtworkReveal.duration))
+
         let key = ArtworkRetentionKey(scopeToken: "SCOPE", asset: "POSTER", width: 720)
         var trace = ArtworkRetentionTrace()
         precondition(trace.missReason(for: key) == "never-stored")

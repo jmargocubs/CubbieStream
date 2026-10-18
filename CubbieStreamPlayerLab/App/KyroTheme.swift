@@ -36,6 +36,7 @@ enum KyroTheme {
     enum Motion {
         static let reveal = Animation.easeOut(duration: 0.32)
         static let selection = Animation.easeInOut(duration: 0.2)
+        static let artworkFade = Animation.easeOut(duration: ArtworkReveal.duration)
     }
 }
 

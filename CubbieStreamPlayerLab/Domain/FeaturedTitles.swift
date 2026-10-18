@@ -144,6 +144,19 @@ enum ArtworkPriority {
         (wide ? wideURLs(item) : portraitURLs(item)).first
     }
 
+    /// Decode width shared by every portrait poster surface (grids, hero fallback).
+    static let posterPixelWidth: CGFloat = 480
+
+    /// Decode width for one source URL. A poster used as the fallback on a wide
+    /// card is cropped to a strip, so it reuses the portrait poster key instead
+    /// of decoding a second, larger bitmap. An episode's Primary is a genuine
+    /// wide still and keeps the wide width.
+    static func sourcePixelWidth(for url: URL, in item: MediaItem, wide: Bool, target: CGFloat) -> CGFloat {
+        guard wide, item.kind != .episode, url == item.imageURL,
+              url != item.backdropURL, url != item.thumbURL else { return target }
+        return min(target, posterPixelWidth)
+    }
+
     /// The pixel width to request for the given point size at screen scale.
     /// Bounds decode memory and avoids wasting server bandwidth on wallpaper.
     static func pixelWidth(for pointWidth: CGFloat, screenScale: CGFloat) -> CGFloat {

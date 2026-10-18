@@ -311,7 +311,7 @@ private struct HeroArtworkView: View {
         let request = HeroRequest(
             backdrop: ArtworkDecoding.requestKey(at: item.backdropURL, service: service, targetPixelWidth: 1200),
             poster: ArtworkDecoding.requestKey(at: ArtworkPriority.preferred(wide: false, for: item),
-                                               service: service, targetPixelWidth: 600))
+                                               service: service, targetPixelWidth: ArtworkPriority.posterPixelWidth))
         let cachedBackdrop = ArtworkDecoding.cachedImage(for: request.backdrop)
         let cachedPoster = ArtworkDecoding.cachedImage(for: request.poster)
         let visibleImage = cachedBackdrop ?? cachedPoster ??

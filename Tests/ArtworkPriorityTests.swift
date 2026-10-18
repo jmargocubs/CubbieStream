@@ -40,6 +40,14 @@ struct ArtworkPriorityTests {
         precondition(ArtworkPriority.preferred(wide: false, for: withBackdrop) == poster)
         precondition(ArtworkPriority.preferred(wide: false, for: bare) == nil)
 
+        // A poster on a wide card reuses the portrait key; an episode still stays wide.
+        precondition(ArtworkPriority.sourcePixelWidth(for: poster, in: nothingWide, wide: true, target: 720) == 480)
+        precondition(ArtworkPriority.sourcePixelWidth(for: poster, in: nothingWide, wide: false, target: 480) == 480)
+        precondition(ArtworkPriority.sourcePixelWidth(for: poster, in: stillOnly, wide: true, target: 720) == 720)
+        precondition(ArtworkPriority.sourcePixelWidth(for: backdrop, in: withBackdrop, wide: true, target: 720) == 720)
+        precondition(ArtworkPriority.sourcePixelWidth(for: poster, in: duplicate, wide: true, target: 720) == 720)
+        precondition(ArtworkPriority.sourcePixelWidth(for: poster, in: nothingWide, wide: true, target: 240) == 240)
+
         // Decode target is bounded to display pixels, never below screen scale.
         precondition(ArtworkPriority.pixelWidth(for: 200, screenScale: 3) == 600)
         precondition(ArtworkPriority.pixelWidth(for: 200, screenScale: 0) == 200)

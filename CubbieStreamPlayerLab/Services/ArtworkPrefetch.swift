@@ -15,8 +15,11 @@ enum ArtworkPrefetch {
             let item = items[neighborIndex]
             let sources = wide ? ArtworkPriority.wideURLs(item) : ArtworkPriority.portraitURLs(item)
             let url = sources.first ?? item.imageURL
+            let width = url.map {
+                ArtworkPriority.sourcePixelWidth(for: $0, in: item, wide: wide, target: targetPixelWidth)
+            } ?? targetPixelWidth
             guard let key = ArtworkDecoding.requestKey(at: url, service: service,
-                                                       targetPixelWidth: targetPixelWidth) else { continue }
+                                                       targetPixelWidth: width) else { continue }
             if ArtworkDecoding.cachedImage(for: key) != nil { continue }
             Task(priority: .utility) {
                 guard await ArtworkPrefetchBudget.shared.acquire() else { return }

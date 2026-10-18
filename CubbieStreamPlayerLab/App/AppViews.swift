@@ -604,7 +604,9 @@ struct ArtworkView: View {
     var body: some View {
         let sources = wide ? ArtworkPriority.wideURLs(item) : ArtworkPriority.portraitURLs(item)
         let requests = sources.compactMap {
-            ArtworkDecoding.requestKey(at: $0, service: service, targetPixelWidth: targetPixelWidth)
+            ArtworkDecoding.requestKey(
+                at: $0, service: service,
+                targetPixelWidth: ArtworkPriority.sourcePixelWidth(for: $0, in: item, wide: wide, target: targetPixelWidth))
         }.reduce(into: [ArtworkRequestKey]()) { unique, key in
             if !unique.contains(key) { unique.append(key) }
         }
@@ -633,6 +635,18 @@ struct ArtworkView: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14))
+        // A prefetch can store the bitmap after `body` read the cache and
+        // before the task below starts. Adopt it now so that gap does not
+        // paint a placeholder frame.
+        .onAppear {
+            guard cachedArtwork == nil, !stateHit,
+                  let hit = requests.lazy.compactMap({ key in
+                      ArtworkDecoding.cachedImage(for: key).map { (key, $0) }
+                  }).first else { return }
+            artwork = hit.1
+            loadedIdentity = identity
+            failedIdentity = nil
+        }
 #if DEBUG || ARTWORK_DIAGNOSTICS
         .onAppear {
             ArtworkCacheMonitor.logPaint(

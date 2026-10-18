@@ -342,13 +342,15 @@ private struct FeaturedBackdrop: View {
             ArtworkCacheMonitor.logPaint(
                 event: "paint-appear", surface: "featured", mediaID: item.id, requestedWidth: 1200,
                 requests: key.map { [$0] } ?? [], branch: branch,
-                stateHit: stateHit, cacheHit: cachedArtwork != nil)
+                stateHit: stateHit, cacheHit: cachedArtwork != nil,
+                liveCacheHit: ArtworkDecoding.cachedImage(for: key) != nil)
         }
         .onChange(of: paintToken) { _, _ in
             ArtworkCacheMonitor.logPaint(
                 event: "paint-branch", surface: "featured", mediaID: item.id, requestedWidth: 1200,
                 requests: key.map { [$0] } ?? [], branch: branch,
-                stateHit: stateHit, cacheHit: cachedArtwork != nil)
+                stateHit: stateHit, cacheHit: cachedArtwork != nil,
+                liveCacheHit: ArtworkDecoding.cachedImage(for: key) != nil)
         }
 #endif
         .task(id: loadsArtwork ? key : nil) {

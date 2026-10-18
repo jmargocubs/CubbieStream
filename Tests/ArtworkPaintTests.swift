@@ -24,11 +24,11 @@ struct ArtworkPaintTests {
         precondition(trace.missReason(for: key) == "evicted cost=1200000",
                      "Scrolling back after NSCache eviction is an evicted miss, not a new asset")
 
-        var silent = ArtworkRetentionTrace()
-        silent.willStore(token: "kept", key: key, kind: "backdrop", cost: 10)
-        precondition(silent.missReason(for: key) == "silent-drop cost=10")
-        precondition(silent.missReason(for: key) == "silent-drop cost=10")
-        precondition(silent.residentCount == 0)
+        var resident = ArtworkRetentionTrace()
+        resident.willStore(token: "kept", key: key, kind: "backdrop", cost: 10)
+        precondition(resident.missReason(for: key) == "resident cost=10")
+        precondition(resident.residentCount == 1, "A late miss log must not drop a bitmap that is still stored")
+        precondition(resident.missReason(for: key) == "resident cost=10")
 
         var cleared = ArtworkRetentionTrace()
         cleared.willStore(token: "gone", key: key, kind: "thumb", cost: 10)

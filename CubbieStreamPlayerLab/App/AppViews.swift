@@ -638,13 +638,15 @@ struct ArtworkView: View {
             ArtworkCacheMonitor.logPaint(
                 event: "paint-appear", surface: wide ? "card-wide" : "card-poster",
                 mediaID: item.id, requestedWidth: Int(targetPixelWidth.rounded(.up)),
-                requests: requests, branch: branch, stateHit: stateHit, cacheHit: cachedArtwork != nil)
+                requests: requests, branch: branch, stateHit: stateHit, cacheHit: cachedArtwork != nil,
+                liveCacheHit: requests.contains { ArtworkDecoding.cachedImage(for: $0) != nil })
         }
         .onChange(of: paintToken) { _, _ in
             ArtworkCacheMonitor.logPaint(
                 event: "paint-branch", surface: wide ? "card-wide" : "card-poster",
                 mediaID: item.id, requestedWidth: Int(targetPixelWidth.rounded(.up)),
-                requests: requests, branch: branch, stateHit: stateHit, cacheHit: cachedArtwork != nil)
+                requests: requests, branch: branch, stateHit: stateHit, cacheHit: cachedArtwork != nil,
+                liveCacheHit: requests.contains { ArtworkDecoding.cachedImage(for: $0) != nil })
         }
 #endif
         .task(id: identity) {

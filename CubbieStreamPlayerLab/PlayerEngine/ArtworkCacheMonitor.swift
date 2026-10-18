@@ -81,7 +81,7 @@ enum ArtworkCacheMonitor {
 
     static func logPaint(event: String, surface: String, mediaID: String, requestedWidth: Int,
                          requests: [ArtworkRequestKey], branch: ArtworkPaint.Branch,
-                         stateHit: Bool, cacheHit: Bool) {
+                         stateHit: Bool, cacheHit: Bool, liveCacheHit: Bool = false) {
         installIfNeeded()
         let signature = requests.map {
             "\(ArtworkDiagnostics.asset($0.url)):\(ArtworkDiagnostics.kind($0.url)):w\($0.pixelWidth)"
@@ -90,7 +90,7 @@ enum ArtworkCacheMonitor {
         let scope = requests.first.map { ArtworkDiagnostics.token($0.scope) } ?? "none"
         let width = requests.first?.pixelWidth ?? 0
         lock.lock()
-        let reason = reasonUnlocked(branch: branch, cacheHit: cacheHit, requests: requests)
+        let reason = reasonUnlocked(branch: branch, cacheHit: cacheHit, liveCacheHit: liveCacheHit, requests: requests)
         let previous = history.note(id: "\(ArtworkDiagnostics.media(mediaID))|\(surface)", signature: shown)
         let stats = summaryUnlocked()
         lock.unlock()
@@ -100,8 +100,11 @@ enum ArtworkCacheMonitor {
     }
 
     private static func reasonUnlocked(branch: ArtworkPaint.Branch, cacheHit: Bool,
-                                      requests: [ArtworkRequestKey]) -> String {
+                                      liveCacheHit: Bool, requests: [ArtworkRequestKey]) -> String {
         if branch == .image { return cacheHit ? "cache" : "state" }
+        // `onAppear` can log the branch captured before the bitmap was stored.
+        // The decoded cache is checked again here so that late log is not a miss.
+        if liveCacheHit { return "live-cache" }
         if requests.isEmpty { return "no-url" }
         if branch == .fallback { return "failed" }
         return requests.enumerated().map { index, key in

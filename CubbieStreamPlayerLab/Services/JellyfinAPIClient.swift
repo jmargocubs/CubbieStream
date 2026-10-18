@@ -147,7 +147,10 @@ struct JellyfinAPIClient {
 #endif
         } catch {
 #if DEBUG || ARTWORK_DIAGNOSTICS
-            ArtworkDiagnostics.record("transport-failed asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url)) ms=\(ArtworkDiagnostics.milliseconds(since: startedAt))")
+            let nsError = error as NSError
+            let cancelled = error is CancellationError
+                || (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled)
+            ArtworkDiagnostics.record("transport-failed asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url)) ms=\(ArtworkDiagnostics.milliseconds(since: startedAt)) cancelled=\(cancelled) code=\(nsError.code)")
 #endif
             throw error
         }

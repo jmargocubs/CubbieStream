@@ -121,18 +121,13 @@ struct ArtworkRetentionTrace {
     }
 
     mutating func missReason(for key: ArtworkRetentionKey) -> String {
-        guard var entry = entries[key] else { return "never-stored" }
+        guard let entry = entries[key] else { return "never-stored" }
         switch entry.status {
         case .resident:
-            residentCost -= entry.cost
-            residentCount = max(0, residentCount - 1)
-            if residentCost < 0 { residentCost = 0 }
-            if let token = entry.token { tokens[token] = nil }
-            entry.token = nil
-            entry.status = .silentDrop
-            entries[key] = entry
-            silentDropCount += 1
-            return "silent-drop cost=\(entry.cost)"
+            // The decoded store no longer drops an image without an eviction,
+            // a scope clear, or a memory warning. A late paint log must not
+            // forget an entry that is still resident.
+            return "resident cost=\(entry.cost)"
         case .evicted:
             return "evicted cost=\(entry.cost)"
         case .cleared:

@@ -1,12 +1,23 @@
 import Foundation
 
 private final class MemorySessionStore: SessionStorage {
-    var saved: String?
+    private var values: [String: String]
+    var saved: String? { values["session"] }
     var deleteCount = 0
-    init(_ saved: String?) { self.saved = saved }
-    func save(_ value: String, account: String) throws { saved = value }
-    func read(account: String) -> String? { saved }
-    func delete(account: String) { saved = nil; deleteCount += 1 }
+    init(_ saved: String?) { values = saved.map { ["session": $0] } ?? [:] }
+    func save(_ value: String, account: String) throws { values[account] = value }
+    func read(account: String) -> String? { values[account] }
+    func delete(account: String) { values.removeValue(forKey: account); deleteCount += 1 }
+}
+
+private final class MemoryConnectionMetadata: ConnectionMetadataStorage {
+    var values: [String: Data] = [:]
+    var failPrimary = false
+    func read(key: String) throws -> Data? { values[key] }
+    func write(_ data: Data, key: String) throws {
+        if failPrimary && key == ConnectionStore.primaryKey { throw ConnectionStoreError.metadataVerificationFailed }
+        values[key] = data
+    }
 }
 
 private final class SessionURLProtocol: URLProtocol {
@@ -65,6 +76,25 @@ struct SavedSessionTests {
         precondition(!expiredService.isAuthenticated)
         precondition(expiredStore.saved == nil && expiredStore.deleteCount == 1)
         precondition(expiredService.errorMessage?.contains("expired") == true)
+
+        SessionURLProtocol.expired = false
+        let migratedCredentials = MemorySessionStore(sessionJSON)
+        let migratedStore = try! ConnectionStore(metadata: MemoryConnectionMetadata(), credentials: migratedCredentials)
+        let migratedService = LibraryService(keychain: migratedCredentials, session: session, connectionStore: migratedStore)
+        precondition(migratedService.isAuthenticated)
+        precondition(migratedService.serverURL.absoluteString == "https://jellyfin.example.test")
+        precondition(migratedStore.activeSiloSession()?.token == "saved-token")
+        precondition(migratedCredentials.saved == nil)
+        migratedService.logout()
+        precondition(migratedStore.activeSiloSession() == nil)
+
+        let failingMetadata = MemoryConnectionMetadata()
+        failingMetadata.failPrimary = true
+        let fallbackCredentials = MemorySessionStore(sessionJSON)
+        let failingStore = try! ConnectionStore(metadata: failingMetadata, credentials: fallbackCredentials)
+        let fallbackService = LibraryService(keychain: fallbackCredentials, session: session, connectionStore: failingStore)
+        precondition(fallbackService.isAuthenticated && fallbackService.connectionMigrationFailed)
+        precondition(fallbackCredentials.saved == sessionJSON)
         print("Saved session tests passed")
     }
 }

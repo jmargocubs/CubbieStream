@@ -1,10 +1,12 @@
 import Foundation
 import Observation
+import OSLog
 import UIKit
 
 @MainActor
 @Observable
 final class LibraryService {
+    private static let migrationLog = Logger(subsystem: "com.cubbiestream.app", category: "ConnectionMigration")
     var serverURL = URL(string: "https://jellyfin.jmargocubs.us")!
     private(set) var serverInfo: JellyfinServerInfo?
     private(set) var libraries: [MediaLibrary] = []
@@ -25,6 +27,8 @@ final class LibraryService {
     private(set) var errorMessage: String?
     private var token: String?
     private let keychain: any SessionStorage
+    private let connectionStore: ConnectionStore?
+    private(set) var connectionMigrationFailed = false
     private let httpSession: URLSession
     private let artworkInstanceID = UUID()
     private var pendingSessionRestore = false
@@ -59,9 +63,22 @@ final class LibraryService {
 
     var artworkScope: String { "\(artworkInstanceID)|\(sessionGeneration)|\(user?.id ?? "")|\(serverURL.absoluteString)" }
 
-    init(keychain: any SessionStorage = KeychainStore(), session: URLSession = .shared) {
+    init(keychain: any SessionStorage = KeychainStore(), session: URLSession = .shared,
+         connectionStore suppliedConnectionStore: ConnectionStore? = nil) {
         self.keychain = keychain
         self.httpSession = session
+        if let suppliedConnectionStore {
+            connectionStore = suppliedConnectionStore
+        } else if keychain is KeychainStore {
+            do { connectionStore = try ConnectionStore(credentials: keychain) }
+            catch {
+                connectionStore = nil; connectionMigrationFailed = true
+                Self.migrationLog.error("Connection metadata unavailable; using legacy session if present")
+            }
+        } else {
+            // Existing injected session stores keep their established test behavior.
+            connectionStore = nil
+        }
         memoryWarningObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
@@ -69,7 +86,17 @@ final class LibraryService {
         ) { [weak self] _ in
             Task { @MainActor in self?.artworkCache.removeAll() }
         }
-        if let saved = keychain.read(account: "session"), let session = try? JSONDecoder().decode(Session.self, from: Data(saved.utf8)), let url = URL(string: session.serverURL) {
+        if let connectionStore {
+            do { try connectionStore.migrateLegacySessionIfNeeded() }
+            catch {
+                connectionMigrationFailed = true
+                Self.migrationLog.error("Connection migration deferred; legacy session retained")
+            }
+        }
+        let saved = keychain.read(account: "session")
+        let restored = connectionStore?.activeSiloSession()
+            ?? saved.flatMap { try? JSONDecoder().decode(SiloSessionCredential.self, from: Data($0.utf8)) }
+        if let session = restored, let url = URL(string: session.serverURL) {
             serverURL = url; token = session.token; user = JellyfinUser(id: session.userID, name: session.userName); isAuthenticated = true
             pendingSessionRestore = true
         }
@@ -90,9 +117,21 @@ final class LibraryService {
             sessionGeneration += 1
             pendingSessionRestore = false
             token = response.accessToken; user = response.user; isAuthenticated = true
-            let session = Session(serverURL: serverURL.absoluteString, token: response.accessToken, userID: response.user.id, userName: response.user.name)
+            let session = SiloSessionCredential(serverURL: serverURL.absoluteString, token: response.accessToken, userID: response.user.id, userName: response.user.name)
             let data = try JSONEncoder().encode(session)
-            try keychain.save(String(decoding: data, as: UTF8.self), account: "session")
+            let saved = String(decoding: data, as: UTF8.self)
+            if let connectionStore {
+                do {
+                    try connectionStore.saveSiloSession(saved)
+                    keychain.delete(account: "session")
+                } catch {
+                    connectionMigrationFailed = true
+                    Self.migrationLog.error("Connection persistence deferred; saving legacy session")
+                    try keychain.save(saved, account: "session")
+                }
+            } else {
+                try keychain.save(saved, account: "session")
+            }
             await loadLibraries(generation: sessionGeneration)
         } catch { isAuthenticated = false; errorMessage = error.localizedDescription }
     }
@@ -101,6 +140,7 @@ final class LibraryService {
         sessionGeneration += 1
         pendingSessionRestore = false
         keychain.delete(account: "session")
+        connectionStore?.clearSiloCredential()
         movieQueryGeneration += 1; showQueryGeneration += 1; discoveryGeneration += 1
         isLoading = false; isLoadingMoreMovies = false; isLoadingMoreShows = false
         token = nil; user = nil; isAuthenticated = false; serverInfo = nil; libraries = []; movies = []; shows = []
@@ -600,8 +640,6 @@ final class LibraryService {
                          seasonNumber: item.parentIndexNumber, episodeNumber: item.indexNumber,
                          unplayedItemCount: item.userData?.unplayedItemCount, cast: Array(cast))
     }
-
-    private struct Session: Codable { let serverURL: String; let token: String; let userID: String; let userName: String }
 
     deinit {
         if let memoryWarningObserver {

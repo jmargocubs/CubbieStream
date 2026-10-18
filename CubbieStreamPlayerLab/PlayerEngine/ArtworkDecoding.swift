@@ -57,7 +57,7 @@ enum ArtworkDecoding {
     static func image(for key: ArtworkRequestKey, service: LibraryService) async -> UIImage? {
         guard service.artworkScope == key.scope else { return nil }
         if let cached = cache.object(forKey: CacheKey(key)) {
-#if DEBUG
+#if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.record("decoded-hit asset=\(ArtworkDiagnostics.asset(key.url)) width=\(key.pixelWidth)")
 #endif
             return cached
@@ -65,7 +65,7 @@ enum ArtworkDecoding {
         let waiterID = UUID()
         let work: DecodeWork
         if var existing = inFlight[key] {
-#if DEBUG
+#if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.record("decode-joined asset=\(ArtworkDiagnostics.asset(key.url)) width=\(key.pixelWidth)")
 #endif
             existing.waiters.insert(waiterID)
@@ -77,13 +77,13 @@ enum ArtworkDecoding {
                 guard let data = await service.artworkData(at: key.url), !Task.isCancelled else {
                     return nil as UIImage?
                 }
-#if DEBUG
+#if DEBUG || ARTWORK_DIAGNOSTICS
                 let decodeStartedAt = ProcessInfo.processInfo.systemUptime
 #endif
                 let decoded = await Task.detached(priority: .userInitiated) {
                     decode(data: data, targetPixelWidth: key.pixelWidth)
                 }.value
-#if DEBUG
+#if DEBUG || ARTWORK_DIAGNOSTICS
                 ArtworkDiagnostics.record("decode asset=\(ArtworkDiagnostics.asset(key.url)) width=\(key.pixelWidth) bytes=\(data.count) ms=\(ArtworkDiagnostics.milliseconds(since: decodeStartedAt)) success=\(decoded != nil)")
 #endif
                 guard let decoded, !Task.isCancelled,

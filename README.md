@@ -54,6 +54,19 @@ Import the unsigned IPA into Feather, sign it with your certificate there, and
 install the signed result on the iPhone. The script does not launch the iOS
 Simulator or contact a production server.
 
+For on-device artwork diagnostics without an Xcode-connected iPhone, build the
+separate unsigned diagnostic IPA:
+
+```sh
+./scripts/build-diagnostic-ipa.sh
+```
+
+That Release-based build enables only the `ARTWORK_DIAGNOSTICS` compile flag,
+labels the app **Kyro Diag**, and writes
+`~/Downloads/Kyro-Artwork-Diagnostics.ipa`. Ordinary Release builds stay free of
+the diagnostics UI and event buffer. Capture steps are in
+`docs/artwork-device-check.md`.
+
 ## Verification
 
 The focused deterministic checks in `Tests/` run with `swiftc` and need no

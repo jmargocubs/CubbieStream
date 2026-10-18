@@ -1,10 +1,32 @@
 # Kyro artwork check on an iPhone
 
-The unsigned Release IPA verifies packaging, but it does not contain the DEBUG artwork logs. For timing evidence, run the Debug scheme from Xcode on a physical iPhone with a test account.
+Ordinary Release IPAs do **not** include artwork diagnostics. Use the dedicated
+unsigned diagnostic IPA (`scripts/build-diagnostic-ipa.sh`) for Feather installs,
+or an Xcode Debug build when the phone is connected to a Mac.
 
-1. Open macOS Console, select the connected iPhone, and filter for subsystem `com.cubbiestream.app` and category `Artwork`. Start a screen recording on the iPhone.
-2. For a cold image run, remove the app from the iPhone, reinstall the Debug build, open Home, and wait for the first posters. Record iPhone model, iOS version, Wi-Fi or cellular, and the time until the first visible poster appears.
-3. Scroll several rows away and back. Switch to another tab and return to Home. Open a title, return, then revisit the same title. Mark each action's time in the recording.
-4. Export the filtered Console log and recording. `display-hit` means a recreated tile reused a decoded image; `raw-hit` reused downloaded bytes; `download-joined` or `decode-joined` shared work. `http` shows status, received and expected bytes, duration, and cache-header flags. `display-missing` means no advertised image URL; `display-fallback` after an HTTP error indicates a failed image request.
+## Feather diagnostic IPA (recommended when away from the Mac)
 
-Logs use short process-local asset hashes to associate events. They omit item IDs, server URLs, tokens, and credentials. A fresh app install clears the app's local URL cache; scrolling and tab return test warm reuse within the same session. Compare cold and warm runs separately. Actual artwork transfer times and server cache headers remain unknown until captured on a device.
+1. Install `Kyro-Artwork-Diagnostics.ipa` with Feather. The home-screen name is
+   **Kyro Diag**.
+2. Open Settings → **Artwork Diagnostics** → **Clear Buffer**.
+3. Go to Home. Wait on the Hollyoaks featured card (text + Details visible).
+4. Scroll Continue Watching / Unwatched and note any blank gradient cards.
+5. Optionally open Movies and confirm a working poster as a control.
+6. Return to Settings → Artwork Diagnostics.
+7. Tap **Copy Diagnostics** or **Share** and send the text from the phone.
+
+Events use truncated media IDs (`media=02c10305`), artwork kinds
+(`art=backdrop|primary|thumb`), short asset hashes, HTTP status/bytes/ms, and
+display outcomes (`display-hit`, `display-wait`, `display-success`,
+`display-missing`, `display-fallback`, `display-cancelled`, `display-stale`).
+They never include credentials, tokens, or full server URLs.
+
+## Xcode Debug + Mac Console (optional)
+
+1. Open macOS Console, select the connected iPhone, and filter for subsystem
+   `com.cubbiestream.app` and category `Artwork`.
+2. Reproduce the same Home steps, then export the filtered log.
+
+`display-hit` means a recreated tile reused a decoded image; `raw-hit` reused
+downloaded bytes; `download-joined` or `decode-joined` shared work. `http`
+shows status, received and expected bytes, duration, and cache-header flags.

@@ -103,7 +103,7 @@ final class LibraryService {
 
     func artworkData(at url: URL) async -> Data? {
         if let cached = artworkCache.object(forKey: url as NSURL) {
-#if DEBUG
+#if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.record("raw-hit asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url)) bytes=\(cached.length)")
 #endif
             return cached as Data
@@ -111,14 +111,14 @@ final class LibraryService {
         let waiterID = UUID()
         let download: ArtworkDownload
         if var existing = artworkTasks[url] {
-#if DEBUG
+#if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.record("download-joined asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url))")
 #endif
             existing.waiters.insert(waiterID)
             artworkTasks[url] = existing
             download = existing
         } else {
-#if DEBUG
+#if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.record("download-start asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url))")
 #endif
             let client = makeClient()

@@ -369,6 +369,22 @@ struct SettingsView: View {
                 }
                 .padding(20).frame(maxWidth: .infinity, alignment: .leading)
                 .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                NavigationLink {
+                    ArtworkDiagnosticsView()
+                } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("ARTWORK DIAGNOSTICS", systemImage: "waveform.badge.magnifyingglass")
+                            .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
+                        Text("Capture on-device artwork timing for Feather installs. Temporary debug tool.")
+                            .font(.subheadline).foregroundStyle(.white.opacity(0.65))
+                            .multilineTextAlignment(.leading)
+                    }
+                    .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+                }
+                .buttonStyle(.plain)
+#endif
                 if let error = model.libraryService.errorMessage {
                     Text(error).font(.subheadline).foregroundStyle(.red)
                 }
@@ -590,8 +606,8 @@ struct ArtworkView: View {
                 guard let image = ArtworkDecoding.cachedImage(for: key) else { return nil }
                 return (key, image)
             }).first {
-#if DEBUG
-                ArtworkDiagnostics.record("display-hit asset=\(ArtworkDiagnostics.asset(hit.0.url)) width=\(hit.0.pixelWidth)")
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                ArtworkDiagnostics.record("display-hit media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) asset=\(ArtworkDiagnostics.asset(hit.0.url)) art=\(ArtworkDiagnostics.kind(hit.0.url)) width=\(hit.0.pixelWidth) wide=\(wide)")
 #endif
                 artwork = hit.1
                 loadedIdentity = identity
@@ -599,24 +615,27 @@ struct ArtworkView: View {
                 return
             }
             guard !requests.isEmpty else {
-#if DEBUG
-                ArtworkDiagnostics.record("display-missing kind=\(item.kind.rawValue)")
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                ArtworkDiagnostics.record("display-missing media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) wide=\(wide)")
 #endif
                 failedIdentity = identity
                 return
             }
             for request in requests {
-#if DEBUG
-                ArtworkDiagnostics.record("display-wait asset=\(ArtworkDiagnostics.asset(request.url)) width=\(request.pixelWidth)")
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                ArtworkDiagnostics.record("display-wait media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) asset=\(ArtworkDiagnostics.asset(request.url)) art=\(ArtworkDiagnostics.kind(request.url)) width=\(request.pixelWidth) wide=\(wide)")
 #endif
                 let image = await ArtworkDecoding.image(for: request, service: service)
                 guard !Task.isCancelled else {
-#if DEBUG
-                    ArtworkDiagnostics.record("display-cancelled asset=\(ArtworkDiagnostics.asset(request.url))")
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                    ArtworkDiagnostics.record("display-cancelled media=\(ArtworkDiagnostics.media(item.id)) asset=\(ArtworkDiagnostics.asset(request.url)) art=\(ArtworkDiagnostics.kind(request.url))")
 #endif
                     return
                 }
                 if let image {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                    ArtworkDiagnostics.record("display-success media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) asset=\(ArtworkDiagnostics.asset(request.url)) art=\(ArtworkDiagnostics.kind(request.url)) wide=\(wide)")
+#endif
                     artwork = image
                     loadedIdentity = identity
                     failedIdentity = nil
@@ -624,8 +643,8 @@ struct ArtworkView: View {
                 }
             }
             if loadedIdentity != identity {
-#if DEBUG
-                ArtworkDiagnostics.record("display-fallback attempts=\(requests.count)")
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                ArtworkDiagnostics.record("display-fallback media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) attempts=\(requests.count) wide=\(wide)")
 #endif
                 failedIdentity = identity
             }

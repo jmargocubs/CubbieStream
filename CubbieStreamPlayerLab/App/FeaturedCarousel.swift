@@ -324,13 +324,45 @@ private struct FeaturedBackdrop: View {
         }
         .task(id: loadsArtwork ? key : nil) {
             guard loadsArtwork else { return }
-            guard let key else { return }
+            guard let key else {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                ArtworkDiagnostics.record("display-missing media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) surface=featured")
+#endif
+                return
+            }
             if let cached = ArtworkDecoding.cachedImage(for: key) {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                ArtworkDiagnostics.record("display-hit media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) asset=\(ArtworkDiagnostics.asset(key.url)) art=\(ArtworkDiagnostics.kind(key.url)) width=\(key.pixelWidth) surface=featured")
+#endif
                 image = cached; loadedKey = key
                 return
             }
-            guard let decoded = await ArtworkDecoding.image(for: key, service: service),
-                  !Task.isCancelled else { return }
+#if DEBUG || ARTWORK_DIAGNOSTICS
+            ArtworkDiagnostics.record("display-wait media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) asset=\(ArtworkDiagnostics.asset(key.url)) art=\(ArtworkDiagnostics.kind(key.url)) width=\(key.pixelWidth) surface=featured")
+#endif
+            let decoded = await ArtworkDecoding.image(for: key, service: service)
+            if Task.isCancelled {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                ArtworkDiagnostics.record("display-cancelled media=\(ArtworkDiagnostics.media(item.id)) asset=\(ArtworkDiagnostics.asset(key.url)) art=\(ArtworkDiagnostics.kind(key.url)) surface=featured")
+#endif
+                return
+            }
+            guard let decoded else {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                ArtworkDiagnostics.record("display-fallback media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) attempts=1 surface=featured")
+#endif
+                return
+            }
+            // Reject a result that no longer matches the active request key.
+            guard loadsArtwork else {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                ArtworkDiagnostics.record("display-stale media=\(ArtworkDiagnostics.media(item.id)) asset=\(ArtworkDiagnostics.asset(key.url)) art=\(ArtworkDiagnostics.kind(key.url)) surface=featured")
+#endif
+                return
+            }
+#if DEBUG || ARTWORK_DIAGNOSTICS
+            ArtworkDiagnostics.record("display-success media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) asset=\(ArtworkDiagnostics.asset(key.url)) art=\(ArtworkDiagnostics.kind(key.url)) surface=featured")
+#endif
             image = decoded
             loadedKey = key
         }

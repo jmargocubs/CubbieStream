@@ -318,7 +318,14 @@ private struct FeaturedBackdrop: View {
     var body: some View {
         let source = ArtworkPriority.preferred(wide: true, for: item) ?? item.imageURL
         let key = ArtworkDecoding.requestKey(at: source, service: service, targetPixelWidth: 1200)
-        let visibleImage = ArtworkDecoding.cachedImage(for: key) ?? (key != nil && loadedKey == key ? image : nil)
+        let cachedArtwork = ArtworkDecoding.cachedImage(for: key)
+        let stateHit = key != nil && loadedKey == key && image != nil
+        let visibleImage = cachedArtwork ?? (stateHit ? image : nil)
+#if DEBUG || ARTWORK_DIAGNOSTICS
+        let branch = ArtworkPaint.branch(
+            cacheHit: cachedArtwork != nil, stateHit: stateHit, requestsEmpty: key == nil, failed: false)
+        let paintToken = "\(branch.rawValue)|\(key.map { "\(ArtworkDiagnostics.asset($0.url)):\($0.pixelWidth)" } ?? "none")"
+#endif
         GeometryReader { geometry in
             ZStack {
                 LinearGradient(colors: [KyroTheme.surface, KyroTheme.background],
@@ -330,6 +337,20 @@ private struct FeaturedBackdrop: View {
                 }
             }
         }
+#if DEBUG || ARTWORK_DIAGNOSTICS
+        .onAppear {
+            ArtworkCacheMonitor.logPaint(
+                event: "paint-appear", surface: "featured", mediaID: item.id, requestedWidth: 1200,
+                requests: key.map { [$0] } ?? [], branch: branch,
+                stateHit: stateHit, cacheHit: cachedArtwork != nil)
+        }
+        .onChange(of: paintToken) { _, _ in
+            ArtworkCacheMonitor.logPaint(
+                event: "paint-branch", surface: "featured", mediaID: item.id, requestedWidth: 1200,
+                requests: key.map { [$0] } ?? [], branch: branch,
+                stateHit: stateHit, cacheHit: cachedArtwork != nil)
+        }
+#endif
         .task(id: loadsArtwork ? key : nil) {
             guard loadsArtwork else { return }
             guard let key else {

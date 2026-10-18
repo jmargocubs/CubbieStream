@@ -4,6 +4,7 @@ import UIKit
 
 /// Temporary DEBUG / artwork-diagnostics capture surface for on-device Feather installs.
 struct ArtworkDiagnosticsView: View {
+    @State private var flash: [String] = ArtworkDiagnostics.flashSnapshot()
     @State private var lines: [String] = ArtworkDiagnostics.snapshot()
     @State private var copied = false
 
@@ -33,6 +34,7 @@ struct ArtworkDiagnosticsView: View {
 
             Button(role: .destructive) {
                 ArtworkDiagnostics.clear()
+                flash = []
                 lines = []
                 copied = false
             } label: {
@@ -41,24 +43,34 @@ struct ArtworkDiagnosticsView: View {
             }
             .buttonStyle(.bordered)
 
-            Text("\(lines.count) events")
+            Text("\(flash.count) flash events · \(lines.count) recent events")
                 .font(.caption.bold())
                 .foregroundStyle(KyroTheme.highlight)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
-                    if lines.isEmpty {
-                        Text("No events yet. Open Home, wait for Hollyoaks / Continue Watching, then return here.")
+                    if flash.isEmpty && lines.isEmpty {
+                        Text("No events yet. Open Home, scroll until artwork loads, scroll away and back until a card flashes, then return here.")
                             .font(.footnote)
                             .foregroundStyle(.white.opacity(0.55))
                             .padding(.top, 8)
                     } else {
-                        ForEach(Array(lines.enumerated().reversed()), id: \.offset) { _, line in
-                            Text(line)
-                                .font(.system(.caption2, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.86))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .textSelection(.enabled)
+                        if !flash.isEmpty {
+                            Text("Scroll flash")
+                                .font(.caption.bold())
+                                .foregroundStyle(KyroTheme.textSecondary)
+                            ForEach(Array(flash.enumerated().reversed()), id: \.offset) { _, line in
+                                diagnosticLine(line)
+                            }
+                        }
+                        if !lines.isEmpty {
+                            Text("Recent events")
+                                .font(.caption.bold())
+                                .foregroundStyle(KyroTheme.textSecondary)
+                                .padding(.top, 8)
+                            ForEach(Array(lines.enumerated().reversed()), id: \.offset) { _, line in
+                                diagnosticLine(line)
+                            }
                         }
                     }
                 }
@@ -68,11 +80,23 @@ struct ArtworkDiagnosticsView: View {
         .background(AppPalette.background)
         .navigationTitle("Artwork Diagnostics")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { lines = ArtworkDiagnostics.snapshot() }
+        .onAppear {
+            flash = ArtworkDiagnostics.flashSnapshot()
+            lines = ArtworkDiagnostics.snapshot()
+        }
         .onReceive(NotificationCenter.default.publisher(for: ArtworkDiagnostics.didChangeNotification)) { _ in
+            flash = ArtworkDiagnostics.flashSnapshot()
             lines = ArtworkDiagnostics.snapshot()
             copied = false
         }
+    }
+
+    private func diagnosticLine(_ line: String) -> some View {
+        Text(line)
+            .font(.system(.caption2, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.86))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
     }
 }
 #endif

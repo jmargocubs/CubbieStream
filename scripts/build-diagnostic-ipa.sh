@@ -26,12 +26,26 @@ if codesign --verify "$source_app" >/dev/null 2>&1; then
   exit 1
 fi
 
-# Confirm ARTWORK_DIAGNOSTICS compiled into this product.
-if ! strings "$source_app/CubbieStreamPlayerLab" | grep -Fq 'build=artwork-diagnostics'; then
+# Confirm ARTWORK_DIAGNOSTICS compiled into this product. Capture strings
+# before grep so a match cannot SIGPIPE `strings` under `pipefail`.
+# `paint-appear` is a short Swift string and may not be a C string in the
+# binary; the longer cache-evict prefix is the scroll-flash marker.
+diagnostic_strings="$(strings "$source_app/CubbieStreamPlayerLab")"
+if ! grep -Fq 'build=artwork-diagnostics' <<<"$diagnostic_strings"; then
   echo 'Diagnostic IPA is missing artwork-diagnostics instrumentation.' >&2
   exit 1
 fi
-if ! strings "$source_app/CubbieStreamPlayerLab" | grep -Fq 'Artwork Diagnostics'; then
+if ! grep -Fq 'cache-evict asset=' <<<"$diagnostic_strings"; then
+  echo 'Diagnostic IPA is missing scroll-flash cache eviction instrumentation.' >&2
+  exit 1
+fi
+# "networkLoad" is a short Swift string and is not a C string in the binary.
+# The diagnostics-only metrics type is the durable marker.
+if ! grep -Fq 'ArtworkFetchMetrics' <<<"$diagnostic_strings"; then
+  echo 'Diagnostic IPA is missing URLCache fetch instrumentation.' >&2
+  exit 1
+fi
+if ! grep -Fq 'Artwork Diagnostics' <<<"$diagnostic_strings"; then
   echo 'Diagnostic IPA is missing Artwork Diagnostics UI strings.' >&2
   exit 1
 fi

@@ -76,11 +76,17 @@ struct CubbieStreamRootView: View {
         .onChange(of: model.libraryService.isAuthenticated) { _, authenticated in
             if !authenticated { playback.close() }
         }
-        .onChange(of: model.libraryService.artworkScope) { _, _ in
+        .onChange(of: model.libraryService.artworkScope) { old, new in
+#if DEBUG || ARTWORK_DIAGNOSTICS
+            ArtworkDiagnostics.recordFlash("scope-changed from=\(ArtworkDiagnostics.token(old)) to=\(ArtworkDiagnostics.token(new))")
+#endif
             ArtworkDecoding.clearCache()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .inactive { playback.prepareForAutomaticPictureInPicture() }
+#if DEBUG || ARTWORK_DIAGNOSTICS
+            ArtworkDiagnostics.recordFlash("scene phase=\(String(describing: phase)) \(ArtworkCacheMonitor.summary())")
+#endif
         }
         .task {
             await model.libraryService.restoreSavedSessionIfNeeded()
@@ -604,15 +610,43 @@ struct ArtworkView: View {
         }
         let identity = DisplayIdentity(itemID: item.id, requests: requests)
         // Prefer decoded cache synchronously so Lazy stack recreation does not
-        // flash a placeholder when the image is already warm.
-        let visibleArtwork = requests.compactMap { ArtworkDecoding.cachedImage(for: $0) }.first
-            ?? (loadedIdentity == identity ? artwork : nil)
+        // flash a placeholder when the image is already warm. A new cell's
+        // @State is empty, so a cache miss takes the placeholder branch.
+        let cachedArtwork = requests.compactMap { ArtworkDecoding.cachedImage(for: $0) }.first
+        let stateHit = loadedIdentity == identity && artwork != nil
+        let visibleArtwork = cachedArtwork ?? (stateHit ? artwork : nil)
+        let branch = ArtworkPaint.branch(
+            cacheHit: cachedArtwork != nil,
+            stateHit: stateHit,
+            requestsEmpty: requests.isEmpty,
+            failed: failedIdentity == identity)
+#if DEBUG || ARTWORK_DIAGNOSTICS
+        let paintToken = "\(branch.rawValue)|\(requests.map { "\(ArtworkDiagnostics.asset($0.url)):\($0.pixelWidth)" }.joined(separator: ","))"
+#endif
         ZStack {
-            if let visibleArtwork { Image(uiImage: visibleArtwork).resizable().scaledToFill() }
-            else if requests.isEmpty || failedIdentity == identity { fallbackGradient }
-            else { placeholderGradient }
+            if branch == .image, let visibleArtwork {
+                Image(uiImage: visibleArtwork).resizable().scaledToFill()
+            } else if branch == .fallback {
+                fallbackGradient
+            } else {
+                placeholderGradient
+            }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14))
+#if DEBUG || ARTWORK_DIAGNOSTICS
+        .onAppear {
+            ArtworkCacheMonitor.logPaint(
+                event: "paint-appear", surface: wide ? "card-wide" : "card-poster",
+                mediaID: item.id, requestedWidth: Int(targetPixelWidth.rounded(.up)),
+                requests: requests, branch: branch, stateHit: stateHit, cacheHit: cachedArtwork != nil)
+        }
+        .onChange(of: paintToken) { _, _ in
+            ArtworkCacheMonitor.logPaint(
+                event: "paint-branch", surface: wide ? "card-wide" : "card-poster",
+                mediaID: item.id, requestedWidth: Int(targetPixelWidth.rounded(.up)),
+                requests: requests, branch: branch, stateHit: stateHit, cacheHit: cachedArtwork != nil)
+        }
+#endif
         .task(id: identity) {
             if let hit = requests.lazy.compactMap({ key -> (ArtworkRequestKey, UIImage)? in
                 guard let image = ArtworkDecoding.cachedImage(for: key) else { return nil }

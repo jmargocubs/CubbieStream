@@ -10,12 +10,20 @@ enum ArtworkDiagnostics {
     private static let logger = Logger(subsystem: "com.cubbiestream.app", category: "Artwork")
     private static let lock = NSLock()
     private static var buffer: [String] = []
+    private static var flash: [String] = []
     private static let limit = 400
+    private static let flashLimit = 800
 
     static var isEnabled: Bool { true }
 
     static func asset(_ url: URL) -> String {
         String(format: "%08X", UInt(bitPattern: url.hashValue) & 0xFFFF_FFFF)
+    }
+
+    /// Short process-local token. Use this for scopes and other identifiers
+    /// that must not appear in the log as server URLs or account ids.
+    static func token(_ value: String) -> String {
+        String(format: "%08X", UInt(bitPattern: value.hashValue) & 0xFFFF_FFFF)
     }
 
     /// Truncated media identifier for correlation (first UUID segment when possible).
@@ -39,10 +47,26 @@ enum ArtworkDiagnostics {
     }
 
     static func record(_ event: String) {
+        append(event, flash: false)
+    }
+
+    /// Scroll-flash evidence kept apart from the HTTP ring so downloads cannot
+    /// push an eviction or a placeholder paint out of the export.
+    static func recordFlash(_ event: String) {
+        append(event, flash: true)
+    }
+
+    private static func append(_ event: String, flash isFlash: Bool) {
         let stamp = Int(ProcessInfo.processInfo.systemUptime * 1_000)
         let line = "t=\(stamp) \(event)"
         logger.debug("\(line, privacy: .public)")
         lock.lock()
+        if isFlash {
+            flash.append(line)
+            if flash.count > flashLimit {
+                flash.removeFirst(flash.count - flashLimit)
+            }
+        }
         buffer.append(line)
         if buffer.count > limit {
             buffer.removeFirst(buffer.count - limit)
@@ -53,13 +77,13 @@ enum ArtworkDiagnostics {
         }
     }
 
-    static func response(url: URL, http: HTTPURLResponse?, bytes: Int, since start: TimeInterval) {
+    static func response(url: URL, http: HTTPURLResponse?, bytes: Int, since start: TimeInterval, fetch: String) {
         let control = http?.value(forHTTPHeaderField: "Cache-Control")?.lowercased() ?? ""
         let maxAge = control.split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { $0.hasPrefix("max-age=") }
             .flatMap { Int($0.dropFirst("max-age=".count)) } ?? -1
-        record("http asset=\(asset(url)) kind=\(kind(url)) status=\(http?.statusCode ?? 0) bytes=\(bytes) expectedBytes=\(http?.expectedContentLength ?? -1) ms=\(milliseconds(since: start)) noStore=\(control.contains("no-store")) noCache=\(control.contains("no-cache")) private=\(control.contains("private")) maxAge=\(maxAge) hasETag=\(http?.value(forHTTPHeaderField: "ETag") != nil)")
+        record("http asset=\(asset(url)) kind=\(kind(url)) status=\(http?.statusCode ?? 0) bytes=\(bytes) expectedBytes=\(http?.expectedContentLength ?? -1) ms=\(milliseconds(since: start)) fetch=\(fetch) noStore=\(control.contains("no-store")) noCache=\(control.contains("no-cache")) private=\(control.contains("private")) maxAge=\(maxAge) hasETag=\(http?.value(forHTTPHeaderField: "ETag") != nil)")
     }
 
     static func snapshot() -> [String] {
@@ -68,20 +92,30 @@ enum ArtworkDiagnostics {
         return buffer
     }
 
+    static func flashSnapshot() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return flash
+    }
+
     static func exportText() -> String {
+        let flashEvents = flashSnapshot()
+        let events = snapshot()
         let header = [
             "Kyro artwork diagnostics",
             "build=\(buildLabel)",
-            "events=\(snapshot().count)",
+            "events=\(events.count)",
+            "flash=\(flashEvents.count)",
             "note=no credentials, tokens, or full URLs",
-            "---"
+            "--- flash"
         ]
-        return (header + snapshot()).joined(separator: "\n")
+        return (header + flashEvents + ["--- events"] + events).joined(separator: "\n")
     }
 
     static func clear() {
         lock.lock()
         buffer.removeAll(keepingCapacity: true)
+        flash.removeAll(keepingCapacity: true)
         lock.unlock()
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: didChangeNotification, object: nil)

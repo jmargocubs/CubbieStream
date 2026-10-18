@@ -136,10 +136,15 @@ struct JellyfinAPIClient {
         if let accessToken { request.setValue("MediaBrowser Token=\(accessToken)", forHTTPHeaderField: "X-Emby-Authorization") }
 #if DEBUG || ARTWORK_DIAGNOSTICS
         let startedAt = ProcessInfo.processInfo.systemUptime
+        let metrics = ArtworkFetchMetrics()
 #endif
         let result: (Data, URLResponse)
         do {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+            result = try await session.data(for: request, delegate: metrics)
+#else
             result = try await session.data(for: request)
+#endif
         } catch {
 #if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.record("transport-failed asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url)) ms=\(ArtworkDiagnostics.milliseconds(since: startedAt))")
@@ -149,7 +154,7 @@ struct JellyfinAPIClient {
         let (data, response) = result
         guard let http = response as? HTTPURLResponse else { throw JellyfinAPIError.requestFailed(0) }
 #if DEBUG || ARTWORK_DIAGNOSTICS
-        ArtworkDiagnostics.response(url: url, http: http, bytes: data.count, since: startedAt)
+        ArtworkDiagnostics.response(url: url, http: http, bytes: data.count, since: startedAt, fetch: metrics.fetch)
 #endif
         guard (200..<300).contains(http.statusCode) else { throw JellyfinAPIError.requestFailed(http.statusCode) }
         guard http.mimeType?.hasPrefix("image/") == true else { throw JellyfinAPIError.invalidResponse("Artwork endpoint returned a non-image response.") }
@@ -323,3 +328,31 @@ private extension DecodingError {
 private extension String {
     func ifEmpty(_ fallback: String) -> String { isEmpty ? fallback : self }
 }
+
+#if DEBUG || ARTWORK_DIAGNOSTICS
+/// Records whether URLCache or the network produced one artwork response.
+/// Diagnostics builds only. The delegate does not change the request.
+private final class ArtworkFetchMetrics: NSObject, URLSessionTaskDelegate {
+    private let lock = NSLock()
+    private var stored = "unknown"
+
+    var fetch: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        let value: String
+        switch metrics.transactionMetrics.last?.resourceFetchType {
+        case .localCache: value = "localCache"
+        case .networkLoad: value = "networkLoad"
+        case .serverPush: value = "serverPush"
+        default: value = "unknown"
+        }
+        lock.lock()
+        stored = value
+        lock.unlock()
+    }
+}
+#endif

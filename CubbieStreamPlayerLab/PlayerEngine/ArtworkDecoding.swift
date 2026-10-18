@@ -16,11 +16,25 @@ enum ArtworkDecoding {
         }
     }
 
+    nonisolated static let decodedCostLimit = 48 * 1024 * 1024
     private static let cache: NSCache<CacheKey, UIImage> = {
         let cache = NSCache<CacheKey, UIImage>()
-        cache.totalCostLimit = 48 * 1024 * 1024
+        cache.totalCostLimit = decodedCostLimit
+#if DEBUG || ARTWORK_DIAGNOSTICS
+        cache.delegate = evictionWitness
+        ArtworkCacheMonitor.installIfNeeded()
+#endif
         return cache
     }()
+#if DEBUG || ARTWORK_DIAGNOSTICS
+    private static let evictionWitness = EvictionWitness()
+    private final class EvictionWitness: NSObject, NSCacheDelegate {
+        nonisolated func cache(_ cache: NSCache<AnyObject, AnyObject>, willEvictObject obj: Any) {
+            guard let image = obj as? UIImage else { return }
+            ArtworkCacheMonitor.didEvict(image: image)
+        }
+    }
+#endif
     private struct DecodeWork {
         let id: UUID
         let task: Task<UIImage?, Never>
@@ -47,7 +61,13 @@ enum ArtworkDecoding {
 
     /// Release decoded artwork immediately when the authenticated library scope changes.
     static func clearCache() {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+        ArtworkCacheMonitor.beginClear()
+#endif
         cache.removeAllObjects()
+#if DEBUG || ARTWORK_DIAGNOSTICS
+        ArtworkCacheMonitor.endClear()
+#endif
         for work in inFlight.values { work.task.cancel() }
         inFlight.removeAll()
     }
@@ -94,7 +114,11 @@ enum ArtworkDecoding {
                 guard let decoded, !Task.isCancelled,
                       service.artworkScope == key.scope else { return nil }
                 let cost = decoded.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
-                cache.setObject(decoded, forKey: CacheKey(key), cost: max(1, cost))
+                let storedCost = max(1, cost)
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                ArtworkCacheMonitor.willStore(image: decoded, key: key, cost: storedCost)
+#endif
+                cache.setObject(decoded, forKey: CacheKey(key), cost: storedCost)
                 return decoded
             }
             work = DecodeWork(id: UUID(), task: task, waiters: [waiterID], cancelGeneration: nil)

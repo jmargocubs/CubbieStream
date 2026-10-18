@@ -27,6 +27,28 @@ enum ArtworkPrefetch {
     }
 }
 
+#if DEBUG || ARTWORK_DIAGNOSTICS
+/// Lock-protected mirror of the prefetch actor's active count so a paint log
+/// can read it synchronously on the main thread.
+final class PrefetchActivityProbe: @unchecked Sendable {
+    static let shared = PrefetchActivityProbe()
+    private let lock = NSLock()
+    private var active = 0
+
+    func set(_ value: Int) {
+        lock.lock()
+        active = value
+        lock.unlock()
+    }
+
+    func get() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return active
+    }
+}
+#endif
+
 /// Caps concurrent prefetch downloads so visible cells keep gate headroom.
 actor ArtworkPrefetchBudget {
     static let shared = ArtworkPrefetchBudget()
@@ -38,10 +60,16 @@ actor ArtworkPrefetchBudget {
     func acquire() -> Bool {
         guard active < limit else { return false }
         active += 1
+#if DEBUG || ARTWORK_DIAGNOSTICS
+        PrefetchActivityProbe.shared.set(active)
+#endif
         return true
     }
 
     func release() {
         active = max(0, active - 1)
+#if DEBUG || ARTWORK_DIAGNOSTICS
+        PrefetchActivityProbe.shared.set(active)
+#endif
     }
 }

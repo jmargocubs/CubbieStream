@@ -42,8 +42,23 @@ struct ArtworkDiagnosticsTests {
         }
         precondition(ArtworkDiagnostics.snapshot().count == 400)
 
+        ArtworkDiagnostics.recordFlash("paint-appear branch=placeholder reason=evicted")
+        ArtworkDiagnostics.recordFlash("cache-evict asset=AAAA")
+        precondition(ArtworkDiagnostics.flashSnapshot().count == 2)
+        for i in 0..<500 {
+            ArtworkDiagnostics.record("crowd \(i)")
+        }
+        precondition(ArtworkDiagnostics.flashSnapshot().count == 2, "HTTP events must not evict flash evidence")
+        precondition(ArtworkDiagnostics.flashSnapshot().joined(separator: "\n").contains("reason=evicted"))
+        let flashed = ArtworkDiagnostics.exportText()
+        precondition(flashed.contains("--- flash"))
+        precondition(flashed.contains("paint-appear"))
+        precondition(!flashed.contains("https://"))
+        precondition(!flashed.lowercased().contains("bearer "))
+
         ArtworkDiagnostics.clear()
         precondition(ArtworkDiagnostics.snapshot().isEmpty)
+        precondition(ArtworkDiagnostics.flashSnapshot().isEmpty)
         print("Artwork diagnostics tests passed")
     }
 }

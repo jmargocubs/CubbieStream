@@ -150,6 +150,22 @@ struct PlaybackSurfaceTests {
             engineState: .loading, isBuffering: true, elapsed: 0.1, currentTime: 300, audioOnlyBackend: false,
             hasPlayed: true) != .splash)
 
+        // Backdrop and logo reveal together, never backdrop alone.
+        precondition(!PlaybackLoadingPolicy.isSplashComposed(
+            hasBackdropRequest: true, backdropSettled: true, hasLogoRequest: true, logoSettled: false, deadlinePassed: false),
+                     "Backdrop waits for the logo")
+        precondition(PlaybackLoadingPolicy.isSplashComposed(
+            hasBackdropRequest: true, backdropSettled: true, hasLogoRequest: true, logoSettled: true, deadlinePassed: false))
+        precondition(PlaybackLoadingPolicy.isSplashComposed(
+            hasBackdropRequest: true, backdropSettled: true, hasLogoRequest: false, logoSettled: false, deadlinePassed: false),
+                     "No logo request means nothing to wait for")
+        precondition(PlaybackLoadingPolicy.isSplashComposed(
+            hasBackdropRequest: false, backdropSettled: false, hasLogoRequest: false, logoSettled: false, deadlinePassed: false),
+                     "No artwork requests is composed (the black fallback)")
+        precondition(PlaybackLoadingPolicy.isSplashComposed(
+            hasBackdropRequest: true, backdropSettled: false, hasLogoRequest: true, logoSettled: false, deadlinePassed: true),
+                     "The deadline reveals whatever is ready so artwork never gates the loader")
+
         print("Playback surface tests passed")
     }
 }

@@ -29,6 +29,18 @@ enum VideoSurfacePolicy {
 
 enum PlaybackLoadingPolicy {
     static let stalledVideoThreshold: TimeInterval = 8
+    /// Longest the splash waits to show its backdrop and logo together.
+    static let artworkComposeDeadline: TimeInterval = 2.5
+
+    /// True when the splash can reveal its artwork as one composed picture:
+    /// every requested image has finished (or failed), or the deadline passed.
+    static func isSplashComposed(hasBackdropRequest: Bool, backdropSettled: Bool,
+                                 hasLogoRequest: Bool, logoSettled: Bool,
+                                 deadlinePassed: Bool) -> Bool {
+        if deadlinePassed { return true }
+        return (!hasBackdropRequest || backdropSettled) && (!hasLogoRequest || logoSettled)
+    }
+
     /// A first frame that has not arrived after this long adds a "Still loading" hint.
     static let slowStartThreshold: TimeInterval = 12
 

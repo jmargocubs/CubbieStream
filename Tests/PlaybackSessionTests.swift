@@ -47,6 +47,29 @@ struct PlaybackSessionTests {
         precondition(state.begin(mediaID: "movie-1"))
         precondition(state.begin(mediaID: "movie-2"), "Different media replaces the session")
         precondition(state.mediaID == "movie-2")
+        // Closing from every presentation is idempotent and leaves nothing mounted.
+        for start: PlaybackPresentation in [.fullscreen, .mini, .inline, .pictureInPicture] {
+            var closing = PlaybackSessionState()
+            _ = closing.begin(mediaID: "m", presentation: start == .pictureInPicture ? .fullscreen : start)
+            if start == .pictureInPicture { closing.enterPictureInPicture() }
+            closing.close()
+            precondition(closing.presentation == .inactive && closing.mediaID == nil)
+            closing.close()
+            precondition(closing.presentation == .inactive && closing.mediaID == nil, "A second close changes nothing")
+            for mount in [VideoSurfaceMount.inline, .fullscreen, .mini, .pictureInPictureHost] {
+                precondition(!VideoSurfacePolicy.mounts(mount, presentation: closing.presentation),
+                             "No surface stays mounted after close")
+            }
+        }
+
+        // A native PiP window that stops without a restore closes the session;
+        // it never falls back to the mini-player.
+        precondition(PictureInPictureStopPolicy.closesSession(presentation: .pictureInPicture))
+        for other: PlaybackPresentation in [.fullscreen, .mini, .inline, .inactive] {
+            precondition(!PictureInPictureStopPolicy.closesSession(presentation: other),
+                         "A late stop callback must not close a session that is already elsewhere")
+        }
+
         print("Playback session tests passed")
     }
 }

@@ -25,6 +25,9 @@ struct CinematicLoadingOverlay: View {
     @State private var backdrop: UIImage?
     @State private var logo: UIImage?
     @State private var isSlow = false
+    @State private var backdropSettled = false
+    @State private var logoSettled = false
+    @State private var deadlinePassed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(style: Style, item: MediaItem? = nil, service: LibraryService? = nil) {
@@ -53,7 +56,12 @@ struct CinematicLoadingOverlay: View {
         .task(id: style == .splash) {
             guard style == .splash else { return }
             isSlow = false
-            try? await Task.sleep(for: .seconds(PlaybackLoadingPolicy.slowStartThreshold))
+            deadlinePassed = false
+            try? await Task.sleep(for: .seconds(PlaybackLoadingPolicy.artworkComposeDeadline))
+            guard !Task.isCancelled else { return }
+            deadlinePassed = true
+            try? await Task.sleep(for: .seconds(PlaybackLoadingPolicy.slowStartThreshold
+                                                - PlaybackLoadingPolicy.artworkComposeDeadline))
             guard !Task.isCancelled else { return }
             isSlow = true
         }
@@ -61,23 +69,32 @@ struct CinematicLoadingOverlay: View {
         // paint when a decoded image arrives. A decoded-cache hit shows at once.
         .task(id: style == .splash ? backdropKey : nil) {
             guard style == .splash, let key = backdropKey else { return }
-            if let cached = ArtworkDecoding.cachedImage(for: key) { backdrop = cached; return }
-            guard let image = await ArtworkDecoding.image(for: key, service: service!),
-                  !Task.isCancelled else { return }
-            reveal { backdrop = image }
+            if let cached = ArtworkDecoding.cachedImage(for: key) { backdrop = cached; backdropSettled = true; return }
+            let image = await ArtworkDecoding.image(for: key, service: service!)
+            guard !Task.isCancelled else { return }
+            backdrop = image
+            backdropSettled = true
         }
         .task(id: style == .splash ? logoKey : nil) {
             guard style == .splash, let key = logoKey else { return }
-            if let cached = ArtworkDecoding.cachedImage(for: key) { logo = cached; return }
-            guard let image = await ArtworkDecoding.image(for: key, service: service!),
-                  !Task.isCancelled else { return }
-            reveal { logo = image }
+            if let cached = ArtworkDecoding.cachedImage(for: key) { logo = cached; logoSettled = true; return }
+            let image = await ArtworkDecoding.image(for: key, service: service!)
+            guard !Task.isCancelled else { return }
+            logo = image
+            logoSettled = true
         }
     }
 
-    private func reveal(_ update: () -> Void) {
-        let fade = ArtworkReveal.fades(isNewDownload: true, reduceMotion: reduceMotion)
-        withAnimation(fade ? KyroTheme.Motion.artworkFade : nil, update)
+    /// Backdrop and logo are shown together once both are settled (or after a
+    /// short deadline), so the backdrop never appears alone first. Images already
+    /// in the decoded cache count as settled on the first frame.
+    private var composed: Bool {
+        let cachedBackdrop = backdrop != nil || ArtworkDecoding.cachedImage(for: backdropKey) != nil
+        let cachedLogo = logo != nil || ArtworkDecoding.cachedImage(for: logoKey) != nil
+        return PlaybackLoadingPolicy.isSplashComposed(
+            hasBackdropRequest: backdropKey != nil, backdropSettled: backdropSettled || cachedBackdrop,
+            hasLogoRequest: logoKey != nil, logoSettled: logoSettled || cachedLogo,
+            deadlinePassed: deadlinePassed)
     }
 
     /// Series name for an episode, otherwise the item's own title.
@@ -87,24 +104,25 @@ struct CinematicLoadingOverlay: View {
         return item.title
     }
 
-    private var hasArtwork: Bool { backdrop != nil || logo != nil }
-
     private var splash: some View {
-        ZStack {
+        let shownBackdrop = composed ? (backdrop ?? ArtworkDecoding.cachedImage(for: backdropKey)) : nil
+        let shownLogo = composed ? (logo ?? ArtworkDecoding.cachedImage(for: logoKey)) : nil
+        let hasArtwork = shownBackdrop != nil || shownLogo != nil
+        return ZStack {
             Color.black
-            if let backdrop {
+            if let backdrop = shownBackdrop {
                 Image(uiImage: backdrop)
                     .resizable()
                     .scaledToFill()
                     .transition(.opacity)
             }
-            if backdrop != nil {
+            if shownBackdrop != nil {
                 LinearGradient(
                     colors: [.black.opacity(0.55), .black.opacity(0.35), .black.opacity(0.65)],
                     startPoint: .top, endPoint: .bottom)
             }
             VStack(spacing: 14) {
-                if let logo {
+                if let logo = shownLogo {
                     Image(uiImage: logo)
                         .resizable()
                         .scaledToFit()
@@ -129,6 +147,7 @@ struct CinematicLoadingOverlay: View {
                     .foregroundStyle(.white.opacity(0.7))
             }
         }
+        .animation(reduceMotion ? nil : KyroTheme.Motion.artworkFade, value: hasArtwork)
         .clipped()
         .ignoresSafeArea()
     }

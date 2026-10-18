@@ -17,6 +17,15 @@ enum AutomaticPiPEligibility {
     }
 }
 
+enum PictureInPictureStopPolicy {
+    /// A native PiP window that stops without a restore request was closed by the
+    /// user (its X) or by the system. Neither should leave a second player
+    /// behind, so the session closes. A restore never reaches this path.
+    static func closesSession(presentation: PlaybackPresentation) -> Bool {
+        presentation == .pictureInPicture
+    }
+}
+
 struct PlaybackSessionState {
     private(set) var presentation: PlaybackPresentation = .inactive
     private(set) var mediaID: String?

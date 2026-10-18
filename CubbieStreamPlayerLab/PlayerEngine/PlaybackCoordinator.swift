@@ -22,11 +22,11 @@ final class PlaybackCoordinator {
             self?.state.enterPictureInPicture()
         }
         pictureInPictureManager.onStopped = { [weak self] in
-            guard let self, self.presentation == .pictureInPicture else { return }
-            // PiP can stop because the system reclaimed it. Keep the same
-            // engine alive and expose it in the app's mini-player instead of
-            // turning a presentation change into a playback teardown.
-            self.state.leavePictureInPicture()
+            guard let self, PictureInPictureStopPolicy.closesSession(presentation: self.presentation) else { return }
+            // AVKit reports the PiP window's own X as a plain stop (restore
+            // goes through onRestore). Closing here ends the session instead of
+            // handing it to the mini-player, which would need a second X.
+            self.close()
         }
         pictureInPictureManager.onRestore = { [weak self] in
             self?.state.expand()

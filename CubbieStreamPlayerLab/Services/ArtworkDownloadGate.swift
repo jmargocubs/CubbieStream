@@ -1,10 +1,33 @@
 import Foundation
 
+/// Shared by one download and every cell waiting on it. A visible cell can
+/// promote a prefetch that has not taken a download slot yet.
+final class ArtworkFetchLane: @unchecked Sendable {
+    private let lock = NSLock()
+    private var visible: Bool
+
+    init(visible: Bool) { self.visible = visible }
+
+    func promoteToVisible() {
+        lock.lock()
+        visible = true
+        lock.unlock()
+    }
+
+    var isVisible: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return visible
+    }
+}
+
 /// Limits artwork downloads independently of how many SwiftUI cells appear.
 /// Waiting requests leave the queue when their owning download is cancelled.
+/// A visible card is served before a prefetch that is still waiting.
 actor ArtworkDownloadGate {
     private struct Waiter {
         let id: UUID
+        let lane: ArtworkFetchLane
         let continuation: CheckedContinuation<Bool, Never>
     }
 
@@ -17,8 +40,12 @@ actor ArtworkDownloadGate {
     init(limit: Int = 4) { self.limit = max(1, limit) }
 
     func acquire() async -> Bool {
+        await acquire(lane: ArtworkFetchLane(visible: true))
+    }
+
+    func acquire(lane: ArtworkFetchLane) async -> Bool {
         guard !Task.isCancelled else { return false }
-        if active < limit {
+        if active < limit && (lane.isVisible || !hasVisibleWaiter) {
             active += 1
             return true
         }
@@ -29,7 +56,7 @@ actor ArtworkDownloadGate {
                 if cancelledRegistrations.remove(id) != nil || Task.isCancelled {
                     continuation.resume(returning: false)
                 } else {
-                    waiters.append(Waiter(id: id, continuation: continuation))
+                    waiters.append(Waiter(id: id, lane: lane, continuation: continuation))
                 }
             }
         } onCancel: {
@@ -45,13 +72,16 @@ actor ArtworkDownloadGate {
     }
 
     func release() {
-        if waiters.isEmpty {
-            active -= 1
+        if let index = waiters.firstIndex(where: { $0.lane.isVisible }) {
+            waiters.remove(at: index).continuation.resume(returning: true)
+        } else if !waiters.isEmpty {
+            waiters.removeFirst().continuation.resume(returning: true)
         } else {
-            let next = waiters.removeFirst()
-            next.continuation.resume(returning: true)
+            active -= 1
         }
     }
+
+    private var hasVisibleWaiter: Bool { waiters.contains { $0.lane.isVisible } }
 
     private func cancel(_ id: UUID) {
         if let index = waiters.firstIndex(where: { $0.id == id }) {

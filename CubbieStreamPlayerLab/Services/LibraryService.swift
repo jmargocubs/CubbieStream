@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 @MainActor
 @Observable
@@ -33,11 +34,13 @@ final class LibraryService {
     private var discoveryGeneration = 0
     private var movieQuerySignature = "Title||All"
     private var showQuerySignature = "Title||All"
-    @ObservationIgnored private let artworkCache = NSCache<NSURL, NSData>()
+    @ObservationIgnored private let artworkCache = RawArtworkCache(limit: 40 * 1024 * 1024)
     @ObservationIgnored private let artworkDownloadGate = ArtworkDownloadGate(limit: 4)
+    @ObservationIgnored private var memoryWarningObserver: NSObjectProtocol?
     private struct ArtworkDownload {
         let id: UUID
         let task: Task<Data?, Never>
+        let lane: ArtworkFetchLane
         var waiters: Set<UUID>
         var cancelGeneration: UUID?
     }
@@ -57,7 +60,13 @@ final class LibraryService {
     init(keychain: any SessionStorage = KeychainStore(), session: URLSession = .shared) {
         self.keychain = keychain
         self.httpSession = session
-        artworkCache.totalCostLimit = 40 * 1024 * 1024
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.artworkCache.removeAll() }
+        }
         if let saved = keychain.read(account: "session"), let session = try? JSONDecoder().decode(Session.self, from: Data(saved.utf8)), let url = URL(string: session.serverURL) {
             serverURL = url; token = session.token; user = JellyfinUser(id: session.userID, name: session.userName); isAuthenticated = true
             pendingSessionRestore = true
@@ -97,7 +106,7 @@ final class LibraryService {
         resolvedNextUpBySeries = [:]; resolvedNextUpIdentifiers = []; inFlightNextUpResolutions = []; failedNextUpResolution = []
         artworkTasks.values.forEach { $0.task.cancel() }
         artworkTasks.removeAll()
-        artworkCache.removeAllObjects()
+        artworkCache.removeAll()
     }
 
     func artworkData(for item: MediaItem) async -> Data? {
@@ -105,12 +114,12 @@ final class LibraryService {
         return await artworkData(at: imageURL)
     }
 
-    func artworkData(at url: URL) async -> Data? {
-        if let cached = artworkCache.object(forKey: url as NSURL) {
+    func artworkData(at url: URL, lane: ArtworkFetchLane = ArtworkFetchLane(visible: true)) async -> Data? {
+        if let cached = artworkCache.data(for: url) {
 #if DEBUG || ARTWORK_DIAGNOSTICS
-            ArtworkDiagnostics.record("raw-hit asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url)) bytes=\(cached.length)")
+            ArtworkDiagnostics.record("raw-hit asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url)) bytes=\(cached.count)")
 #endif
-            return cached as Data
+            return cached
         }
         let waiterID = UUID()
         let download: ArtworkDownload
@@ -118,6 +127,7 @@ final class LibraryService {
 #if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.record("download-joined asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url))")
 #endif
+            if lane.isVisible { existing.lane.promoteToVisible() }
             existing.waiters.insert(waiterID)
             existing.cancelGeneration = nil
             artworkTasks[url] = existing
@@ -128,8 +138,9 @@ final class LibraryService {
 #endif
             let client = makeClient()
             let gate = artworkDownloadGate
+            let downloadLane = lane
             let task = Task<Data?, Never> {
-                guard await gate.acquire() else { return nil }
+                guard await gate.acquire(lane: downloadLane) else { return nil }
                 if Task.isCancelled {
                     await gate.release()
                     return nil
@@ -138,7 +149,7 @@ final class LibraryService {
                 await gate.release()
                 return data
             }
-            download = ArtworkDownload(id: UUID(), task: task, waiters: [waiterID], cancelGeneration: nil)
+            download = ArtworkDownload(id: UUID(), task: task, lane: downloadLane, waiters: [waiterID], cancelGeneration: nil)
             artworkTasks[url] = download
         }
         let generation = sessionGeneration
@@ -152,7 +163,7 @@ final class LibraryService {
             }
         }
         guard generation == sessionGeneration else { return nil }
-        if let data { artworkCache.setObject(data as NSData, forKey: url as NSURL, cost: data.count) }
+        if let data { artworkCache.store(data, for: url) }
         return data
     }
 
@@ -508,6 +519,45 @@ final class LibraryService {
     }
 
     private struct Session: Codable { let serverURL: String; let token: String; let userID: String; let userName: String }
+
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
+    }
+}
+
+/// Raw downloaded bytes. The cost limit and a memory warning can drop entries.
+/// Backgrounding does not.
+@MainActor
+private final class RawArtworkCache {
+    private var budget: ArtworkMemoryBudget<URL>
+    private var bytes: [URL: Data] = [:]
+
+    init(limit: Int) {
+        budget = ArtworkMemoryBudget(limit: limit)
+    }
+
+    func data(for url: URL) -> Data? {
+        guard let data = bytes[url] else { return nil }
+        budget.touch(url)
+        return data
+    }
+
+    func store(_ data: Data, for url: URL) {
+        let evicted = budget.store(key: url, cost: data.count)
+        for item in evicted { bytes[item.key] = nil }
+        if budget.contains(url) {
+            bytes[url] = data
+        } else {
+            bytes[url] = nil
+        }
+    }
+
+    func removeAll() {
+        bytes.removeAll()
+        _ = budget.removeAll()
+    }
 }
 
 private enum StartupRequest {

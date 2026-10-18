@@ -70,6 +70,15 @@ enum ArtworkCacheMonitor {
         ArtworkDiagnostics.recordFlash(line)
     }
 
+    static func noteMemoryWarning() {
+        lock.lock()
+        let count = trace.residentCount
+        trace.markAllMemoryWarning()
+        let line = "cache-purge cause=memory-warning count=\(count) \(summaryUnlocked())"
+        lock.unlock()
+        ArtworkDiagnostics.recordFlash(line)
+    }
+
     static func logPaint(event: String, surface: String, mediaID: String, requestedWidth: Int,
                          requests: [ArtworkRequestKey], branch: ArtworkPaint.Branch,
                          stateHit: Bool, cacheHit: Bool) {

@@ -48,6 +48,36 @@ struct ArtworkDownloadGateTests {
             precondition(acquired, "Cancellation must not consume a permit")
         }
         for _ in 0..<4 { await gate.release() }
+
+        let ordered = ArtworkDownloadGate(limit: 1)
+        let held = await ordered.acquire()
+        precondition(held)
+        let order = OrderLog()
+        let prefetchLane = ArtworkFetchLane(visible: false)
+        let visibleLane = ArtworkFetchLane(visible: true)
+        let prefetch = Task {
+            let acquired = await ordered.acquire(lane: prefetchLane)
+            if acquired { await order.add("prefetch") }
+        }
+        try? await Task.sleep(for: .milliseconds(30))
+        let visible = Task {
+            let acquired = await ordered.acquire(lane: visibleLane)
+            if acquired {
+                await order.add("visible")
+                await ordered.release()
+            }
+        }
+        try? await Task.sleep(for: .milliseconds(30))
+        await ordered.release()
+        _ = await visible.value
+        _ = await prefetch.value
+        let events = await order.events
+        precondition(events.first == "visible", "A visible card takes the next slot ahead of a waiting prefetch")
         print("Artwork download gate tests passed")
     }
+}
+
+private actor OrderLog {
+    private(set) var events: [String] = []
+    func add(_ event: String) { events.append(event) }
 }

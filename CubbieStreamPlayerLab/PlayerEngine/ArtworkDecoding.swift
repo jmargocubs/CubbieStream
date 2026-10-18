@@ -7,37 +7,27 @@ import UIKit
 /// LibraryService; this layer also shares the off-main decode among callers.
 @MainActor
 enum ArtworkDecoding {
-    private final class CacheKey: NSObject {
-        let value: ArtworkRequestKey
-        init(_ value: ArtworkRequestKey) { self.value = value }
-        override var hash: Int { value.hashValue }
-        override func isEqual(_ object: Any?) -> Bool {
-            (object as? CacheKey)?.value == value
-        }
-    }
-
     nonisolated static let decodedCostLimit = 48 * 1024 * 1024
-    private static let cache: NSCache<CacheKey, UIImage> = {
-        let cache = NSCache<CacheKey, UIImage>()
-        cache.totalCostLimit = decodedCostLimit
-#if DEBUG || ARTWORK_DIAGNOSTICS
-        cache.delegate = evictionWitness
-        ArtworkCacheMonitor.installIfNeeded()
-#endif
-        return cache
-    }()
-#if DEBUG || ARTWORK_DIAGNOSTICS
-    private static let evictionWitness = EvictionWitness()
-    private final class EvictionWitness: NSObject, NSCacheDelegate {
-        nonisolated func cache(_ cache: NSCache<AnyObject, AnyObject>, willEvictObject obj: Any) {
-            guard let image = obj as? UIImage else { return }
-            ArtworkCacheMonitor.didEvict(image: image)
+    /// NSCache discards every object when iOS backgrounds the app, even under
+    /// its cost limit. This store evicts only for the cost limit and for an
+    /// explicit memory warning.
+    private static let cache = DecodedArtworkCache(limit: decodedCostLimit)
+    private static var memoryWarningObserver: NSObjectProtocol?
+
+    private static func installMemoryWarningHandler() {
+        guard memoryWarningObserver == nil else { return }
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in purgeForMemoryWarning() }
         }
     }
-#endif
     private struct DecodeWork {
         let id: UUID
         let task: Task<UIImage?, Never>
+        let lane: ArtworkFetchLane
         var waiters: Set<UUID>
         var cancelGeneration: UUID?
     }
@@ -55,8 +45,9 @@ enum ArtworkDecoding {
     /// Synchronous lookup lets a newly recreated SwiftUI cell render a decoded
     /// image on its first frame, without a placeholder while an async task starts.
     static func cachedImage(for key: ArtworkRequestKey?) -> UIImage? {
+        installMemoryWarningHandler()
         guard let key else { return nil }
-        return cache.object(forKey: CacheKey(key))
+        return cache.image(for: key)
     }
 
     /// Release decoded artwork immediately when the authenticated library scope changes.
@@ -64,12 +55,22 @@ enum ArtworkDecoding {
 #if DEBUG || ARTWORK_DIAGNOSTICS
         ArtworkCacheMonitor.beginClear()
 #endif
-        cache.removeAllObjects()
+        cache.removeAll()
 #if DEBUG || ARTWORK_DIAGNOSTICS
         ArtworkCacheMonitor.endClear()
 #endif
         for work in inFlight.values { work.task.cancel() }
         inFlight.removeAll()
+    }
+
+    /// Drops decoded bitmaps after iOS reports memory pressure. In-flight
+    /// downloads are left running so a visible card can store its result again.
+    static func purgeForMemoryWarning() {
+        installMemoryWarningHandler()
+#if DEBUG || ARTWORK_DIAGNOSTICS
+        ArtworkCacheMonitor.noteMemoryWarning()
+#endif
+        cache.removeAll()
     }
 
     static func image(at url: URL?, service: LibraryService?, targetPixelWidth: CGFloat) async -> UIImage? {
@@ -78,9 +79,11 @@ enum ArtworkDecoding {
         return await image(for: key, service: service)
     }
 
-    static func image(for key: ArtworkRequestKey, service: LibraryService) async -> UIImage? {
+    static func image(for key: ArtworkRequestKey, service: LibraryService,
+                      lane: ArtworkFetchLane = ArtworkFetchLane(visible: true)) async -> UIImage? {
+        installMemoryWarningHandler()
         guard service.artworkScope == key.scope else { return nil }
-        if let cached = cache.object(forKey: CacheKey(key)) {
+        if let cached = cache.image(for: key) {
 #if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.record("decoded-hit asset=\(ArtworkDiagnostics.asset(key.url)) width=\(key.pixelWidth)")
 #endif
@@ -92,14 +95,19 @@ enum ArtworkDecoding {
 #if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.record("decode-joined asset=\(ArtworkDiagnostics.asset(key.url)) width=\(key.pixelWidth)")
 #endif
+            if lane.isVisible { existing.lane.promoteToVisible() }
             existing.waiters.insert(waiterID)
             existing.cancelGeneration = nil
             inFlight[key] = existing
             work = existing
         } else {
+            let sharedLane = lane
             // The shared task remains alive while at least one cell needs it.
-            let task = Task { @MainActor in
-                guard let data = await service.artworkData(at: key.url), !Task.isCancelled else {
+            // User-initiated priority keeps a download that a visible cell joins
+            // from being scheduled behind unrelated utility work. The download
+            // gate, not this priority, caps how many run at once.
+            let task = Task(priority: .userInitiated) { @MainActor in
+                guard let data = await service.artworkData(at: key.url, lane: sharedLane), !Task.isCancelled else {
                     return nil as UIImage?
                 }
 #if DEBUG || ARTWORK_DIAGNOSTICS
@@ -115,13 +123,18 @@ enum ArtworkDecoding {
                       service.artworkScope == key.scope else { return nil }
                 let cost = decoded.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
                 let storedCost = max(1, cost)
+                let evicted = cache.store(decoded, for: key, cost: storedCost)
 #if DEBUG || ARTWORK_DIAGNOSTICS
-                ArtworkCacheMonitor.willStore(image: decoded, key: key, cost: storedCost)
+                if cache.image(for: key) != nil {
+                    ArtworkCacheMonitor.willStore(image: decoded, key: key, cost: storedCost)
+                }
+                for removed in evicted {
+                    ArtworkCacheMonitor.didEvict(image: removed)
+                }
 #endif
-                cache.setObject(decoded, forKey: CacheKey(key), cost: storedCost)
-                return decoded
+                return cache.image(for: key)
             }
-            work = DecodeWork(id: UUID(), task: task, waiters: [waiterID], cancelGeneration: nil)
+            work = DecodeWork(id: UUID(), task: task, lane: sharedLane, waiters: [waiterID], cancelGeneration: nil)
             inFlight[key] = work
         }
         return await withTaskCancellationHandler {
@@ -168,5 +181,43 @@ enum ArtworkDecoding {
             kCGImageSourceShouldCacheImmediately: true,
         ] as CFDictionary) else { return nil }
         return UIImage(cgImage: image)
+    }
+}
+
+/// Decoded bitmaps for one process. Backgrounding does not remove them.
+@MainActor
+private final class DecodedArtworkCache {
+    private var budget: ArtworkMemoryBudget<ArtworkRequestKey>
+    private var images: [ArtworkRequestKey: UIImage] = [:]
+
+    init(limit: Int) {
+        budget = ArtworkMemoryBudget(limit: limit)
+    }
+
+    func image(for key: ArtworkRequestKey) -> UIImage? {
+        guard let image = images[key] else { return nil }
+        budget.touch(key)
+        return image
+    }
+
+    func store(_ image: UIImage, for key: ArtworkRequestKey, cost: Int) -> [UIImage] {
+        let removedKeys = budget.store(key: key, cost: cost)
+        var removed: [UIImage] = []
+        for eviction in removedKeys {
+            if let existing = images.removeValue(forKey: eviction.key) {
+                removed.append(existing)
+            }
+        }
+        if budget.contains(key) {
+            images[key] = image
+        } else {
+            images[key] = nil
+        }
+        return removed
+    }
+
+    func removeAll() {
+        images.removeAll()
+        _ = budget.removeAll()
     }
 }

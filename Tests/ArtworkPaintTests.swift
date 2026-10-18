@@ -38,6 +38,12 @@ struct ArtworkPaintTests {
         precondition(cleared.missReason(for: key) == "cleared cost=10")
         precondition(cleared.residentCount == 0)
 
+        var pressured = ArtworkRetentionTrace()
+        pressured.willStore(token: "warm", key: key, kind: "backdrop", cost: 10)
+        pressured.markAllMemoryWarning()
+        precondition(pressured.residentCount == 0)
+        precondition(pressured.missReason(for: key) == "memory-warning cost=10")
+
         var history = ArtworkKeyHistory()
         precondition(history.note(id: "show|card-wide", signature: "AAAA:backdrop:w720") == nil)
         precondition(history.note(id: "show|card-wide", signature: "AAAA:backdrop:w720") == nil)

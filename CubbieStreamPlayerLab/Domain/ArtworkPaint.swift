@@ -36,6 +36,7 @@ struct ArtworkRetentionTrace {
         case resident
         case evicted
         case cleared
+        case memoryWarning
         case silentDrop
     }
 
@@ -53,6 +54,7 @@ struct ArtworkRetentionTrace {
     private(set) var evictionCount = 0
     private(set) var silentDropCount = 0
     private(set) var clearCount = 0
+    private(set) var memoryWarningCount = 0
     var suppressEviction = false
 
     mutating func willStore(token: String, key: ArtworkRetentionKey, kind: String, cost: Int) {
@@ -90,6 +92,22 @@ struct ArtworkRetentionTrace {
 
     mutating func beginClear() { suppressEviction = true }
 
+    /// Every resident becomes a memory-warning miss. Backgrounding does not call this.
+    mutating func markAllMemoryWarning() {
+        guard residentCount > 0 || !tokens.isEmpty else {
+            memoryWarningCount += 1
+            return
+        }
+        for key in entries.keys {
+            entries[key]?.status = .memoryWarning
+            entries[key]?.token = nil
+        }
+        tokens.removeAll()
+        residentCount = 0
+        residentCost = 0
+        memoryWarningCount += 1
+    }
+
     mutating func endClear() {
         for key in entries.keys {
             entries[key]?.status = .cleared
@@ -119,6 +137,8 @@ struct ArtworkRetentionTrace {
             return "evicted cost=\(entry.cost)"
         case .cleared:
             return "cleared cost=\(entry.cost)"
+        case .memoryWarning:
+            return "memory-warning cost=\(entry.cost)"
         case .silentDrop:
             return "silent-drop cost=\(entry.cost)"
         }

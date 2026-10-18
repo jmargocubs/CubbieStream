@@ -201,6 +201,41 @@ struct JellyfinAPIClient {
         return try decode(JellyfinPlaybackInfo.self, from: data, endpoint: endpoint)
     }
 
+    func reportPlayback(_ event: PlaybackReportEvent, itemID: String, mediaSourceID: String,
+                        playSessionID: String?, playMethod: String) async throws {
+        let path: String
+        let payload: JellyfinPlaybackReport
+        switch event {
+        case .start(let ticks, let paused):
+            path = "Sessions/Playing"
+            payload = JellyfinPlaybackReport(itemID: itemID, mediaSourceID: mediaSourceID,
+                                            playSessionID: playSessionID, positionTicks: ticks,
+                                            playMethod: playMethod, isPaused: paused, canSeek: true,
+                                            failed: nil)
+        case .progress(let ticks, let paused):
+            path = "Sessions/Playing/Progress"
+            payload = JellyfinPlaybackReport(itemID: itemID, mediaSourceID: mediaSourceID,
+                                            playSessionID: playSessionID, positionTicks: ticks,
+                                            playMethod: playMethod, isPaused: paused, canSeek: true,
+                                            failed: nil)
+        case .stop(let ticks):
+            path = "Sessions/Playing/Stopped"
+            payload = JellyfinPlaybackReport(itemID: itemID, mediaSourceID: mediaSourceID,
+                                            playSessionID: playSessionID, positionTicks: ticks,
+                                            playMethod: nil, isPaused: nil, canSeek: nil,
+                                            failed: false)
+        }
+        var request = try makeRequest(path: path, method: "POST")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(payload)
+        let (_, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw JellyfinAPIError.requestFailed(0) }
+        guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 401 { throw JellyfinAPIError.unauthorized }
+            throw JellyfinAPIError.requestFailed(http.statusCode)
+        }
+    }
+
     // PlaybackInfo supplies the route and session parameters. Never guess a stream path.
     func resolvedPlaybackURL(_ path: String) throws -> URL {
         guard let url = URL(string: path, relativeTo: serverURL)?.absoluteURL,
@@ -288,6 +323,23 @@ struct JellyfinAPIClient {
         request.setValue("CubbieStream/1.0", forHTTPHeaderField: "X-Application")
         if let accessToken { request.setValue("MediaBrowser Token=\(accessToken)", forHTTPHeaderField: "X-Emby-Authorization") }
         return request
+    }
+}
+
+private struct JellyfinPlaybackReport: Encodable {
+    let itemID: String
+    let mediaSourceID: String
+    let playSessionID: String?
+    let positionTicks: Int64?
+    let playMethod: String?
+    let isPaused: Bool?
+    let canSeek: Bool?
+    let failed: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case itemID = "ItemId", mediaSourceID = "MediaSourceId", playSessionID = "PlaySessionId"
+        case positionTicks = "PositionTicks", playMethod = "PlayMethod", isPaused = "IsPaused"
+        case canSeek = "CanSeek", failed = "Failed"
     }
 }
 

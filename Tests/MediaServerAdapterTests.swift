@@ -5,6 +5,8 @@ private final class AdapterProtocol: URLProtocol {
     static var requests: [URLRequest] = []
     static var authenticationFields: [String: String] = [:]
     static var rejectInfo = false
+    static var rejectReports = false
+    static var reports: [(path: String, body: [String: Any], authorization: String?)] = []
 
     static func snapshot() -> [URLRequest] {
         lock.lock(); defer { lock.unlock() }
@@ -21,6 +23,11 @@ private final class AdapterProtocol: URLProtocol {
         return authenticationFields
     }
 
+    static func reportSnapshot() -> [(path: String, body: [String: Any], authorization: String?)] {
+        lock.lock(); defer { lock.unlock() }
+        return reports
+    }
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
@@ -31,11 +38,20 @@ private final class AdapterProtocol: URLProtocol {
            let fields = try? JSONSerialization.jsonObject(with: body) as? [String: String] {
             Self.lock.lock(); Self.authenticationFields = fields; Self.lock.unlock()
         }
+        if url.path.hasPrefix("/Sessions/Playing"),
+           let data = request.httpBody ?? Self.readBodyStream(request.httpBodyStream),
+           let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            Self.lock.lock()
+            Self.reports.append((url.path, fields, request.value(forHTTPHeaderField: "X-Emby-Authorization")))
+            Self.lock.unlock()
+        }
         Self.lock.lock()
         Self.requests.append(request)
         let rejectInfo = Self.rejectInfo
+        let rejectReports = Self.rejectReports
         Self.lock.unlock()
-        let status = rejectInfo && url.path == "/System/Info" ? 401 : 200
+        let status = rejectInfo && url.path == "/System/Info" ? 401 :
+            rejectReports && url.path.hasPrefix("/Sessions/Playing") ? 503 : 200
         let body: String
         switch url.path {
         case "/Users/AuthenticateByName":
@@ -51,7 +67,9 @@ private final class AdapterProtocol: URLProtocol {
         case "/Shows/s1/Episodes", "/Shows/NextUp":
             body = "{\"Items\":[{\"Id\":\"episode-1\",\"Name\":\"Pilot\",\"Type\":\"Episode\",\"SeriesId\":\"s1\",\"IndexNumber\":2,\"ParentIndexNumber\":1,\"UserData\":{\"Played\":false,\"PlaybackPositionTicks\":300000000}}]}"
         case "/Items/m1/PlaybackInfo":
-            body = "{\"MediaSources\":[{\"Id\":\"source-1\",\"Container\":\"mkv\",\"SupportsDirectPlay\":true,\"SupportsDirectStream\":true,\"SupportsTranscoding\":false,\"DirectStreamUrl\":\"/Videos/m1/stream?api_key=fixture-token&PlaySessionId=play-1\"}]}"
+            body = "{\"PlaySessionId\":\"play-top\",\"MediaSources\":[{\"Id\":\"source-1\",\"Container\":\"mkv\",\"SupportsDirectPlay\":true,\"SupportsDirectStream\":true,\"SupportsTranscoding\":false,\"DirectStreamUrl\":\"/Videos/m1/stream?api_key=fixture-token&PlaySessionId=play-1\"}]}"
+        case "/Sessions/Playing", "/Sessions/Playing/Progress", "/Sessions/Playing/Stopped":
+            body = ""
         case "/Users/u1/Items":
             if url.query?.contains("Fields=ProviderIds") == true {
                 body = "{\"Items\":[{\"Id\":\"m1\",\"Name\":\"Film\",\"Type\":\"Movie\",\"ProviderIds\":{\"Imdb\":\"tt1\"}}],\"TotalRecordCount\":1}"
@@ -148,6 +166,28 @@ struct MediaServerAdapterTests {
         precondition(source.mode == .directPlay && source.url.query?.contains("PlaySessionId=play-1") == true)
         precondition(source.url.query?.contains("api_key") != true)
         precondition(source.httpHeaders["X-Emby-Authorization"] == "MediaBrowser Token=fixture-token")
+        precondition(adapter.operations.contains(.playbackProgressReporting))
+        let reporting = source.reporting!
+        try await reporting.send(.start(positionTicks: 120_000_000, isPaused: false))
+        try await reporting.send(.progress(positionTicks: 180_000_000, isPaused: true))
+        try await reporting.send(.stop(positionTicks: 200_000_000))
+        let reports = AdapterProtocol.reportSnapshot()
+        precondition(reports.map(\.path) == ["/Sessions/Playing", "/Sessions/Playing/Progress",
+                                               "/Sessions/Playing/Stopped"])
+        precondition(reports.allSatisfy { $0.authorization == "MediaBrowser Token=fixture-token" })
+        precondition(reports.allSatisfy { $0.body["ItemId"] as? String == "m1" &&
+                                         $0.body["MediaSourceId"] as? String == "source-1" &&
+                                         $0.body["PlaySessionId"] as? String == "play-top" })
+        precondition(reports[0].body["PositionTicks"] as? Int == 120_000_000)
+        precondition(reports[0].body["PlayMethod"] as? String == "DirectPlay")
+        precondition(reports[1].body["IsPaused"] as? Bool == true)
+        precondition(reports[2].body["Failed"] as? Bool == false)
+        AdapterProtocol.rejectReports = true
+        do { try await reporting.send(.progress(positionTicks: 220_000_000, isPaused: false));
+            fatalError("Expected a failed progress request") }
+        catch let error as JellyfinAPIError {
+            if case .requestFailed(503) = error {} else { fatalError("Unexpected report error") }
+        }
 
         AdapterProtocol.expireSession()
         do { _ = try await adapter.serverInfo(session: session); fatalError("Expected expired session") }

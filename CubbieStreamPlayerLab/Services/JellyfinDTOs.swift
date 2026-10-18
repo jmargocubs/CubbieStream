@@ -81,7 +81,10 @@ struct JellyfinUserData: Codable {
 struct JellyfinPlaybackInfo: Decodable {
     let mediaSources: [JellyfinMediaSource]
     let errorCode: String?
-    enum CodingKeys: String, CodingKey { case mediaSources = "MediaSources", errorCode = "ErrorCode" }
+    let playSessionID: String?
+    enum CodingKeys: String, CodingKey {
+        case mediaSources = "MediaSources", errorCode = "ErrorCode", playSessionID = "PlaySessionId"
+    }
 }
 
 struct JellyfinMediaSource: Decodable, Identifiable {

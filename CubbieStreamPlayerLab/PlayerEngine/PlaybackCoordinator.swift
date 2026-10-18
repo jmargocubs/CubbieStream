@@ -15,6 +15,7 @@ final class PlaybackCoordinator {
     var pictureInPictureMessage: String?
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private let pictureInPictureManager = PictureInPictureManager()
+    @ObservationIgnored private let playbackReportQueue = PlaybackReportQueue()
 
     init() {
         pictureInPictureManager.onAvailabilityChanged = { [weak self] in
@@ -102,7 +103,7 @@ final class PlaybackCoordinator {
             PlayerOrientationPolicy.request(from: oldPresentation, to: self.presentation))
         startTask?.cancel()
         session?.stop()
-        let next = PlaybackViewModel(source: source, mediaItem: item)
+        let next = PlaybackViewModel(source: source, mediaItem: item, reportQueue: playbackReportQueue)
         session = next
         self.title = title
         self.currentItem = item
@@ -167,6 +168,8 @@ final class PlaybackCoordinator {
         // from a background callback. AVKit owns the user-initiated Home transition.
         refreshPictureInPicture()
     }
+
+    func checkpointProgress() { session?.checkpointProgress() }
 
     func startPictureInPicture() {
         pictureInPictureMessage = nil

@@ -9,7 +9,8 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
     var provider: MediaServerProvider { .silo }
     var operations: Set<MediaServerOperation> {
         [.passwordAuthentication, .savedSession, .libraries, .pagination, .metadata,
-         .artwork, .playbackSources, .favorites, .resumePositions, .nextUp, .providerIDs]
+         .artwork, .playbackSources, .playbackProgressReporting, .favorites,
+         .resumePositions, .nextUp, .providerIDs]
     }
 
     func authenticate(serverURL: URL, username: String, password: String) async throws -> MediaServerSession {
@@ -129,7 +130,7 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
     func playbackSource(session: MediaServerSession, itemID: String) async throws -> PlaybackSource {
         let client = client(for: session)
         return try SiloPlaybackSourceSelector.select(from: await client.playbackInfo(itemID: itemID, userID: session.userID),
-                                                      client: client)
+                                                      client: client, itemID: itemID)
     }
 
     private func client(for session: MediaServerSession) -> JellyfinAPIClient {
@@ -176,22 +177,27 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
 
 /// Pure Silo source selection. The player receives only PlaybackSource.
 enum SiloPlaybackSourceSelector {
-    static func select(from info: JellyfinPlaybackInfo, client: JellyfinAPIClient) throws -> PlaybackSource {
+    static func select(from info: JellyfinPlaybackInfo, client: JellyfinAPIClient,
+                       itemID: String? = nil) throws -> PlaybackSource {
         if let source = info.mediaSources.first(where: { $0.supportsDirectPlay && $0.directStreamUrl?.isEmpty == false && $0.isAetherCompatible }) {
-            return try make(source, path: source.directStreamUrl!, mode: .directPlay, client: client)
+            return try make(source, path: source.directStreamUrl!, mode: .directPlay,
+                            client: client, itemID: itemID, playSessionID: info.playSessionID)
         }
         if let source = info.mediaSources.first(where: { $0.supportsDirectStream && $0.directStreamUrl?.isEmpty == false }) {
-            return try make(source, path: source.directStreamUrl!, mode: .directStream, client: client)
+            return try make(source, path: source.directStreamUrl!, mode: .directStream,
+                            client: client, itemID: itemID, playSessionID: info.playSessionID)
         }
         if let source = info.mediaSources.first(where: { $0.supportsTranscoding && $0.transcodingUrl?.isEmpty == false }) {
-            return try make(source, path: source.transcodingUrl!, mode: .transcoding, client: client)
+            return try make(source, path: source.transcodingUrl!, mode: .transcoding,
+                            client: client, itemID: itemID, playSessionID: info.playSessionID)
         }
         let reason = info.errorCode.map { " (\($0))" } ?? ""
         throw JellyfinAPIError.invalidPlayback("Silo offered no supported playback URL\(reason). Try another media version or check server transcoding availability.")
     }
 
     private static func make(_ source: JellyfinMediaSource, path: String, mode: PlaybackMode,
-                             client: JellyfinAPIClient) throws -> PlaybackSource {
+                             client: JellyfinAPIClient, itemID: String?,
+                             playSessionID: String?) throws -> PlaybackSource {
         let video = source.mediaStreams?.first { $0.type.caseInsensitiveCompare("Video") == .orderedSame }
         let audio = source.mediaStreams?.first { $0.type.caseInsensitiveCompare("Audio") == .orderedSame }
         let resolution = (video?.width).flatMap { width in video?.height.map { "\(width)×\($0)" } } ?? "—"
@@ -200,9 +206,35 @@ enum SiloPlaybackSourceSelector {
         case .directStream: "MP4 remux"
         case .transcoding: "HLS"
         }
+        let sessionID = playSessionID ?? URLComponents(string: path)?.queryItems?
+            .first(where: { $0.name.caseInsensitiveCompare("PlaySessionId") == .orderedSame })?.value
+        let reporter = itemID.map {
+            SiloPlaybackReporter(client: client, itemID: $0, mediaSourceID: source.id,
+                                 playSessionID: sessionID, mode: mode)
+        }
         return PlaybackSource(url: try client.resolvedPlaybackURL(path), httpHeaders: client.playbackHeaders, mode: mode,
                               container: deliveredContainer,
-                              videoCodec: video?.codec ?? "—", audioCodec: audio?.codec ?? "—", resolution: resolution)
+                              videoCodec: video?.codec ?? "—", audioCodec: audio?.codec ?? "—", resolution: resolution,
+                              reporting: reporter)
+    }
+}
+
+private struct SiloPlaybackReporter: PlaybackReportTransport {
+    let client: JellyfinAPIClient
+    let itemID: String
+    let mediaSourceID: String
+    let playSessionID: String?
+    let mode: PlaybackMode
+
+    func send(_ event: PlaybackReportEvent) async throws {
+        let method: String
+        switch mode {
+        case .directPlay: method = "DirectPlay"
+        case .directStream: method = "DirectStream"
+        case .transcoding: method = "Transcode"
+        }
+        try await client.reportPlayback(event, itemID: itemID, mediaSourceID: mediaSourceID,
+                                        playSessionID: playSessionID, playMethod: method)
     }
 }
 

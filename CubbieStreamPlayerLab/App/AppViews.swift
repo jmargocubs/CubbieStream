@@ -88,6 +88,7 @@ struct CubbieStreamRootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .inactive { playback.prepareForAutomaticPictureInPicture() }
+            if phase == .background { playback.checkpointProgress() }
 #if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.recordFlash("scene phase=\(String(describing: phase)) \(ArtworkCacheMonitor.summary())")
 #endif
@@ -1855,6 +1856,10 @@ final class PlaybackViewModel {
     private var wantsToPlay = true
     private var isTerminated = false
     private var didStartTransport = false
+    private var playbackGeneration = 0
+    private var pendingUserSeek: Double?
+    private let reportQueue: PlaybackReportQueue
+    private var progressSession: PlaybackProgressSession?
     private var volumeLevel = 1.0
     private var lastSkipTarget: Double?
     private var lastSkipAt: ContinuousClock.Instant?
@@ -1918,9 +1923,11 @@ final class PlaybackViewModel {
         }
     }
 
-    init(source: PlaybackSource, mediaItem: MediaItem? = nil) {
+    init(source: PlaybackSource, mediaItem: MediaItem? = nil,
+         reportQueue: PlaybackReportQueue? = nil) {
         self.source = source
         self.mediaItem = mediaItem
+        self.reportQueue = reportQueue ?? PlaybackReportQueue()
     }
 
     func selectAudioTrack(id: Int) {
@@ -1944,23 +1951,40 @@ final class PlaybackViewModel {
 
     func start() async {
         guard engine == nil, !isTerminated else { return }
+        let generation = playbackGeneration
         diagnostics.state = .loading
+        let resumeSeconds = mediaItem.flatMap {
+            PlaybackResumePolicy.seconds(ticks: $0.resumePositionTicks,
+                                         runtimeMinutes: $0.runtimeMinutes, isPlayed: $0.isPlayed)
+        }
+        var selectedEngine: (any StreamPlaybackEngine)?
         do {
             let selected = try AetherPlaybackEngine()
+            selectedEngine = selected
             engine = selected
             selected.volume = Float(volumeLevel)
             selected.videoGravity = currentGravity
             if currentSpeed != 1.0 { selected.playbackSpeed = currentSpeed }
             selected.onDiagnosticsChanged = { [weak self] updated in
-                self?.apply(updated, audioOnly: selected.isAudioOnlyBackend)
+                guard let self, !self.isTerminated, self.engine === selected else { return }
+                self.apply(updated, audioOnly: selected.isAudioOnlyBackend)
             }
-            try await selected.load(source)
-            guard !isTerminated, !Task.isCancelled else { selected.stop(); return }
+            try await selected.load(source, startPosition: resumeSeconds)
+            guard !isTerminated, !Task.isCancelled, generation == playbackGeneration,
+                  engine === selected else { selected.stop(); return }
+            beginProgressReporting(resumeSeconds: pendingUserSeek ?? resumeSeconds)
             if wantsToPlay { selected.play(); didStartTransport = true }
         } catch is CancellationError {
-            engine?.stop()
+            if generation == playbackGeneration { selectedEngine?.stop() }
         } catch {
-            guard !isTerminated, !Task.isCancelled else { engine?.stop(); return }
+            guard !isTerminated, !Task.isCancelled, generation == playbackGeneration else {
+                selectedEngine?.stop()
+                return
+            }
+            if let selectedEngine, engine !== selectedEngine {
+                selectedEngine.stop()
+                return
+            }
             if source.httpHeaders.isEmpty && ["mp4", "m4v", "mov", "hls"].contains(source.container.lowercased()) {
                 let fallback = NativeStreamPlaybackEngine()
                 engine = fallback
@@ -1968,15 +1992,20 @@ final class PlaybackViewModel {
                 fallback.videoGravity = currentGravity
                 if currentSpeed != 1.0 { fallback.playbackSpeed = currentSpeed }
                 fallback.onDiagnosticsChanged = { [weak self] updated in
-                    self?.apply(updated, audioOnly: fallback.isAudioOnlyBackend)
+                    guard let self, !self.isTerminated, self.engine === fallback else { return }
+                    self.apply(updated, audioOnly: fallback.isAudioOnlyBackend)
                 }
                 do {
-                    try await fallback.load(source)
-                    guard !isTerminated, !Task.isCancelled else { fallback.stop(); return }
+                    try await fallback.load(source, startPosition: resumeSeconds)
+                    guard !isTerminated, !Task.isCancelled, generation == playbackGeneration,
+                          engine === fallback else { fallback.stop(); return }
+                    beginProgressReporting(resumeSeconds: pendingUserSeek ?? resumeSeconds)
                     if wantsToPlay { fallback.play(); didStartTransport = true }
                     return
                 }
                 catch { /* Report below without revealing a stream URL. */ }
+                guard !isTerminated, !Task.isCancelled, generation == playbackGeneration,
+                      engine === fallback else { fallback.stop(); return }
             }
             let nsError = error as NSError
             let safeError = diagnostics.lastError ?? "Playback failed (\(nsError.domain), code \(nsError.code))."
@@ -1989,11 +2018,18 @@ final class PlaybackViewModel {
     func togglePlayPause() {
         wantsToPlay.toggle()
         if wantsToPlay { engine?.play() } else { engine?.pause() }
+        progressSession?.observe(positionSeconds: diagnostics.currentTime,
+                                 isPaused: !wantsToPlay, now: Date().timeIntervalSinceReferenceDate)
     }
 
     func seek(to seconds: TimeInterval) async {
         lastSkipTarget = nil
-        await engine?.seek(to: seconds)
+        guard let selected = engine else { return }
+        let generation = playbackGeneration
+        pendingUserSeek = seconds
+        await selected.seek(to: seconds)
+        guard !isTerminated, generation == playbackGeneration, engine === selected else { return }
+        progressSession?.seek(to: seconds)
     }
 
     func skip(by seconds: TimeInterval) async {
@@ -2004,11 +2040,19 @@ final class PlaybackViewModel {
         let target = PlayerGestureMath.seekTarget(from: base, by: seconds, duration: diagnostics.duration)
         lastSkipTarget = target
         lastSkipAt = now
+        let generation = playbackGeneration
+        pendingUserSeek = target
         await engine.seek(to: target)
+        guard !isTerminated, generation == playbackGeneration, self.engine === engine else { return }
+        progressSession?.seek(to: target)
     }
 
     func retry() async {
+        playbackGeneration += 1
         engine?.onDiagnosticsChanged = nil
+        progressSession?.stop(positionSeconds: diagnostics.currentTime)
+        progressSession = nil
+        pendingUserSeek = nil
         engine?.stop()
         engine = nil
         isTerminated = false
@@ -2023,7 +2067,10 @@ final class PlaybackViewModel {
 
     func stop() {
         isTerminated = true
+        playbackGeneration += 1
         engine?.onDiagnosticsChanged = nil
+        progressSession?.stop(positionSeconds: diagnostics.currentTime)
+        progressSession = nil
         engine?.stop()
         engine = nil
         lastSkipTarget = nil
@@ -2034,6 +2081,16 @@ final class PlaybackViewModel {
 
     private func apply(_ updated: PlayerDiagnostics, audioOnly: Bool) {
         diagnostics = updated
+        switch updated.state {
+        case .playing, .paused:
+            progressSession?.observe(positionSeconds: updated.currentTime,
+                                     isPaused: updated.state == .paused,
+                                     now: Date().timeIntervalSinceReferenceDate)
+        case .stopped:
+            progressSession?.stop(positionSeconds: updated.currentTime, completed: true,
+                                  durationSeconds: updated.duration)
+        default: break
+        }
         switch updated.state {
         case .ready, .playing, .paused: hasPlayed = true
         default: break
@@ -2056,6 +2113,19 @@ final class PlaybackViewModel {
         showSpinner = PlaybackLoadingPolicy.showSpinner(
             isBuffering: updated.isBuffering, elapsed: elapsed,
             currentTime: updated.currentTime, audioOnlyBackend: audioOnly)
+    }
+
+    func checkpointProgress() {
+        progressSession?.checkpoint(positionSeconds: diagnostics.currentTime,
+                                    isPaused: diagnostics.state == .paused)
+    }
+
+    private func beginProgressReporting(resumeSeconds: Double?) {
+        guard let transport = source.reporting,
+              mediaItem?.kind == .movie || mediaItem?.kind == .episode else { return }
+        let progress = PlaybackProgressSession(transport: transport, queue: reportQueue)
+        progressSession = progress
+        progress.start(resumeSeconds: resumeSeconds, isPaused: !wantsToPlay)
     }
 }
 

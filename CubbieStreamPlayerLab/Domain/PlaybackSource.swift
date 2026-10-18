@@ -1,5 +1,15 @@
 import Foundation
 
+enum PlaybackReportEvent: Equatable, Sendable {
+    case start(positionTicks: Int64?, isPaused: Bool)
+    case progress(positionTicks: Int64, isPaused: Bool)
+    case stop(positionTicks: Int64?)
+}
+
+protocol PlaybackReportTransport: Sendable {
+    func send(_ event: PlaybackReportEvent) async throws
+}
+
 enum PlaybackMode: String {
     case directPlay = "Direct play"
     case directStream = "Direct stream"
@@ -15,9 +25,11 @@ struct PlaybackSource {
     let audioCodec: String
     let resolution: String
     let isLive: Bool
+    let reporting: (any PlaybackReportTransport)?
 
     init(url: URL, httpHeaders: [String: String], mode: PlaybackMode, container: String,
-         videoCodec: String, audioCodec: String, resolution: String, isLive: Bool = false) {
+         videoCodec: String, audioCodec: String, resolution: String, isLive: Bool = false,
+         reporting: (any PlaybackReportTransport)? = nil) {
         self.url = url
         self.httpHeaders = httpHeaders
         self.mode = mode
@@ -26,6 +38,7 @@ struct PlaybackSource {
         self.audioCodec = audioCodec
         self.resolution = resolution
         self.isLive = isLive
+        self.reporting = reporting
     }
 
     static func live(url: URL) -> PlaybackSource {

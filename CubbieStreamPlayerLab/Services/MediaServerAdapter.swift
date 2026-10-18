@@ -38,7 +38,7 @@ struct MediaServerProviderIDPage {
 /// These are operations the current Silo integration actually implements.
 enum MediaServerOperation: Hashable {
     case passwordAuthentication, savedSession, libraries, pagination, metadata
-    case artwork, playbackSources, favorites, resumePositions, nextUp, providerIDs
+    case artwork, playbackSources, playbackProgressReporting, favorites, resumePositions, nextUp, providerIDs
 }
 
 enum MediaServerError: LocalizedError {

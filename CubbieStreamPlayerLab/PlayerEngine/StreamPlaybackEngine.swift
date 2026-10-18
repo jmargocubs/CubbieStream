@@ -11,7 +11,7 @@ protocol StreamPlaybackEngine: AnyObject {
     var diagnostics: PlayerDiagnostics { get }
     var volume: Float { get set }
     var onDiagnosticsChanged: ((PlayerDiagnostics) -> Void)? { get set }
-    func load(_ source: PlaybackSource) async throws
+    func load(_ source: PlaybackSource, startPosition: TimeInterval?) async throws
     func play()
     func pause()
     func seek(to seconds: TimeInterval) async
@@ -217,10 +217,11 @@ final class AetherPlaybackEngine: StreamPlaybackEngine {
         }.store(in: &subscriptions)
     }
 
-    func load(_ source: PlaybackSource) async throws {
+    func load(_ source: PlaybackSource, startPosition: TimeInterval? = nil) async throws {
         diagnostics.state = .loading
         publish()
-        try await player.load(url: source.url, options: .init(httpHeaders: source.httpHeaders))
+        try await player.load(url: source.url, startPosition: startPosition,
+                              options: .init(httpHeaders: source.httpHeaders))
     }
 
     func play() { player.play() }
@@ -277,12 +278,13 @@ final class NativeStreamPlaybackEngine: StreamPlaybackEngine {
     var streamBitrate: Int64 { 0 }
     var droppedFrames: Int? { nil }
 
-    func load(_ source: PlaybackSource) async throws {
+    func load(_ source: PlaybackSource, startPosition: TimeInterval? = nil) async throws {
         guard source.httpHeaders.isEmpty else {
             throw JellyfinAPIError.invalidPlayback("Native fallback cannot safely authenticate this stream.")
         }
         try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         engine.load(url: source.url)
+        if let startPosition { engine.seek(to: startPosition) }
     }
     func play() { engine.play() }
     func pause() { engine.pause() }

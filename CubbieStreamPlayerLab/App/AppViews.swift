@@ -968,17 +968,14 @@ struct FullScreenPlaybackView: View {
         }
     }
 
-    /// The branded splash for initial load and the compact indicator for
+    /// The black first-frame loader and the compact indicator for
     /// mid-playback rebuffering, both from `PlaybackViewModel.loadingPresentation`.
     @ViewBuilder
     private var cinematicLoadingSurface: some View {
         Group {
             switch model.loadingPresentation {
             case .splash:
-                CinematicLoadingOverlay(
-                    style: .splash,
-                    item: model.mediaItem ?? playback.currentItem,
-                    service: service)
+                CinematicLoadingOverlay(style: .splash)
                     .transition(.opacity)
             case .compact:
                 // Top-center, so the buffering badge never covers the centered transport.
@@ -990,7 +987,7 @@ struct FullScreenPlaybackView: View {
                 EmptyView()
             }
         }
-        .animation(.easeInOut(duration: 0.45), value: model.loadingPresentation)
+        .animation(.easeOut(duration: 0.25), value: model.loadingPresentation)
     }
 
     private var currentPlayerItem: MediaItem? {

@@ -133,6 +133,15 @@ struct PlaybackSurfaceTests {
             engineState: .loading, isBuffering: true, elapsed: 0, currentTime: 0, audioOnlyBackend: false,
             hasPlayed: false) == .splash, "A new session still gets the splash until its first frame")
 
+        // The initial loader hints at a slow start well before the stalled-video cutoff
+        // and never before a normal start could finish.
+        precondition(PlaybackLoadingPolicy.slowStartThreshold >= 8)
+        precondition(PlaybackLoadingPolicy.slowStartThreshold <= 20)
+        // A failed stream drops the loader so the error surface is visible, not black.
+        precondition(PlaybackLoadingPolicy.presentation(
+            engineState: .failed("x"), isBuffering: true, elapsed: 3, currentTime: 0, audioOnlyBackend: false,
+            hasPlayed: false) == .none)
+
         print("Playback surface tests passed")
     }
 }

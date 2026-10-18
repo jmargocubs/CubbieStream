@@ -29,6 +29,8 @@ enum VideoSurfacePolicy {
 
 enum PlaybackLoadingPolicy {
     static let stalledVideoThreshold: TimeInterval = 8
+    /// A first frame that has not arrived after this long adds a "Still loading" hint.
+    static let slowStartThreshold: TimeInterval = 12
 
     /// How the cinematic loading surface presents itself while playback prepares.
     /// `splash` is the branded full-cover overlay shown from the moment a screen is

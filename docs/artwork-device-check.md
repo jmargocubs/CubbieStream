@@ -45,6 +45,24 @@ them. Copy Diagnostics includes that buffer under `--- flash`.
   actually used (`asset:kind:wWIDTH`). `prefetch` is how many neighbor
   prefetches were running.
 
+## Detail hero events
+
+Opening a movie or series logs the hero's path (`has=` lists the image types the
+item exposes: `primary`, `thumb`, `backdrop`, or `none`):
+
+- `hero-start` records whether a backdrop and a poster URL exist.
+- `hero-wait stage=backdrop` is a backdrop that was not decoded yet. `raw=` shows
+  `hit`, `inflight`, or `miss`. A `hero-wait` with no later `hero-success` and
+  a matching `hero-cancelled` means the screen closed first (slow download).
+- `hero-fallback to=poster after=no-backdrop|backdrop-failed` starts the poster.
+  The matching `http` or `transport-failed` line tells whether the backdrop
+  request failed or the item had none.
+- `hero-success source=cache|download stage=backdrop|poster ms=` is a painted hero.
+- `hero-missing reason=no-urls|backdrop-failed-no-poster|poster-failed` is a hero
+  that stayed blank with a placeholder icon.
+
+`display-missing` on a card now includes `has=` as well.
+
 ## Xcode Debug + Mac Console (optional)
 
 1. Open macOS Console, select the connected iPhone, and filter for subsystem

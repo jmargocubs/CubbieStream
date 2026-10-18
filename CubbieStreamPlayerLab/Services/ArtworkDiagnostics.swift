@@ -42,6 +42,12 @@ enum ArtworkDiagnostics {
         return parts[index + 1].lowercased()
     }
 
+    /// Image types the item exposes, e.g. `primary,backdrop`, or `none`.
+    static func availableArt(primary: Bool, thumb: Bool, backdrop: Bool) -> String {
+        let types = [primary ? "primary" : nil, thumb ? "thumb" : nil, backdrop ? "backdrop" : nil].compactMap { $0 }
+        return types.isEmpty ? "none" : types.joined(separator: ",")
+    }
+
     static func milliseconds(since start: TimeInterval) -> Int {
         Int((ProcessInfo.processInfo.systemUptime - start) * 1_000)
     }

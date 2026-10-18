@@ -124,10 +124,13 @@ enum FeaturedAutoAdvance {
 /// a video frame is never used as artwork.
 enum ArtworkPriority {
     /// URL chain for a widescreen (~16:9) surface: backdrop, then thumb,
-    /// then the primary poster, then a wide denormalized parent image when the
-    /// server exposes one. Empty when nothing was provided at all.
+    /// then the primary image. An episode's Primary is its own wide still, and
+    /// a poster is cropped by `scaledToFill`, so either beats a dark card.
+    /// Empty only when the item has no image of any kind.
     static func wideURLs(_ item: MediaItem) -> [URL] {
-        [item.backdropURL, item.thumbURL].compactMap { $0 }
+        var seen = Set<URL>()
+        return [item.backdropURL, item.thumbURL, item.imageURL].compactMap { $0 }
+            .filter { seen.insert($0).inserted }
     }
 
     /// URL chain for a portrait (poster) surface: primary poster first, then

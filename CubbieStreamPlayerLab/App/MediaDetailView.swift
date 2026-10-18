@@ -338,27 +338,82 @@ private struct HeroArtworkView: View {
             .clipped()
         }
         .task(id: request) {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+            let startedAt = ProcessInfo.processInfo.systemUptime
+            logHero("hero-start", "backdrop=\(request.backdrop == nil ? "none" : "yes") poster=\(request.poster == nil ? "none" : "yes")")
+#endif
             if let backdropKey = request.backdrop {
                 if let cached = ArtworkDecoding.cachedImage(for: backdropKey) {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                    logHero("hero-success", "source=cache stage=backdrop \(heroDetail(backdropKey)) ms=0")
+#endif
                     image = cached; loadedKey = backdropKey
                     return
                 }
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                logHero("hero-wait", "stage=backdrop \(heroDetail(backdropKey)) raw=\(service.artworkAvailability(for: backdropKey.url))")
+#endif
                 if let backdrop = await ArtworkDecoding.image(for: backdropKey, service: service),
                    !Task.isCancelled {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                    logHero("hero-success", "source=download stage=backdrop \(heroDetail(backdropKey)) ms=\(ArtworkDiagnostics.milliseconds(since: startedAt))")
+#endif
                     image = backdrop; loadedKey = backdropKey
                     return
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                    logHero("hero-cancelled", "stage=backdrop \(heroDetail(backdropKey)) ms=\(ArtworkDiagnostics.milliseconds(since: startedAt))")
+#endif
+                    return
+                }
             }
-            guard let posterKey = request.poster, posterKey != request.backdrop else { return }
+            guard let posterKey = request.poster, posterKey != request.backdrop else {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                logHero("hero-missing", "reason=\(request.backdrop == nil ? "no-urls" : "backdrop-failed-no-poster") ms=\(ArtworkDiagnostics.milliseconds(since: startedAt))")
+#endif
+                return
+            }
             if let cached = ArtworkDecoding.cachedImage(for: posterKey) {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                logHero("hero-success", "source=cache stage=poster after=\(request.backdrop == nil ? "no-backdrop" : "backdrop-failed") \(heroDetail(posterKey)) ms=\(ArtworkDiagnostics.milliseconds(since: startedAt))")
+#endif
                 image = cached; loadedKey = posterKey
                 return
             }
-            guard let poster = await ArtworkDecoding.image(for: posterKey, service: service),
-                  !Task.isCancelled else { return }
+#if DEBUG || ARTWORK_DIAGNOSTICS
+            logHero("hero-fallback", "to=poster after=\(request.backdrop == nil ? "no-backdrop" : "backdrop-failed") \(heroDetail(posterKey)) raw=\(service.artworkAvailability(for: posterKey.url)) ms=\(ArtworkDiagnostics.milliseconds(since: startedAt))")
+#endif
+            let poster = await ArtworkDecoding.image(for: posterKey, service: service)
+            guard !Task.isCancelled else {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                logHero("hero-cancelled", "stage=poster \(heroDetail(posterKey)) ms=\(ArtworkDiagnostics.milliseconds(since: startedAt))")
+#endif
+                return
+            }
+            guard let poster else {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                logHero("hero-missing", "reason=poster-failed \(heroDetail(posterKey)) ms=\(ArtworkDiagnostics.milliseconds(since: startedAt))")
+#endif
+                return
+            }
+#if DEBUG || ARTWORK_DIAGNOSTICS
+            logHero("hero-success", "source=download stage=poster after=\(request.backdrop == nil ? "no-backdrop" : "backdrop-failed") \(heroDetail(posterKey)) ms=\(ArtworkDiagnostics.milliseconds(since: startedAt))")
+#endif
             image = poster
             loadedKey = posterKey
         }
     }
+
+#if DEBUG || ARTWORK_DIAGNOSTICS
+    private func logHero(_ event: String, _ detail: String) {
+        let has = ArtworkDiagnostics.availableArt(primary: item.imageURL != nil, thumb: item.thumbURL != nil,
+                                                  backdrop: item.backdropURL != nil)
+        ArtworkDiagnostics.record("\(event) media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) has=\(has) \(detail)")
+    }
+
+    private func heroDetail(_ key: ArtworkRequestKey) -> String {
+        "asset=\(ArtworkDiagnostics.asset(key.url)) art=\(ArtworkDiagnostics.kind(key.url)) width=\(key.pixelWidth)"
+    }
+#endif
 }

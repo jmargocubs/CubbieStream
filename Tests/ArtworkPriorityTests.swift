@@ -15,12 +15,18 @@ struct ArtworkPriorityTests {
                                    accent: "orange", seriesName: "Series", seriesID: "s")
         let nothingWide = MediaItem(id: "m3", title: "Title", subtitle: "sub", kind: .movie,
                                     imageURL: poster, accent: "purple")
+        let stillOnly = MediaItem(id: "m5", title: "Title", subtitle: "sub", kind: .episode,
+                                  imageURL: poster, accent: "orange", seriesName: "Series", seriesID: "s")
+        let duplicate = MediaItem(id: "m6", title: "Title", subtitle: "sub", kind: .episode,
+                                  imageURL: poster, backdropURL: poster, thumbURL: poster, accent: "orange")
         let bare = MediaItem(id: "m4", title: "Title", subtitle: "sub", kind: .series, imageURL: nil, accent: "orange")
 
         // Wide surfaces prefer the genuinely wide sources in priority order.
-        precondition(ArtworkPriority.wideURLs(withBackdrop) == [backdrop, thumb])
-        precondition(ArtworkPriority.wideURLs(noBackdrop) == [thumb])
-        precondition(ArtworkPriority.wideURLs(nothingWide).isEmpty)
+        precondition(ArtworkPriority.wideURLs(withBackdrop) == [backdrop, thumb, poster])
+        precondition(ArtworkPriority.wideURLs(noBackdrop) == [thumb, poster])
+        precondition(ArtworkPriority.wideURLs(nothingWide) == [poster])
+        precondition(ArtworkPriority.wideURLs(stillOnly) == [poster])
+        precondition(ArtworkPriority.wideURLs(duplicate) == [poster])
         precondition(ArtworkPriority.wideURLs(bare).isEmpty)
 
         // Portrait cards lead with the poster, never a poster-less gap.
@@ -30,7 +36,7 @@ struct ArtworkPriorityTests {
         // Preferred picks exactly the first available of the chosen shape.
         precondition(ArtworkPriority.preferred(wide: true, for: withBackdrop) == backdrop)
         precondition(ArtworkPriority.preferred(wide: true, for: noBackdrop) == thumb)
-        precondition(ArtworkPriority.preferred(wide: true, for: nothingWide) == nil)
+        precondition(ArtworkPriority.preferred(wide: true, for: nothingWide) == poster)
         precondition(ArtworkPriority.preferred(wide: false, for: withBackdrop) == poster)
         precondition(ArtworkPriority.preferred(wide: false, for: bare) == nil)
 

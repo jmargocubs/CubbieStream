@@ -666,7 +666,7 @@ struct ArtworkView: View {
             }
             guard !requests.isEmpty else {
 #if DEBUG || ARTWORK_DIAGNOSTICS
-                ArtworkDiagnostics.record("display-missing media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) wide=\(wide)")
+                ArtworkDiagnostics.record("display-missing media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) wide=\(wide) has=\(ArtworkDiagnostics.availableArt(primary: item.imageURL != nil, thumb: item.thumbURL != nil, backdrop: item.backdropURL != nil))")
 #endif
                 failedIdentity = identity
                 return

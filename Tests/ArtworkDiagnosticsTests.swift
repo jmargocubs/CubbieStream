@@ -17,6 +17,8 @@ struct ArtworkDiagnosticsTests {
         precondition(ArtworkDiagnostics.kind(url) == "backdrop")
         precondition(ArtworkDiagnostics.media("02c10305-b6e1-0400-0000-000000000000") == "02c10305")
         precondition(ArtworkDiagnostics.media("short") == "short")
+        precondition(ArtworkDiagnostics.availableArt(primary: true, thumb: false, backdrop: true) == "primary,backdrop")
+        precondition(ArtworkDiagnostics.availableArt(primary: false, thumb: false, backdrop: false) == "none")
 
         ArtworkDiagnostics.record("display-wait media=02c10305 art=backdrop width=1200 surface=featured")
         ArtworkDiagnostics.record("http asset=\(ArtworkDiagnostics.asset(url)) kind=backdrop status=200 bytes=12 expectedBytes=12 ms=5 noStore=false noCache=false private=true maxAge=10 hasETag=false")

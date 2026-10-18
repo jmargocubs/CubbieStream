@@ -1,0 +1,6 @@
+interface:
+  display_name: "Kyro debug"
+  short_description: "Explicit-only Kyro debugging"
+  default_prompt: "Use $kyro-debug to narrow this Kyro bug."
+policy:
+  allow_implicit_invocation: true

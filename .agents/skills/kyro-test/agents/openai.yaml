@@ -1,0 +1,6 @@
+interface:
+  display_name: "Kyro tests"
+  short_description: "Explicit-only Kyro test checks"
+  default_prompt: "Use $kyro-test to run the focused check for this change."
+policy:
+  allow_implicit_invocation: true

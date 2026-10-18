@@ -1,0 +1,6 @@
+interface:
+  display_name: "Kyro SwiftUI"
+  short_description: "Explicit-only Kyro SwiftUI edits"
+  default_prompt: "Use $kyro-swiftui for this SwiftUI change."
+policy:
+  allow_implicit_invocation: true

@@ -21,6 +21,17 @@
 - Keep complex playback behavior, AetherEngine lifecycle, concurrency, authentication decisions, shared architecture, integration, and final review under parent ownership. Delegate only isolated analysis unless the user explicitly approves more.
 - Separate latency gains from token or credit savings: parallel children may finish sooner while using more total inference. Do not spawn children just to meet a routing rule.
 
+## Risk-based code review
+
+- Optimize for minimum total model usage without compromising correctness. Every coding agent must inspect its final diff, run relevant available checks, and verify the exact files being committed.
+- Low risk: documentation, isolated tests, and straightforward UI changes may be committed and pushed by the implementing agent after successful verification.
+- Medium risk: playback UI, gestures, media controls, and provider-specific changes should receive a bounded independent review when the change is nontrivial or automated verification is incomplete. Prefer the cheapest capable reviewer.
+- High risk: authentication, credentials, Keychain migration, playback-session concurrency, persistent data migrations, security boundaries, and major architectural changes require independent review by a sufficiently capable model before committing or pushing.
+- The reviewer must inspect only the relevant diff and surrounding contracts, identify actionable defects, and avoid repeating the implementation investigation.
+- Reviewers may recommend changes but must not modify code unless explicitly assigned.
+- If a required review cannot be completed, stop before committing or pushing and report the blocker.
+- Do not require a premium-model review solely because the implementing agent is a free or inexpensive model. Review based on change risk, not model identity.
+
 ## Automatic skill routing
 
 - For a SwiftUI, layout, view-state, or animation task, select and load only `.agents/skills/kyro-swiftui/SKILL.md` before acting.

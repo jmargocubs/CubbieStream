@@ -7,6 +7,7 @@ import UIKit
 @Observable
 final class LibraryService {
     private static let migrationLog = Logger(subsystem: "com.cubbiestream.app", category: "ConnectionMigration")
+    private static let trendingLog = Logger(subsystem: "com.cubbiestream.app", category: "TrendingPerformance")
     var serverURL = URL(string: "https://jellyfin.jmargocubs.us")!
     private(set) var serverInfo: MediaServerInfo?
     private(set) var libraries: [MediaLibrary] = []
@@ -400,7 +401,6 @@ final class LibraryService {
         defer { isLoading = false }
         resetTrendingAvailability()
         await loadLibraries(generation: sessionGeneration)
-        resetTrendingAvailability()
     }
 
     private func loadLibraries(generation: Int) async {
@@ -613,7 +613,10 @@ final class LibraryService {
         }
         guard scope == artworkScope, generation == trendingGeneration else { return .pending }
         let result: TrendingAvailability
-        switch TrendingMatch.resolve(tmdbID: title.tmdbID, in: catalog.index, complete: catalog.complete) {
+        let matchStarted = DispatchTime.now().uptimeNanoseconds
+        let match = TrendingMatch.resolve(tmdbID: title.tmdbID, in: catalog.index, complete: catalog.complete)
+        Self.trendingLog.info("match_resolution kind=\(title.kind.rawValue, privacy: .public) complete=\(catalog.complete, privacy: .public) ms=\(Self.elapsedMilliseconds(since: matchStarted), privacy: .public)")
+        switch match {
         case .notFound: result = .unavailable
         case .unconfirmed: result = .failed
         case .ambiguous: result = .ambiguous
@@ -632,18 +635,22 @@ final class LibraryService {
         return result
     }
 
-    /// Checks trending series ahead of a tap so opening one needs no loading step and no screen swap.
-    /// It uses the same session-scoped, exact-ID check as the details screen and shares its catalog
-    /// read, so the cost is one series catalog read plus one item read per match, cached for an hour.
-    /// It stops at the first failure rather than hammering a server that is not answering.
+    /// Checks both trending rows ahead of a tap, with a small cap on confirmed-item requests.
     func warmTrendingAvailability(for titles: [TrendingTitle]) async {
-        for title in titles where title.kind == .tv {
-            if Task.isCancelled { return }
-            let result = await trendingAvailability(for: title)
-            if result == .failed || result == .pending { return }
-            // Only a completely read catalog is cached. If it is not (a library past the page bound),
-            // stop rather than re-read every page for each remaining title.
-            if trendingCache.index(scope: artworkScope, kind: title.kind) == nil { return }
+        let pending = titles.filter { $0.isValid && ( $0.kind == .tv || $0.kind == .movie ) }
+        await withTaskGroup(of: Void.self) { group in
+            var next = 0
+            for _ in 0..<min(3, pending.count) {
+                let title = pending[next]; next += 1
+                group.addTask { _ = await self.trendingAvailability(for: title) }
+            }
+            while await group.next() != nil {
+                guard !Task.isCancelled else { group.cancelAll(); return }
+                if next < pending.count {
+                    let title = pending[next]; next += 1
+                    group.addTask { _ = await self.trendingAvailability(for: title) }
+                }
+            }
         }
     }
 
@@ -655,7 +662,7 @@ final class LibraryService {
     }
 
     private func catalogIndex(for kind: TrendingKind, scope: String, context: MediaServerSession) async -> CatalogIndex? {
-        if let cached = trendingCache.index(scope: scope, kind: kind) { return (cached, true) }
+        if let cached = trendingCache.index(scope: scope, kind: kind) { return cached }
         let key = "\(scope)|\(kind.rawValue)"
         if let running = catalogIndexTasks[key] { return await running.task.value }
         let adapter = adapter
@@ -676,23 +683,34 @@ final class LibraryService {
         return await task.value
     }
 
-    /// Reads the whole catalog of one kind (bounded to 20 pages of 500). A failed or cancelled read
-    /// returns nil rather than a partial index; hitting the page bound returns `complete: false`.
+    /// Reads up to 20 pages of 500, preserving any partial index after an incomplete read.
     nonisolated private static func readCatalog(adapter: any MediaServerAdapter, context: MediaServerSession,
                                                 kind: MediaKind) async -> CatalogIndex? {
         var index = LibraryProviderIndex()
         let pageSize = 500, maxPages = 20
         var start = 0
+        let loadStarted = DispatchTime.now().uptimeNanoseconds
+        var complete = false
         for _ in 0..<maxPages {
-            if Task.isCancelled { return nil }
+            if Task.isCancelled { break }
+            let pageStarted = DispatchTime.now().uptimeNanoseconds
             guard let page = try? await adapter.providerIDPage(session: context, kind: kind,
                                                                 startIndex: start, limit: pageSize)
-            else { return nil }
+            else { break }
+            Self.trendingLog.info("catalog_load_page kind=\(kind.rawValue, privacy: .public) ms=\(elapsedMilliseconds(since: pageStarted), privacy: .public)")
+            let buildStarted = DispatchTime.now().uptimeNanoseconds
             for item in page.items { index.add(itemID: item.itemID, providerIDs: item.ids) }
+            Self.trendingLog.info("catalog_index_build kind=\(kind.rawValue, privacy: .public) items=\(page.items.count, privacy: .public) ms=\(elapsedMilliseconds(since: buildStarted), privacy: .public)")
             start += page.items.count
-            if page.items.isEmpty || start >= page.totalCount { return (index, true) }
+            if page.items.isEmpty || start >= page.totalCount { complete = true; break }
         }
-        return (index, false)
+        guard !Task.isCancelled else { return nil }
+        Self.trendingLog.info("catalog_load_total kind=\(kind.rawValue, privacy: .public) pages_items=\(start, privacy: .public) complete=\(complete, privacy: .public) ms=\(elapsedMilliseconds(since: loadStarted), privacy: .public)")
+        return (index, complete)
+    }
+
+    nonisolated private static func elapsedMilliseconds(since start: UInt64) -> Int {
+        Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
     }
 
     /// The full library item for a matched ID, in the shape the detail page expects.

@@ -39,11 +39,13 @@ struct TrendingTitle: Identifiable, Hashable, Codable {
 /// What Home can open. Library rows carry a real server item; trending rows carry TMDB identity.
 enum HomeSelection: Hashable {
     case library(MediaItem)
+    /// A trending series confirmed on one exact server/account session.
+    case confirmedSeries(MediaItem, scope: String)
     case trending(TrendingTitle)
 
     var isValid: Bool {
         switch self {
-        case .library(let item): !item.id.isEmpty && !item.title.isEmpty
+        case .library(let item), .confirmedSeries(let item, _): !item.id.isEmpty && !item.title.isEmpty
         case .trending(let title): title.isValid
         }
     }
@@ -55,6 +57,13 @@ enum HomeNavigation {
     static func select(_ new: HomeSelection, current: HomeSelection?) -> HomeSelection? {
         if let current { return current }
         return new.isValid ? new : nil
+    }
+
+    static func confirmedSeries(for title: TrendingTitle, availability: TrendingAvailability,
+                                currentScope: String) -> HomeSelection? {
+        guard case .library(let item) = TrendingPresentation.resolve(
+            kind: title.kind, availability: availability, currentScope: currentScope) else { return nil }
+        return .confirmedSeries(item, scope: currentScope)
     }
 }
 
@@ -127,21 +136,21 @@ enum TrendingMatch: Equatable {
         let ids = index.tmdbItemIDs(tmdbID)
         switch ids.count {
         case 0: return complete ? .notFound : .unconfirmed
-        case 1: return .match(itemID: ids[0])
+        case 1: return complete ? .match(itemID: ids[0]) : .unconfirmed
         default: return .ambiguous
         }
     }
 }
 
-/// Availability and catalog-index caches, both keyed by session scope so one server's answers
-/// can never be read for another. Only complete indexes are kept; a partial read is never reused.
+/// Availability and catalog-index caches, both keyed by session scope and media kind.
 struct TrendingAvailabilityCache {
     static let indexLifetime: TimeInterval = 60 * 60
+    static let partialIndexLifetime: TimeInterval = 20
     static let foundLifetime: TimeInterval = 60 * 60
     static let missingLifetime: TimeInterval = 5 * 60
 
     struct Entry { let value: TrendingAvailability; let at: Date }
-    struct IndexEntry { let index: LibraryProviderIndex; let at: Date }
+    struct IndexEntry { let index: LibraryProviderIndex; let complete: Bool; let at: Date }
 
     private var answers: [String: Entry] = [:]
     private var indexes: [String: IndexEntry] = [:]
@@ -164,17 +173,16 @@ struct TrendingAvailabilityCache {
         }
     }
 
-    func index(scope: String, kind: TrendingKind, now: Date = Date()) -> LibraryProviderIndex? {
+    func index(scope: String, kind: TrendingKind, now: Date = Date()) -> (index: LibraryProviderIndex, complete: Bool)? {
         guard let entry = indexes[Self.indexKey(scope: scope, kind: kind)] else { return nil }
         let age = now.timeIntervalSince(entry.at)
-        return age >= 0 && age < Self.indexLifetime ? entry.index : nil
+        let lifetime = entry.complete ? Self.indexLifetime : Self.partialIndexLifetime
+        return age >= 0 && age < lifetime ? (entry.index, entry.complete) : nil
     }
 
-    /// A partial index is refused: reusing it would turn every later lookup into a false "missing".
     mutating func store(index: LibraryProviderIndex, complete: Bool, scope: String, kind: TrendingKind,
                         now: Date = Date()) {
-        guard complete else { return }
-        indexes[Self.indexKey(scope: scope, kind: kind)] = IndexEntry(index: index, at: now)
+        indexes[Self.indexKey(scope: scope, kind: kind)] = IndexEntry(index: index, complete: complete, at: now)
     }
 
     mutating func removeAll() {

@@ -4,6 +4,7 @@ import UIKit
 struct MediaDetailView: View {
     let item: MediaItem
     let service: LibraryService
+    var requiredSessionScope: String? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(PlaybackCoordinator.self) private var playback
@@ -281,6 +282,7 @@ struct MediaDetailView: View {
     }
 
     @MainActor private func startPlayback(_ playableItem: MediaItem) async {
+        guard requiredSessionScope == nil || requiredSessionScope == service.artworkScope else { return }
         if playback.isCurrent(itemID: playableItem.id) {
             playback.expand()
             return
@@ -290,6 +292,7 @@ struct MediaDetailView: View {
         defer { isPreparingPlayback = false }
         do {
             let source = try await service.playbackSource(for: playableItem)
+            guard requiredSessionScope == nil || requiredSessionScope == service.artworkScope else { return }
             playback.start(source: source, itemID: playableItem.id, title: playableItem.title, item: playableItem)
         }
         catch { detailError = error.localizedDescription }

@@ -77,6 +77,16 @@ struct TrendingTests {
         precondition(HomeNavigation.select(.trending(title(.movie, 0)), current: nil) == nil)
         precondition(HomeNavigation.select(.library(MediaItem(id: "", title: "X", subtitle: "", kind: .movie,
                                                                imageURL: nil, accent: "purple")), current: nil) == nil)
+        let show = MediaItem(id: "series-2", title: "Show", subtitle: "", kind: .series,
+                             imageURL: nil, accent: "purple")
+        let confirmed = TrendingAvailability.available(ConfirmedLibraryTitle(item: show, scope: "session-A"))
+        precondition(HomeNavigation.confirmedSeries(for: title(.tv, 2), availability: confirmed,
+                                                    currentScope: "session-A") == .confirmedSeries(show, scope: "session-A"))
+        precondition(HomeNavigation.confirmedSeries(for: title(.tv, 2), availability: confirmed,
+                                                    currentScope: "session-B") == nil,
+                     "A session switch cannot route into the prior server's series")
+        precondition(HomeNavigation.select(.trending(title(.tv, 2)), current: nil) == .trending(title(.tv, 2)),
+                     "Unknown availability never delays the first tap")
         // Identity: a trending title and a library item with the "same" number are different selections.
         precondition(HomeSelection.trending(title(.movie, 1)) != library)
     }
@@ -279,8 +289,8 @@ struct TrendingTests {
         movies.add(itemID: "m-titleonly", providerIDs: ["Imdb": "tt555"])
 
         precondition(TrendingMatch.resolve(tmdbID: 100, in: movies, complete: true) == .match(itemID: "m-alpha"))
-        precondition(TrendingMatch.resolve(tmdbID: 200, in: movies, complete: false) == .match(itemID: "m-beta"),
-                     "An exact match stands even when the catalog was only partly read")
+        precondition(TrendingMatch.resolve(tmdbID: 200, in: movies, complete: false) == .unconfirmed,
+                     "A partial catalog cannot prove that an exact-ID match is unique")
         precondition(TrendingMatch.resolve(tmdbID: 300, in: movies, complete: true) == .ambiguous,
                      "Two library items with one TMDB ID are never guessed between")
         precondition(TrendingMatch.resolve(tmdbID: 999, in: movies, complete: true) == .notFound)
@@ -332,13 +342,26 @@ struct TrendingTests {
             precondition(cache.answer(scope: "A", title: title(.movie, 9), now: now) == nil, "\(unsettled) is always re-asked")
         }
 
-        // Indexes: complete only, per scope and kind, one hour.
+        // Complete and partial indexes are kept per scope and kind, one hour.
         var index = LibraryProviderIndex()
         index.add(itemID: "m1", providerIDs: ["Tmdb": "100"])
         cache.store(index: index, complete: false, scope: "A", kind: .movie, now: now)
-        precondition(cache.index(scope: "A", kind: .movie, now: now) == nil, "A partial index is never reused")
+        let partial = cache.index(scope: "A", kind: .movie, now: now)
+        precondition(partial?.complete == false && partial?.index.tmdbItemIDs(100) == ["m1"],
+                     "An incomplete index is cached with its explicit completeness flag")
+        precondition(TrendingMatch.resolve(tmdbID: 999, in: partial!.index,
+                                           complete: partial!.complete) == .unconfirmed,
+                     "A partial index never reports an absent title")
+        precondition(TrendingMatch.resolve(tmdbID: 100, in: partial!.index,
+                                           complete: partial!.complete) == .unconfirmed,
+                     "A partial index cannot confirm a match while duplicates may be unread")
+        precondition(cache.index(scope: "B", kind: .movie, now: now) == nil,
+                     "A partial index is isolated to its session")
+        precondition(cache.index(scope: "A", kind: .movie,
+                                 now: now.addingTimeInterval(TrendingAvailabilityCache.partialIndexLifetime + 1)) == nil,
+                     "Partial indexes expire quickly so a retry can recover from a transient page failure")
         cache.store(index: index, complete: true, scope: "A", kind: .movie, now: now)
-        precondition(cache.index(scope: "A", kind: .movie, now: now)?.tmdbItemIDs(100) == ["m1"])
+        precondition(cache.index(scope: "A", kind: .movie, now: now)?.index.tmdbItemIDs(100) == ["m1"])
         precondition(cache.index(scope: "B", kind: .movie, now: now) == nil)
         precondition(cache.index(scope: "A", kind: .tv, now: now) == nil)
         precondition(cache.index(scope: "A", kind: .movie, now: now.addingTimeInterval(3601)) == nil)

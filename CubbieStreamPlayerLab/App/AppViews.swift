@@ -133,12 +133,26 @@ struct HomeView: View {
 
     private var warmKey: String {
         "\(service.artworkScope)|\(service.isLoading)|\(service.trendingGeneration)|\(scenePhase == .active)|"
+            + trending.movies.map(\.id).joined(separator: ",") + "|"
             + trending.shows.map(\.id).joined(separator: ",")
     }
 
     private func select(_ new: HomeSelection) {
-        guard let next = HomeNavigation.select(new, current: selection) else { return }
-        if case .library(let item) = next { ArtworkPrefetch.warmHero(for: item, service: service) }
+        let destination: HomeSelection
+        if case .trending(let title) = new,
+           let known = service.knownTrendingAvailability(for: title),
+           let library = HomeNavigation.confirmedSeries(for: title, availability: known,
+                                                        currentScope: service.artworkScope) {
+            destination = library
+        } else {
+            destination = new
+        }
+        guard let next = HomeNavigation.select(destination, current: selection) else { return }
+        switch next {
+        case .library(let item), .confirmedSeries(let item, _):
+            ArtworkPrefetch.warmHero(for: item, service: service)
+        case .trending: break
+        }
         selection = next
     }
 
@@ -185,7 +199,17 @@ struct HomeView: View {
         .navigationDestination(item: $selection) { selected in
             switch selected {
             case .library(let item): MediaDetailView(item: item, service: service)
-            case .trending(let title): TrendingDetailView(title: title, service: service)
+            case .confirmedSeries(let item, let scope):
+                MediaDetailView(item: item, service: service, requiredSessionScope: scope)
+            case .trending(let title):
+                TrendingDetailView(title: title, service: service) { item in
+                    guard selection == .trending(title), item.kind == .series,
+                          let confirmed = service.knownTrendingAvailability(for: title),
+                          let destination = HomeNavigation.confirmedSeries(for: title, availability: confirmed,
+                                                                           currentScope: service.artworkScope) else { return }
+                    ArtworkPrefetch.warmHero(for: item, service: service)
+                    selection = destination
+                }
             }
         }
         // Trending is global, so it loads once per foreground; the model refreshes only when its
@@ -198,8 +222,8 @@ struct HomeView: View {
         // priority, so tapping one opens the series screen directly instead of swapping to it.
         .task(id: warmKey, priority: .utility) {
             guard service.isAuthenticated, !service.isLoading, scenePhase == .active,
-                  !trending.shows.isEmpty else { return }
-            await service.warmTrendingAvailability(for: trending.shows)
+                  (!trending.movies.isEmpty || !trending.shows.isEmpty) else { return }
+            await service.warmTrendingAvailability(for: trending.movies + trending.shows)
         }
     }
 

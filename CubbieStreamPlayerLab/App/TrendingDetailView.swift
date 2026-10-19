@@ -2,11 +2,11 @@ import SwiftUI
 
 /// Details for a title from a trending row. It opens at once from TMDB's own metadata; whether the
 /// title is on the active server is checked separately and never delays the page. A movie confirmed
-/// by exact TMDB ID gets Play here. A confirmed series is shown as the existing series/episode screen,
-/// swapped in place when the match lands, so there is no second step to open it.
+/// by exact TMDB ID gets Play here. A confirmed series asks Home to navigate to its library detail.
 struct TrendingDetailView: View {
     let title: TrendingTitle
     let service: LibraryService
+    let onConfirmedSeries: (MediaItem) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(PlaybackCoordinator.self) private var playback
@@ -17,9 +17,10 @@ struct TrendingDetailView: View {
     @State private var isPreparing = false
     @State private var playError: String?
 
-    init(title: TrendingTitle, service: LibraryService) {
+    init(title: TrendingTitle, service: LibraryService, onConfirmedSeries: @escaping (MediaItem) -> Void = { _ in }) {
         self.title = title
         self.service = service
+        self.onConfirmedSeries = onConfirmedSeries
         // A title already checked on this session opens directly in its final state, with no
         // loading frame. Otherwise it opens pending and the check runs after the page is on screen.
         let known = service.knownTrendingAvailability(for: title)
@@ -27,27 +28,10 @@ struct TrendingDetailView: View {
         _answeredScope = State(initialValue: known == nil ? nil : service.artworkScope)
     }
 
-    private var presentation: TrendingPresentation {
-        TrendingPresentation.resolve(kind: title.kind, availability: availability, currentScope: service.artworkScope)
-    }
-
     var body: some View {
-        let presentation = self.presentation
-        // A ZStack, not a Group: modifiers on a Group attach to each branch separately, which would
-        // restart the availability task and the animation every time the screen swaps.
-        ZStack {
-            switch presentation {
-            case .library(let item):
-                // The existing series screen for the confirmed library item, in place. Its own Back
-                // returns to Home. The match is session-scoped: if the session changes, this view
-                // falls back to TMDB details on the next render.
-                MediaDetailView(item: item, service: service)
-            case .trending:
-                trendingContent
-            }
-        }
-        // No transition on the swap: cross-fading two full-screen heroes is the flicker. A series
-        // checked ahead of the tap (see HomeView) never swaps at all.
+        trendingContent
+        // The trending destination remains stable while checking. Once a series is confirmed,
+        // Home replaces the navigation selection with the library item destination.
         // Reruns on a server or account switch (new scope), a library refresh, or a retry, and
         // cancels with the view. A confirmed match on this session stays on screen while it is
         // rechecked; only a definite answer or a new session replaces it.
@@ -62,7 +46,13 @@ struct TrendingDetailView: View {
             availability = TrendingPresentation.settle(current: availability, result: result,
                                                        currentScope: service.artworkScope)
             switch availability {
-            case .available, .unavailable: answeredScope = service.artworkScope
+            case .available:
+                answeredScope = service.artworkScope
+                if let destination = HomeNavigation.confirmedSeries(for: title, availability: availability,
+                                                                    currentScope: service.artworkScope) {
+                    if case .confirmedSeries(let item, _) = destination { onConfirmedSeries(item) }
+                }
+            case .unavailable: answeredScope = service.artworkScope
             case .pending, .ambiguous, .failed: answeredScope = nil
             }
         }

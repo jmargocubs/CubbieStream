@@ -16,8 +16,13 @@ final class PlaybackCoordinator {
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private let pictureInPictureManager = PictureInPictureManager()
     @ObservationIgnored private let playbackReportQueue = PlaybackReportQueue()
+    @ObservationIgnored private let mediaCommandRouter: MediaCommandRouter
+    @ObservationIgnored private let systemMediaControls: SystemMediaControls
 
     init() {
+        let router = MediaCommandRouter()
+        mediaCommandRouter = router
+        systemMediaControls = SystemMediaControls(router: router)
         pictureInPictureManager.onAvailabilityChanged = { [weak self] in
             self?.isPictureInPictureAvailable = $0
         }
@@ -102,9 +107,12 @@ final class PlaybackCoordinator {
         OrientationController.shared.apply(
             PlayerOrientationPolicy.request(from: oldPresentation, to: self.presentation))
         startTask?.cancel()
+        session?.onRemoteStateChange = nil
         session?.stop()
         let next = PlaybackViewModel(source: source, mediaItem: item, reportQueue: playbackReportQueue)
         session = next
+        next.onRemoteStateChange = { [weak self, weak next] in self?.publishNowPlaying(for: next) }
+        mediaCommandRouter.attach(next)
         self.title = title
         self.currentItem = item
         let token = state.generation
@@ -171,6 +179,11 @@ final class PlaybackCoordinator {
 
     func checkpointProgress() { session?.checkpointProgress() }
 
+    private func publishNowPlaying(for candidate: PlaybackViewModel?) {
+        guard let candidate, candidate === session, let title else { return }
+        systemMediaControls.publish(candidate.nowPlayingSnapshot(title: title, isLive: isLive))
+    }
+
     func startPictureInPicture() {
         pictureInPictureMessage = nil
         refreshPictureInPicture()
@@ -187,6 +200,9 @@ final class PlaybackCoordinator {
         changePresentation { $0.close() }
         startTask?.cancel()
         startTask = nil
+        session?.onRemoteStateChange = nil
+        mediaCommandRouter.detach(session)
+        systemMediaControls.clear()
         session?.stop()
         session = nil
         title = nil

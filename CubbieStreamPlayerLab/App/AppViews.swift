@@ -839,6 +839,13 @@ struct FullScreenPlaybackView: View {
 
                     centerTransportControls
                         .transition(.opacity)
+
+                    if geometry.size.width > geometry.size.height {
+                        VerticalSystemVolume()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                            .padding(.trailing, max(geometry.safeAreaInsets.trailing, 16) + 12)
+                            .transition(.opacity)
+                    }
                 }
 
                 cinematicLoadingSurface
@@ -880,7 +887,7 @@ struct FullScreenPlaybackView: View {
                 if let indicatorSide, geometry.size.width > geometry.size.height {
                     adjustmentIndicator(for: indicatorSide)
                         .frame(maxWidth: .infinity, maxHeight: .infinity,
-                               alignment: indicatorSide == .brightness ? .leading : .trailing)
+                               alignment: .leading)
                         .padding(.horizontal, 28)
                         .allowsHitTesting(false)
                         .transition(.opacity)
@@ -1325,7 +1332,7 @@ struct FullScreenPlaybackView: View {
             .simultaneousGesture(verticalGesture(size: size))
     }
 
-    private enum AdjustmentSide: Equatable { case brightness, volume, minimize }
+    private enum AdjustmentSide: Equatable { case brightness, minimize }
 
     private func verticalGesture(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 12).onChanged { value in
@@ -1334,10 +1341,13 @@ struct FullScreenPlaybackView: View {
                 let landscape = size.width > size.height
                 if !landscape || value.startLocation.y < 50 {
                     adjustmentSide = .minimize
+                } else if value.startLocation.x < size.width / 2 {
+                    adjustmentSide = .brightness
+                    adjustmentStart = Double(UIScreen.main.brightness)
                 } else {
-                    adjustmentSide = value.startLocation.x < size.width / 2 ? .brightness : .volume
-                    adjustmentStart = adjustmentSide == .brightness
-                        ? Double(UIScreen.main.brightness) : model.volume
+                    // Volume belongs to the system slider; a drag here must not change engine gain.
+                    adjustmentRejected = true
+                    return
                 }
             }
             if abs(value.translation.width) >= 12 && abs(value.translation.width) >= abs(value.translation.height) {
@@ -1352,9 +1362,6 @@ struct FullScreenPlaybackView: View {
                 brightnessLevel = PlayerGestureMath.brightness(
                     from: adjustmentStart, translation: value.translation.height, height: size.height)
                 UIScreen.main.brightness = CGFloat(brightnessLevel)
-            } else {
-                model.volume = PlayerGestureMath.volume(
-                    from: adjustmentStart, translation: value.translation.height, height: size.height)
             }
         }.onEnded { _ in
             adjustmentSide = nil
@@ -1373,10 +1380,9 @@ struct FullScreenPlaybackView: View {
     }
 
     private func adjustmentIndicator(for side: AdjustmentSide) -> some View {
-        let level = side == .brightness ? brightnessLevel : model.volume
+        let level = brightnessLevel
         return VStack(spacing: 9) {
-            Image(systemName: side == .brightness ? "sun.max.fill" :
-                    level < 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+            Image(systemName: "sun.max.fill")
             Capsule().fill(.white.opacity(0.25)).frame(width: 8, height: 105)
                 .overlay(alignment: .bottom) {
                     Capsule().fill(.white).frame(width: 8, height: 105 * level)
@@ -1842,7 +1848,7 @@ struct PlaybackSettingsPanel: View {
 }
 
 @MainActor @Observable
-final class PlaybackViewModel {
+final class PlaybackViewModel: MediaCommandTarget {
     let source: PlaybackSource
     let mediaItem: MediaItem?
     private(set) var engine: (any StreamPlaybackEngine)?
@@ -1870,6 +1876,11 @@ final class PlaybackViewModel {
     /// phases are seeks or rebuffers, which must not bring back the poster splash.
     private(set) var hasPlayed = false
     var isPlaying: Bool { wantsToPlay }
+    /// Called when transport state, position, or duration may have changed, so the
+    /// coordinator can keep system Now Playing current. Cleared when the session is replaced.
+    @ObservationIgnored var onRemoteStateChange: (() -> Void)?
+    var acceptsRemoteCommands: Bool { !isTerminated }
+    var supportsRemoteSeeking: Bool { diagnostics.duration > 0 }
     /// Single source of truth for the cinematic loading surface, shared by every
     /// presentation so the branded splash and the compact rebuffer indicator can
     /// never both show (and never a bare ProgressView).
@@ -2020,6 +2031,19 @@ final class PlaybackViewModel {
         if wantsToPlay { engine?.play() } else { engine?.pause() }
         progressSession?.observe(positionSeconds: diagnostics.currentTime,
                                  isPaused: !wantsToPlay, now: Date().timeIntervalSinceReferenceDate)
+        onRemoteStateChange?()
+    }
+
+    /// Idempotent forms for remote commands: a repeated play or pause never flips the state back.
+    func play() { if !wantsToPlay { togglePlayPause() } }
+    func pause() { if wantsToPlay { togglePlayPause() } }
+
+    func nowPlayingSnapshot(title: String, isLive: Bool) -> NowPlayingSnapshot {
+        var failed = false
+        if case .failed = diagnostics.state { failed = true }
+        return NowPlayingSnapshot(title: title, duration: diagnostics.duration,
+                                  position: diagnostics.currentTime,
+                                  rate: wantsToPlay && !failed ? Double(currentSpeed) : 0, isLive: isLive)
     }
 
     func seek(to seconds: TimeInterval) async {
@@ -2030,6 +2054,7 @@ final class PlaybackViewModel {
         await selected.seek(to: seconds)
         guard !isTerminated, generation == playbackGeneration, engine === selected else { return }
         progressSession?.seek(to: seconds)
+        onRemoteStateChange?()
     }
 
     func skip(by seconds: TimeInterval) async {
@@ -2045,6 +2070,7 @@ final class PlaybackViewModel {
         await engine.seek(to: target)
         guard !isTerminated, generation == playbackGeneration, self.engine === engine else { return }
         progressSession?.seek(to: target)
+        onRemoteStateChange?()
     }
 
     func retry() async {
@@ -2113,6 +2139,7 @@ final class PlaybackViewModel {
         showSpinner = PlaybackLoadingPolicy.showSpinner(
             isBuffering: updated.isBuffering, elapsed: elapsed,
             currentTime: updated.currentTime, audioOnlyBackend: audioOnly)
+        onRemoteStateChange?()
     }
 
     func checkpointProgress() {

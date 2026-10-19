@@ -69,6 +69,20 @@ struct PlayerControlTests {
         precondition(brightness.end() == 0.42)
         precondition(brightness.end() == nil)
 
+        // Mission 14: The hidden system-volume surface must be live in the idle state too,
+        // not only while the controls are visible, and must never mount when locked.
+        precondition(SystemVolumeSwipePolicy.isAvailable(isLandscape: true, isLocked: false),
+                     "Volume swipe surface is live in landscape regardless of control visibility")
+        precondition(!SystemVolumeSwipePolicy.isAvailable(isLandscape: false, isLocked: false),
+                     "Volume swipe surface is portrait-independent and stays off in portrait")
+        precondition(!SystemVolumeSwipePolicy.isAvailable(isLandscape: true, isLocked: true),
+                     "A locked player has no volume swipe surface")
+        precondition(SystemVolumeSwipePolicy.surfaceLength(screenHeight: 390) == 366)
+        precondition(SystemVolumeSwipePolicy.surfaceLength(screenHeight: 100) == 160,
+                     "Short landscape windows keep a usable minimum length")
+        precondition(SystemVolumeSwipePolicy.surfaceLength(screenHeight: .nan) == 160)
+        precondition(SystemVolumeSwipePolicy.surfaceLength(screenHeight: 0) == 160)
+
         // Mission 13: Timeline formatting tests
         precondition(PlayerTimeFormatter.formatElapsed(0) == "0:00")
         precondition(PlayerTimeFormatter.formatElapsed(65) == "1:05")

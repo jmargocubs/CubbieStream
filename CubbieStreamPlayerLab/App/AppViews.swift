@@ -806,14 +806,21 @@ struct FullScreenPlaybackView: View {
                 }
                 videoGestureSurface(size: geometry.size)
 
-                // Invisible, interactive system-volume surface. It is present only while the
-                // controls are, so it never blocks a playback tap that would reveal them: a
-                // right-side vertical drag changes the actual output volume, and Kyro draws its
-                // own indicator instead of the slider's always-visible track.
-                if geometry.size.width > geometry.size.height && controls.isVisible && !showSettings {
-                    VerticalSystemVolume()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                        .padding(.trailing, max(geometry.safeAreaInsets.trailing, 16) + 12)
+                // Invisible, interactive system-volume surface. It stays mounted for the whole
+                // landscape session instead of only while the controls are visible: the idle
+                // state is exactly when a right-side swipe is used, so dropping the surface
+                // then is what made the gesture do nothing. A right-side vertical drag changes
+                // the actual output volume; Kyro draws its own indicator instead of a track.
+                if SystemVolumeSwipePolicy.isAvailable(
+                    isLandscape: geometry.size.width > geometry.size.height,
+                    isLocked: controls.isLocked
+                ) {
+                    VerticalSystemVolume(
+                        length: SystemVolumeSwipePolicy.surfaceLength(
+                            screenHeight: Double(geometry.size.height))
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                    .padding(.trailing, max(geometry.safeAreaInsets.trailing, 16) + 8)
                 }
 
                 // Dimmer and Controls

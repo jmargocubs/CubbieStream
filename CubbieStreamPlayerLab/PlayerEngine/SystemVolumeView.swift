@@ -31,15 +31,17 @@ struct SystemVolumeView: UIViewRepresentable {
 
 /// A vertical system volume slider for the landscape player. The view is a horizontal
 /// slider turned a quarter turn, sized so the rotated frame is what layout sees. It draws
-/// nothing, so it stays a live volume surface without the always-visible track.
+/// nothing, so it stays a live volume surface without the always-visible track. It is kept
+/// tall and reasonably thick because it is invisible: a swipe has to land on it blind.
 struct VerticalSystemVolume: View {
-    var length: CGFloat = 140
+    var length: CGFloat = 240
+    var thickness: CGFloat = 56
 
     var body: some View {
         SystemVolumeView()
-            .frame(width: length, height: 44)
+            .frame(width: length, height: thickness)
             .rotationEffect(.degrees(-90))
-            .frame(width: 44, height: length)
+            .frame(width: thickness, height: length)
             .accessibilityLabel("Volume")
     }
 }

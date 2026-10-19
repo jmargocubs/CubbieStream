@@ -35,8 +35,13 @@ hardware buttons and the current route. Engine gain is left at 1.0.
 
 The slider's artwork is cleared, so it draws nothing while idle. It must stay
 interactive, because a drag on the slider is the only supported gesture that changes
-system volume; it is mounted only while the controls are, so it never blocks a
-playback tap that would reveal them. Kyro draws its own indicator instead:
+system volume. Mission 2 mounted it only while the controls were visible, which is why
+the right-side swipe died: the idle state is exactly when the gesture is used, so the
+surface was not there to receive it. It now stays mounted for the whole landscape
+session (`SystemVolumeSwipePolicy.isAvailable(isLandscape:isLocked:)`) and is a tall,
+56 pt-thick strip at the trailing edge so an invisible swipe reliably lands on it. The
+one cost is that a tap in that last 56 pt no longer reveals the controls; taps anywhere
+else still do. Kyro draws its own indicator instead:
 `SystemVolumeMonitor` observes the read-only `AVAudioSession.outputVolume` and the
 player shows a brightness-style capsule (speaker icon, same 1.5 s fade) at the
 trailing edge whenever the output level changes. The indicator does not hit-test. A
@@ -50,9 +55,9 @@ gain, as before.
 - Lock-screen and Control Center title, scrubber, play/pause, and ±15 s.
 - Volume slider matches the hardware buttons on the speaker and on AirPods; the system
   volume HUD behavior while the slider is visible.
-- A right-side vertical drag in fullscreen with the controls shown changes the output
-  volume, and Kyro's indicator appears then fades after about 1.5 s; nothing permanent
-  is drawn at the trailing edge.
+- A right-side vertical drag in fullscreen changes the output volume both while the
+  controls are shown and while they are hidden (the idle state), and Kyro's indicator
+  appears then fades after about 1.5 s; nothing permanent is drawn at the trailing edge.
 - Interruption (call, Siri) pause/resume and AirPods removal pause, handled by Aether
   and AVPlayer, not Kyro.
 - `MPVolumeView` draws nothing on the Simulator, so the indicator can only be verified

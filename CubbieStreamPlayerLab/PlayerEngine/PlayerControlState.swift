@@ -27,6 +27,23 @@ enum PlayerGestureMath {
     }
 }
 
+enum SystemVolumeSwipePolicy {
+    /// The hidden system-volume surface must stay live whenever the player is in landscape,
+    /// independent of the controls' visibility. The brightness swipe works in the idle
+    /// state too, so the volume swipe must not wait for the controls to appear: gating it on
+    /// `isVisible` is what made the right-side gesture do nothing after mission 2.
+    static func isAvailable(isLandscape: Bool, isLocked: Bool) -> Bool {
+        isLandscape && !isLocked
+    }
+
+    /// A tall surface gives the invisible slider the same full-height reach as the
+    /// brightness gesture. The floor keeps it usable on short landscape windows.
+    static func surfaceLength(screenHeight: Double) -> Double {
+        guard screenHeight.isFinite, screenHeight > 0 else { return 160 }
+        return max(160, screenHeight - 24)
+    }
+}
+
 struct BrightnessSession {
     private(set) var original: Double?
 

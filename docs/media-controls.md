@@ -33,6 +33,16 @@ code, so the drag no longer changes volume. A vertical `MPVolumeView` (Apple's
 supported control) sits at the trailing edge with the player controls. It follows the
 hardware buttons and the current route. Engine gain is left at 1.0.
 
+The slider's artwork is cleared, so it draws nothing while idle. It must stay
+interactive, because a drag on the slider is the only supported gesture that changes
+system volume; it is mounted only while the controls are, so it never blocks a
+playback tap that would reveal them. Kyro draws its own indicator instead:
+`SystemVolumeMonitor` observes the read-only `AVAudioSession.outputVolume` and the
+player shows a brightness-style capsule (speaker icon, same 1.5 s fade) at the
+trailing edge whenever the output level changes. The indicator does not hit-test. A
+right-side vertical drag that misses the slider is rejected and never touches engine
+gain, as before.
+
 ## Device verification required
 
 - AirPods play/pause (single press), in fullscreen, mini-player, PiP, and with the
@@ -40,6 +50,10 @@ hardware buttons and the current route. Engine gain is left at 1.0.
 - Lock-screen and Control Center title, scrubber, play/pause, and ±15 s.
 - Volume slider matches the hardware buttons on the speaker and on AirPods; the system
   volume HUD behavior while the slider is visible.
+- A right-side vertical drag in fullscreen with the controls shown changes the output
+  volume, and Kyro's indicator appears then fades after about 1.5 s; nothing permanent
+  is drawn at the trailing edge.
 - Interruption (call, Siri) pause/resume and AirPods removal pause, handled by Aether
   and AVPlayer, not Kyro.
-- `MPVolumeView` draws nothing on the Simulator.
+- `MPVolumeView` draws nothing on the Simulator, so the indicator can only be verified
+  on a device.

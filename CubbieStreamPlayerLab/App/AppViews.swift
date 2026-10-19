@@ -782,6 +782,8 @@ struct FullScreenPlaybackView: View {
     @State private var adjustmentRejected = false
     @State private var brightnessSession = BrightnessSession()
     @State private var brightnessLevel = 1.0
+    @State private var volumeMonitor = SystemVolumeMonitor()
+    @State private var volumeLevel = 1.0
     @State private var nextEpisodeItem: MediaItem?
     @State private var isPreparingNextEpisode = false
     @State private var nextEpisodeError: String?
@@ -803,6 +805,16 @@ struct FullScreenPlaybackView: View {
                     model.engine?.surface.ignoresSafeArea()
                 }
                 videoGestureSurface(size: geometry.size)
+
+                // Invisible, interactive system-volume surface. It is present only while the
+                // controls are, so it never blocks a playback tap that would reveal them: a
+                // right-side vertical drag changes the actual output volume, and Kyro draws its
+                // own indicator instead of the slider's always-visible track.
+                if geometry.size.width > geometry.size.height && controls.isVisible && !showSettings {
+                    VerticalSystemVolume()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                        .padding(.trailing, max(geometry.safeAreaInsets.trailing, 16) + 12)
+                }
 
                 // Dimmer and Controls
                 if controls.isLocked {
@@ -839,13 +851,6 @@ struct FullScreenPlaybackView: View {
 
                     centerTransportControls
                         .transition(.opacity)
-
-                    if geometry.size.width > geometry.size.height {
-                        VerticalSystemVolume()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                            .padding(.trailing, max(geometry.safeAreaInsets.trailing, 16) + 12)
-                            .transition(.opacity)
-                    }
                 }
 
                 cinematicLoadingSurface
@@ -887,7 +892,7 @@ struct FullScreenPlaybackView: View {
                 if let indicatorSide, geometry.size.width > geometry.size.height {
                     adjustmentIndicator(for: indicatorSide)
                         .frame(maxWidth: .infinity, maxHeight: .infinity,
-                               alignment: .leading)
+                               alignment: indicatorSide == .volume ? .trailing : .leading)
                         .padding(.horizontal, 28)
                         .allowsHitTesting(false)
                         .transition(.opacity)
@@ -961,10 +966,14 @@ struct FullScreenPlaybackView: View {
                 UIScreen.main.brightness = CGFloat(original)
             }
         }
+        .onChange(of: volumeMonitor.level) { _, level in
+            showVolumeAdjustment(level)
+        }
         .task {
             controls.activity()
             brightnessSession.begin(current: Double(UIScreen.main.brightness))
             brightnessLevel = Double(UIScreen.main.brightness)
+            volumeMonitor.begin()
             playback.refreshPictureInPicture()
             playback.fullscreenDidAppear()
             await checkNextEpisode()
@@ -973,6 +982,7 @@ struct FullScreenPlaybackView: View {
             controls.cancelTimer()
             feedbackTask?.cancel()
             indicatorTask?.cancel()
+            volumeMonitor.end()
             if let original = brightnessSession.end() {
                 UIScreen.main.brightness = CGFloat(original)
             }
@@ -1332,7 +1342,7 @@ struct FullScreenPlaybackView: View {
             .simultaneousGesture(verticalGesture(size: size))
     }
 
-    private enum AdjustmentSide: Equatable { case brightness, minimize }
+    private enum AdjustmentSide: Equatable { case brightness, volume, minimize }
 
     private func verticalGesture(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 12).onChanged { value in
@@ -1380,9 +1390,12 @@ struct FullScreenPlaybackView: View {
     }
 
     private func adjustmentIndicator(for side: AdjustmentSide) -> some View {
-        let level = brightnessLevel
+        let isVolume = side == .volume
+        let level = isVolume ? volumeLevel : brightnessLevel
         return VStack(spacing: 9) {
-            Image(systemName: "sun.max.fill")
+            Image(systemName: isVolume
+                  ? (level < 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                  : "sun.max.fill")
             Capsule().fill(.white.opacity(0.25)).frame(width: 8, height: 105)
                 .overlay(alignment: .bottom) {
                     Capsule().fill(.white).frame(width: 8, height: 105 * level)
@@ -1393,6 +1406,23 @@ struct FullScreenPlaybackView: View {
         .foregroundStyle(.white)
         .padding(14)
         .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    /// Shows the volume indicator while the system output level changes, then fades it out
+    /// on the same 1.5 s timing the brightness indicator uses after a vertical drag.
+    private func showVolumeAdjustment(_ level: Double) {
+        guard !controls.isLocked else { return }
+        volumeLevel = min(1, max(0, level))
+        indicatorSide = .volume
+        // Keep the controls up through a slider drag; a hardware-button change while they
+        // are hidden leaves them hidden and shows only the indicator.
+        if controls.isVisible { controls.activity() }
+        indicatorTask?.cancel()
+        indicatorTask = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            if indicatorSide == .volume { indicatorSide = nil }
+        }
     }
 
     private func showSeekFeedback(_ direction: Int) {

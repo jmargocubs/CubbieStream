@@ -2,12 +2,14 @@
 
 ## Model routing
 
+- Optimize for minimum total premium-model usage while maintaining correctness. For every nontrivial task, first consider whether bounded work can be delegated to `opencode/opencode/deepseek-v4.1-flash-free` before spending premium-model tokens.
+- Keep architecture, security-sensitive decisions, complex integration, and final review on the premium parent.
 - The default main engineer is `codex/gpt-6-luna` for ordinary engineering, tests, and debugging. The parent owns planning, architecture decisions, integration, and final verification.
 - Use `claudeAgent/claude-sonnet-5-5` for normal SwiftUI implementation and UI polish. Use `claudeAgent/claude-opus-5-5` for the hardest coding tasks, complex SwiftUI architecture, major refactors, and difficult bugs.
 - Route sensitive authentication, Keychain, concurrency, and server architecture work to `codex/gpt-6-sol`.
 - Reserve `codex/gpt-6-astra` for exceptional escalation when Luna, Sol, Sonnet, and Opus have demonstrably failed or an unusually high-stakes reasoning task requires it. Do not escalate speculatively.
-- For bounded independent child tasks, prefer `opencode/opencode/deepseek-v4.1-flash-free`; use `opencode/opencode/glm-5.3-flash-free` as the backup. `antigravity/gemini-3.8-flash-low` and `opencode/opencode/gemini-3.5-flash-lite` are additional alternatives when their capabilities fit. These are exact provider-instance/model pairs from the live T3 catalog; recheck availability before use.
-- Prefer the cheapest model with demonstrated ability for the task. Correctness and reduced rework take priority over the lowest per-call price. Do not assume a model's price, free status, quota, or billing source from its name or from another product's direct-use price list. Mark unverified T3 billing UNKNOWN.
+- For bounded independent child tasks, prefer `opencode/opencode/deepseek-v4.1-flash-free`; use `opencode/opencode/glm-5.3-flash-free` as the backup. `antigravity/gemini-3.8-flash-low` and `opencode/opencode/gemini-3.5-flash-lite` are additional alternatives when their capabilities fit. These are exact provider-instance/model pairs from the live T3 catalog; recheck availability before use. Prefer DeepSeek for repository inventories, API contract checks, test-gap analysis, documentation, and simple isolated fixes.
+- Prefer the cheapest model with demonstrated ability for the task. Correctness and reduced rework take priority over the lowest per-call price. Do not assume a model's price, free status, quota, or billing source from its name or from another product's direct-use price list; check available usage information when possible. Mark unverified T3 billing UNKNOWN.
 - Before delegation, call T3 `orchestrator_capabilities`. Use only currently listed providers and models whose provider supports child tasks. Catalog availability does not prove successful execution, quota, quality, or cost.
 
 ## Delegation and escalation

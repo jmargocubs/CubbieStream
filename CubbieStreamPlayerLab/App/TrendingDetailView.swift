@@ -1,20 +1,66 @@
 import SwiftUI
 
 /// Details for a title from a trending row. It opens at once from TMDB's own metadata; whether the
-/// title is on the active server is checked separately and never delays the page. Play is enabled
-/// only for a title confirmed by exact TMDB ID on the session still in use.
+/// title is on the active server is checked separately and never delays the page. A movie confirmed
+/// by exact TMDB ID gets Play here. A confirmed series is shown as the existing series/episode screen,
+/// swapped in place when the match lands, so there is no second step to open it.
 struct TrendingDetailView: View {
     let title: TrendingTitle
     let service: LibraryService
 
     @Environment(\.dismiss) private var dismiss
     @Environment(PlaybackCoordinator.self) private var playback
-    @State private var availability: TrendingAvailability = .pending
+    @State private var availability: TrendingAvailability
     @State private var attempt = 0
     @State private var isPreparing = false
     @State private var playError: String?
 
+    init(title: TrendingTitle, service: LibraryService) {
+        self.title = title
+        self.service = service
+        // A title already checked on this session opens directly in its final state, with no
+        // loading frame. Otherwise it opens pending and the check runs after the page is on screen.
+        _availability = State(initialValue: service.knownTrendingAvailability(for: title) ?? .pending)
+    }
+
+    private var presentation: TrendingPresentation {
+        TrendingPresentation.resolve(kind: title.kind, availability: availability, currentScope: service.artworkScope)
+    }
+
     var body: some View {
+        let presentation = self.presentation
+        // A ZStack, not a Group: modifiers on a Group attach to each branch separately, which would
+        // restart the availability task and the animation every time the screen swaps.
+        ZStack {
+            switch presentation {
+            case .library(let item):
+                // The existing series screen for the confirmed library item, in place. Its own Back
+                // returns to Home. The match is session-scoped: if the session changes, this view
+                // falls back to TMDB details on the next render.
+                MediaDetailView(item: item, service: service)
+                    .transition(.opacity)
+            case .trending:
+                trendingContent.transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: presentation != .trending)
+        // Reruns on a server or account switch (new scope), a library refresh, or a retry, and
+        // cancels with the view. A confirmed match on this session stays on screen while it is
+        // rechecked; only a definite answer or a new session replaces it.
+        .task(id: "\(service.artworkScope)|\(title.id)|\(attempt)|\(service.trendingGeneration)") {
+            if case .available(let held) = availability, held.scope == service.artworkScope {
+                // keep showing the confirmed state during the recheck
+            } else {
+                availability = .pending
+            }
+            let result = await service.trendingAvailability(for: title)
+            guard !Task.isCancelled else { return }
+            availability = TrendingPresentation.settle(current: availability, result: result,
+                                                       currentScope: service.artworkScope)
+        }
+    }
+
+    private var trendingContent: some View {
         GeometryReader { geometry in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -45,13 +91,6 @@ struct TrendingDetailView: View {
         }
         .background(KyroTheme.background)
         .toolbar(.hidden, for: .navigationBar)
-        // Reruns on a server or account switch (new scope) or a retry, and cancels with the view.
-        .task(id: "\(service.artworkScope)|\(title.id)|\(attempt)|\(service.trendingGeneration)") {
-            availability = .pending
-            let result = await service.trendingAvailability(for: title)
-            guard !Task.isCancelled else { return }
-            availability = result
-        }
     }
 
     private func hero(width: CGFloat, topInset: CGFloat) -> some View {
@@ -101,19 +140,14 @@ struct TrendingDetailView: View {
             case .available(let confirmed):
                 Label("In your library", systemImage: "checkmark.circle.fill")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(KyroTheme.highlight)
+                // Only movies reach this screen when confirmed; a confirmed series is shown as the
+                // existing series screen instead (see `presentation`).
                 if title.kind == .movie {
                     actionButton(isPreparing ? "Preparing…" : "Play Movie",
                                  icon: isPreparing ? "hourglass" : "play.fill") {
                         Task { await play(confirmed) }
                     }
                     .disabled(isPreparing)
-                } else if confirmed.scope == service.artworkScope {
-                    NavigationLink {
-                        MediaDetailView(item: confirmed.item, service: service)
-                    } label: {
-                        actionLabel("Open Series in Your Library", icon: "tv")
-                    }
-                    .buttonStyle(.plain)
                 }
             case .unavailable:
                 Label("Not in your library", systemImage: "xmark.circle")

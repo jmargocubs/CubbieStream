@@ -76,6 +76,33 @@ struct ConfirmedLibraryTitle: Equatable {
     let scope: String
 }
 
+/// What a trending details screen shows for the availability it currently holds.
+enum TrendingPresentation: Equatable {
+    /// TMDB details, with the library status and (for a movie) Play.
+    case trending
+    /// A confirmed series: the existing series/episode screen for that library item, in place.
+    case library(MediaItem)
+
+    /// A series with an exact-ID match confirmed on the session still in use goes straight to the
+    /// existing series screen. Everything else, including movies and a match from another session,
+    /// stays on TMDB details, so nothing can be opened or played on the wrong server.
+    static func resolve(kind: TrendingKind, availability: TrendingAvailability, currentScope: String) -> TrendingPresentation {
+        guard kind == .tv, case .available(let confirmed) = availability,
+              confirmed.scope == currentScope, confirmed.item.kind == .series else { return .trending }
+        return .library(confirmed.item)
+    }
+
+    /// An already-confirmed series is not demoted by a recheck that only failed or was interrupted
+    /// (a library refresh, a dropped request): a viewer in the middle of the episode list keeps it.
+    /// A definite answer (not found, ambiguous, or a new match) or a changed session replaces it.
+    static func settle(current: TrendingAvailability, result: TrendingAvailability, currentScope: String) -> TrendingAvailability {
+        if case .available(let held) = current, held.scope == currentScope, result == .failed || result == .pending {
+            return current
+        }
+        return result
+    }
+}
+
 /// Pure outcome of looking one TMDB ID up in one kind's catalog index. Titles and years are
 /// never compared: a remake cannot match an original, and a missing ID matches nothing.
 enum TrendingMatch: Equatable {

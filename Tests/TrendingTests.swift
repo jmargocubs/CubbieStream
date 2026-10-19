@@ -32,6 +32,7 @@ struct TrendingTests {
     static func main() async {
         identityTests()
         navigationTests()
+        presentationTests()
         await clientTests()
         await modelTests()
         matchingTests()
@@ -78,6 +79,45 @@ struct TrendingTests {
                                                                imageURL: nil, accent: "purple")), current: nil) == nil)
         // Identity: a trending title and a library item with the "same" number are different selections.
         precondition(HomeSelection.trending(title(.movie, 1)) != library)
+    }
+
+    // MARK: Series open directly; movies and unconfirmed titles stay on TMDB details
+
+    static func presentationTests() {
+        let series = MediaItem(id: "series-1", title: "Show", subtitle: "", kind: .series, imageURL: nil, accent: "orange")
+        let film = MediaItem(id: "movie-1", title: "Film", subtitle: "", kind: .movie, imageURL: nil, accent: "purple")
+        let found = TrendingAvailability.available(ConfirmedLibraryTitle(item: series, scope: "A"))
+        let tv = TrendingKind.tv
+
+        // A confirmed series on the current session opens the existing series screen for that item.
+        precondition(TrendingPresentation.resolve(kind: tv, availability: found, currentScope: "A") == .library(series))
+        // Pending, missing, ambiguous, and failed series open TMDB details: first tap never waits.
+        for state in [TrendingAvailability.pending, .unavailable, .ambiguous, .failed] {
+            precondition(TrendingPresentation.resolve(kind: tv, availability: state, currentScope: "A") == .trending, "\(state)")
+        }
+        // A match from another session is void: never open or play it on this server.
+        precondition(TrendingPresentation.resolve(kind: tv, availability: found, currentScope: "B") == .trending)
+        // Movies keep their own page with Play, even when confirmed.
+        let movieFound = TrendingAvailability.available(ConfirmedLibraryTitle(item: film, scope: "A"))
+        precondition(TrendingPresentation.resolve(kind: .movie, availability: movieFound, currentScope: "A") == .trending)
+        // A series match that resolved to a non-series item is not opened as a series.
+        let wrongKind = TrendingAvailability.available(ConfirmedLibraryTitle(item: film, scope: "A"))
+        precondition(TrendingPresentation.resolve(kind: tv, availability: wrongKind, currentScope: "A") == .trending)
+
+        // A confirmed match survives a recheck that merely failed or was interrupted...
+        precondition(TrendingPresentation.settle(current: found, result: .failed, currentScope: "A") == found)
+        precondition(TrendingPresentation.settle(current: found, result: .pending, currentScope: "A") == found)
+        // ...but not a definite answer, a changed session, or when nothing was held.
+        precondition(TrendingPresentation.settle(current: found, result: .unavailable, currentScope: "A") == .unavailable)
+        precondition(TrendingPresentation.settle(current: found, result: .ambiguous, currentScope: "A") == .ambiguous)
+        precondition(TrendingPresentation.settle(current: found, result: .pending, currentScope: "B") == .pending,
+                     "A match from the previous session is dropped, not kept")
+        precondition(TrendingPresentation.settle(current: found, result: .failed, currentScope: "B") == .failed)
+        precondition(TrendingPresentation.settle(current: .pending, result: .failed, currentScope: "A") == .failed)
+        let other = TrendingAvailability.available(ConfirmedLibraryTitle(
+            item: MediaItem(id: "series-2", title: "Other", subtitle: "", kind: .series, imageURL: nil, accent: "orange"), scope: "A"))
+        precondition(TrendingPresentation.settle(current: found, result: other, currentScope: "A") == other,
+                     "A definite new match replaces the held one")
     }
 
     // MARK: TMDB client

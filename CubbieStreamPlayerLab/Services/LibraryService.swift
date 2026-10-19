@@ -632,6 +632,13 @@ final class LibraryService {
         return result
     }
 
+    /// A settled answer already known for the active session, without any request. It lets a
+    /// details screen open directly in its final state for a title checked before.
+    func knownTrendingAvailability(for title: TrendingTitle) -> TrendingAvailability? {
+        guard isAuthenticated, title.isValid else { return nil }
+        return trendingCache.answer(scope: artworkScope, title: title)
+    }
+
     private func catalogIndex(for kind: TrendingKind, scope: String, context: MediaServerSession) async -> CatalogIndex? {
         if let cached = trendingCache.index(scope: scope, kind: kind) { return (cached, true) }
         let key = "\(scope)|\(kind.rawValue)"

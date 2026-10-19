@@ -29,38 +29,29 @@ second interruption handler. Its state reaches Kyro through the engine diagnosti
 The old right-side drag set `PlaybackViewModel.volume`, which is engine gain
 (`AetherEngine.volume`), not the system output volume. It could read 100% while the
 iPhone or AirPods stayed quiet. iOS has no public API to set the system volume from
-code, so the drag no longer changes volume. A vertical `MPVolumeView` (Apple's
-supported control) sits at the trailing edge with the player controls. It follows the
-hardware buttons and the current route. Engine gain is left at 1.0.
+code, so the drag no longer changes volume, and Kyro draws no volume control of its own.
+Engine gain is left at 1.0.
 
-An earlier build hid the slider's artwork and kept it mounted, invisible, as a
-full-height strip at the trailing edge so a blind right-side swipe would land on it. On
-device that was unreliable: a `UISlider` (and so `MPVolumeView`) only tracks a drag that
-begins on its thumb, and an invisible thumb sits wherever the current volume puts it, so
-most swipes missed. The strip also swallowed taps at the right edge. There is no public
-API to set the output volume from an arbitrary gesture, so that surface is gone.
+Volume is the system's: the hardware buttons, AirPods, and Control Center. Two earlier
+attempts at an in-app control were removed after device testing: an invisible full-height
+`MPVolumeView` strip (a `UISlider` only tracks a drag that begins on its thumb, so blind
+swipes mostly missed and the strip swallowed taps), and a top-bar speaker button opening an
+`MPVolumeView` panel. Nothing in the player uses `MPVolumeView` now.
 
-Now the slider is visible and on request: a speaker button in the player's top bar opens
-a small panel with Apple's `MPVolumeView`, normal track and thumb included
-(`SystemVolumePanelPolicy`). The panel exists only while it is open and the controls are
-visible, and closes with them or when the player locks. A right-side vertical drag is
-rejected and never touches engine gain. `SystemVolumeMonitor` observes the read-only
-`AVAudioSession.outputVolume`; when the level changes from the hardware buttons or
-AirPods while the panel is closed, the player shows the brightness-style indicator
-(speaker icon, 1.5 s fade), which does not hit-test.
+`SystemVolumeMonitor` observes the read-only `AVAudioSession.outputVolume`. When the level
+changes from the hardware buttons or AirPods, the player shows the brightness-style indicator
+(speaker icon, 1.5 s fade), which does not hit-test. A right-side vertical drag is rejected
+and never touches engine gain.
 
 ## Device verification required
 
 - AirPods play/pause (single press), in fullscreen, mini-player, PiP, and with the
   screen locked; no response when nothing is playing.
 - Lock-screen and Control Center title, scrubber, play/pause, and ±15 s.
-- Volume slider matches the hardware buttons on the speaker and on AirPods; the system
-  volume HUD behavior while the slider is visible.
-- The speaker button opens the volume panel; dragging its thumb changes the output
-  volume on the speaker and on AirPods, and the panel closes with the controls.
-- Hardware-button changes show the fading indicator while the panel is closed.
-- Taps anywhere on the video, including the right edge, show and hide the controls.
+- Hardware volume buttons and AirPods volume change the output volume, and the fading
+  indicator appears while playing in fullscreen.
+- No speaker button in the top bar; taps anywhere on the video, including the right edge,
+  show and hide the controls.
 - Interruption (call, Siri) pause/resume and AirPods removal pause, handled by Aether
   and AVPlayer, not Kyro.
-- `MPVolumeView` draws nothing on the Simulator, so the indicator can only be verified
-  on a device.
+- The indicator needs a device: the Simulator has no hardware volume buttons.

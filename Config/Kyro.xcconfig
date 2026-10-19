@@ -1,0 +1,8 @@
+// Shared build settings. Committed; contains no secrets.
+//
+// TMDB_READ_ACCESS_TOKEN defaults to empty. Config/Secrets.xcconfig (gitignored, created
+// from Secrets.xcconfig.template) overrides it. An empty value means Kyro makes no TMDB
+// requests; scripts/build-ipa.sh refuses to build a Release IPA without a real value.
+TMDB_READ_ACCESS_TOKEN =
+
+#include? "Secrets.xcconfig"

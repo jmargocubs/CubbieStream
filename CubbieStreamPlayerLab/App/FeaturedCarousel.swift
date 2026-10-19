@@ -8,6 +8,8 @@ struct FeaturedCarousel: View {
     let items: [MediaItem]
     let service: LibraryService
     var isActive = true
+    /// Home owns the one navigation destination; the carousel only reports what was chosen.
+    let onSelect: (HomeSelection) -> Void
 
     @Environment(PlaybackCoordinator.self) private var playback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -17,7 +19,6 @@ struct FeaturedCarousel: View {
     @State private var isDragging = false
     @State private var isPressing = false
     @State private var isVisible = true
-    @State private var detailItem: MediaItem?
     @State private var isPreparing = false
     @State private var playbackError: String?
 
@@ -46,7 +47,7 @@ struct FeaturedCarousel: View {
                             isPreparing: isPreparing,
                             primaryAction: FeaturedTitleSelector.primaryAction(for: item, hasNextUp: hasNextUp),
                             onPlay: { startFeaturedPlayback(item) },
-                            onDetails: { detailItem = item },
+                            onDetails: { onSelect(.library(item)) },
                             onPressChange: { pressed in isPressing = pressed }
                         )
                         .containerRelativeFrame(.horizontal)
@@ -83,9 +84,6 @@ struct FeaturedCarousel: View {
                 wide: true, targetPixelWidth: 1200, ahead: 1, behind: 0)
         }
         .onDisappear { isVisible = false }
-        .navigationDestination(item: $detailItem) { item in
-            MediaDetailView(item: item, service: service)
-        }
         .task(id: autoAdvanceEnabled) { await runAutoAdvance() }
     }
 
@@ -120,7 +118,7 @@ struct FeaturedCarousel: View {
         let nextUp = service.nextUpEpisode(for: item)
         switch FeaturedPlaybackRouter.plan(for: item, nextUpID: nextUp?.id) {
         case .openDetails:
-            detailItem = item
+            onSelect(.library(item))
         case .play(let resolvedID):
             if resolvedID == item.id {
                 Task { await play(item) }
@@ -131,7 +129,7 @@ struct FeaturedCarousel: View {
                     if let fetched = try? await service.fetchNextUpEpisode(for: item) {
                         await play(fetched)
                     } else {
-                        detailItem = item
+                        onSelect(.library(item))
                     }
                 }
             }

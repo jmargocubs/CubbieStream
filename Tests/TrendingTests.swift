@@ -1,0 +1,320 @@
+import Foundation
+
+private let secret = "eyJfake-tmdb-read-token-1234567890-abcdefghijklmnop"
+
+private func http(_ status: Int, _ body: String = "{\"results\":[]}") -> (Data, URLResponse) {
+    (Data(body.utf8), HTTPURLResponse(url: URL(string: "https://api.themoviedb.org/")!, statusCode: status,
+                                       httpVersion: nil, headerFields: nil)!)
+}
+
+private func page(_ entries: [String]) -> String { "{\"results\":[\(entries.joined(separator: ","))]}" }
+
+private func movie(_ id: Int, _ title: String, poster: String? = "/p.jpg", date: String? = "2024-05-01") -> String {
+    var fields = ["\"id\":\(id)", "\"title\":\"\(title)\"", "\"overview\":\"Plot \(id)\"", "\"backdrop_path\":\"/b\(id).jpg\""]
+    if let poster { fields.append("\"poster_path\":\"\(poster)\"") }
+    if let date { fields.append("\"release_date\":\"\(date)\"") }
+    return "{\(fields.joined(separator: ","))}"
+}
+
+private func show(_ id: Int, _ name: String) -> String {
+    "{\"id\":\(id),\"name\":\"\(name)\",\"first_air_date\":\"2021-09-17\",\"poster_path\":\"/s\(id).jpg\"}"
+}
+
+private func title(_ kind: TrendingKind, _ id: Int, _ name: String = "T") -> TrendingTitle {
+    TrendingTitle(kind: kind, tmdbID: id, title: name, year: nil, overview: nil, posterPath: "/p.jpg", backdropPath: nil)
+}
+
+private final class Calls { var requests: [URLRequest] = []; var fetches: [TrendingKind] = [] }
+
+@main
+struct TrendingTests {
+    @MainActor
+    static func main() async {
+        identityTests()
+        navigationTests()
+        await clientTests()
+        await modelTests()
+        matchingTests()
+        cacheTests()
+        imageTests()
+        print("TrendingTests passed")
+    }
+
+    // MARK: Identity
+
+    static func identityTests() {
+        let a = TrendingTitle(kind: .movie, tmdbID: 7, title: "Old", year: 2000, overview: "x", posterPath: "/a.jpg", backdropPath: nil)
+        let refreshed = TrendingTitle(kind: .movie, tmdbID: 7, title: "New Title", year: 2001, overview: "y",
+                                      posterPath: "/b.jpg", backdropPath: "/c.jpg")
+        precondition(a == refreshed && a.hashValue == refreshed.hashValue,
+                     "A refresh that changes metadata must not make an open selection unequal")
+        precondition(Set([a, refreshed]).count == 1)
+        precondition(title(.movie, 123) != title(.tv, 123), "Movie 123 and series 123 are different titles")
+        precondition(title(.movie, 123).id == "tmdb-movie-123" && title(.tv, 123).id == "tmdb-tv-123")
+        precondition(TrendingKind.movie.libraryKind == .movie && TrendingKind.tv.libraryKind == .series)
+        let decoded = try! JSONDecoder().decode(TrendingTitle.self, from: JSONEncoder().encode(refreshed))
+        precondition(decoded == refreshed && decoded.overview == "y" && decoded.backdropPath == "/c.jpg")
+        precondition(!title(.movie, 0).isValid && !title(.movie, 5, "").isValid && title(.movie, 5).isValid)
+    }
+
+    // MARK: Centralized navigation
+
+    static func navigationTests() {
+        let first = HomeSelection.trending(title(.movie, 1))
+        let second = HomeSelection.trending(title(.tv, 2))
+        let library = HomeSelection.library(MediaItem(id: "item-1", title: "Film", subtitle: "", kind: .movie,
+                                                       imageURL: nil, accent: "purple"))
+        precondition(HomeNavigation.select(first, current: nil) == first, "The first tap always opens")
+        precondition(HomeNavigation.select(first, current: first) == first, "A repeated tap is idempotent")
+        precondition(HomeNavigation.select(second, current: first) == first,
+                     "A rapid tap on another poster cannot replace or double-push")
+        precondition(HomeNavigation.select(library, current: first) == first)
+        // After going back, selection is nil and the next tap opens.
+        precondition(HomeNavigation.select(second, current: nil) == second)
+        precondition(HomeNavigation.select(library, current: nil) == library, "Library rows share the same path")
+        // Invalid selections never open.
+        precondition(HomeNavigation.select(.trending(title(.movie, 0)), current: nil) == nil)
+        precondition(HomeNavigation.select(.library(MediaItem(id: "", title: "X", subtitle: "", kind: .movie,
+                                                               imageURL: nil, accent: "purple")), current: nil) == nil)
+        // Identity: a trending title and a library item with the "same" number are different selections.
+        precondition(HomeSelection.trending(title(.movie, 1)) != library)
+    }
+
+    // MARK: TMDB client
+
+    static func clientTests() async {
+        // Credential validation: empty, unsubstituted, and placeholder values are "not configured".
+        precondition(TMDBCredential.validated(nil) == nil && TMDBCredential.validated("") == nil)
+        precondition(TMDBCredential.validated("  ") == nil)
+        precondition(TMDBCredential.validated("$(TMDB_READ_ACCESS_TOKEN)") == nil)
+        precondition(TMDBCredential.validated("PASTE_TMDB_READ_ACCESS_TOKEN_HERE") == nil)
+        precondition(TMDBCredential.validated("  \(secret)\n") == secret)
+
+        // No credential: nothing is requested at all.
+        let calls = Calls()
+        let none = TMDBTrendingClient(token: nil, transport: { calls.requests.append($0); return http(200) })
+        do { _ = try await none.weeklyTrending(.movie); preconditionFailure("must throw") }
+        catch { precondition(error as? TMDBError == .notConfigured) }
+        precondition(calls.requests.isEmpty && !none.isConfigured, "No token means no network call")
+
+        // Request shape: host, path, language, Bearer header, nothing else sensitive.
+        let body = page((1...20).map { movie($0, "Movie \($0)") })
+        let client = TMDBTrendingClient(token: secret, transport: { calls.requests.append($0); return http(200, body) })
+        let titles = try! await client.weeklyTrending(.movie)
+        let request = calls.requests[0]
+        precondition(request.url?.scheme == "https" && request.url?.host == "api.themoviedb.org")
+        precondition(request.url?.path == "/3/trending/movie/week")
+        precondition(request.url?.query == "language=en-US")
+        precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer \(secret)")
+        precondition(request.url?.absoluteString.contains(secret) == false, "The token is never put in the URL")
+        precondition(titles.count == 15, "Fifteen ranked titles per row")
+        precondition(titles.map(\.tmdbID) == Array(1...15), "TMDB's order is kept")
+        precondition(titles[0].year == 2024 && titles[0].overview == "Plot 1" && titles[0].backdropPath == "/b1.jpg")
+        let tv = TMDBTrendingClient(token: secret, transport: { calls.requests.append($0); return http(200, page([show(9, "Show")])) })
+        let shows = try! await tv.weeklyTrending(.tv)
+        precondition(calls.requests.last?.url?.path == "/3/trending/tv/week")
+        precondition(shows.first?.title == "Show" && shows.first?.kind == .tv && shows.first?.year == 2021)
+
+        // Filtering: no poster, no/zero ID, no title, duplicates, malformed entries.
+        let messy = page([
+            movie(1, "Keep"), movie(2, "No poster", poster: nil), movie(0, "Zero"), movie(1, "Duplicate"),
+            "{\"id\":3,\"title\":\"  \",\"poster_path\":\"/p.jpg\"}", "{\"garbage\":true}", "42",
+            "{\"id\":4,\"title\":\"Bad poster\",\"poster_path\":\"p.jpg\"}", movie(5, "Last"),
+        ])
+        let kept = try! TMDBTrendingClient.parse(Data(messy.utf8), kind: .movie, limit: 15)
+        precondition(kept.map(\.tmdbID) == [1, 5], "Only valid, posterd, unique titles are shown")
+        precondition(kept[0].title == "Keep", "A duplicate keeps its first position")
+        do { _ = try TMDBTrendingClient.parse(Data("not json".utf8), kind: .movie, limit: 15); preconditionFailure("must throw") }
+        catch { precondition(error as? TMDBError == .badResponse) }
+
+        // Error mapping is a fixed set, and no error describes a request or a credential.
+        let cases: [(Int, TMDBError)] = [(401, .unauthorized), (403, .unauthorized), (429, .rateLimited),
+                                         (500, .badResponse), (302, .badResponse)]
+        for (status, expected) in cases {
+            let failing = TMDBTrendingClient(token: secret, transport: { _ in http(status) })
+            do { _ = try await failing.weeklyTrending(.movie); preconditionFailure("must throw") }
+            catch {
+                precondition(error as? TMDBError == expected, "HTTP \(status)")
+                precondition(!String(describing: error).contains(secret) && !error.localizedDescription.contains(secret))
+            }
+        }
+        let offline = TMDBTrendingClient(token: secret, transport: { _ in throw URLError(.notConnectedToInternet) })
+        do { _ = try await offline.weeklyTrending(.movie); preconditionFailure("must throw") }
+        catch { precondition(error as? TMDBError == .network) }
+        let cancelled = TMDBTrendingClient(token: secret, transport: { _ in throw URLError(.cancelled) })
+        do { _ = try await cancelled.weeklyTrending(.movie); preconditionFailure("must throw") }
+        catch { precondition(error is CancellationError, "Cancellation is not reported as a failure") }
+    }
+
+    // MARK: Trending model (cache, refresh, failure)
+
+    @MainActor
+    static func modelTests() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kyro-trending-\(UUID().uuidString)")
+        try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cacheURL = dir.appendingPathComponent("cache.json")
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        let calls = Calls()
+        let list: (TrendingKind) -> [TrendingTitle] = { kind in (1...15).map { title(kind, $0, "\(kind.rawValue) \($0)") } }
+
+        // Not configured: no fetch, ever.
+        let off = TrendingModel(isConfigured: false, fetch: { calls.fetches.append($0); return [] }, cacheURL: cacheURL, now: { clock })
+        await off.load()
+        precondition(off.phase == .notConfigured && calls.fetches.isEmpty && off.movies.isEmpty)
+
+        // First load fetches both kinds and keeps 15 each.
+        let model = TrendingModel(isConfigured: true, fetch: { calls.fetches.append($0); return list($0) },
+                                  cacheURL: cacheURL, now: { clock })
+        await model.load()
+        precondition(model.phase == .loaded && model.movies.count == 15 && model.shows.count == 15)
+        precondition(Set(calls.fetches) == [.movie, .tv] && calls.fetches.count == 2)
+        precondition(FileManager.default.fileExists(atPath: cacheURL.path), "The last good lists are kept on disk")
+
+        // Within six hours nothing refetches; after six hours it does.
+        clock.addTimeInterval(5 * 3600)
+        await model.load()
+        precondition(calls.fetches.count == 2, "Fresh lists are not refetched")
+        clock.addTimeInterval(2 * 3600)
+        await model.load()
+        precondition(calls.fetches.count == 4, "Lists older than six hours refresh")
+
+        // A new model starts from the fresh disk copy without any request.
+        let restored = TrendingModel(isConfigured: true, fetch: { calls.fetches.append($0); return [] },
+                                     cacheURL: cacheURL, now: { clock })
+        let before = calls.fetches.count
+        await restored.load()
+        precondition(restored.movies.count == 15 && restored.shows.count == 15 && calls.fetches.count == before,
+                     "A fresh disk copy shows immediately and needs no request")
+
+        // A failed refresh keeps what is on screen.
+        clock.addTimeInterval(7 * 3600)
+        let flaky = TrendingModel(isConfigured: true, fetch: { calls.fetches.append($0); throw TMDBError.network },
+                                  cacheURL: cacheURL, now: { clock })
+        await flaky.load()
+        precondition(flaky.movies.count == 15 && flaky.phase == .loaded, "Stale rows beat empty rows when offline")
+
+        // A disk copy older than seven days is discarded, never shown.
+        clock.addTimeInterval(8 * 24 * 3600)
+        let ancient = TrendingModel(isConfigured: true, fetch: { _ in throw TMDBError.network },
+                                    cacheURL: cacheURL, now: { clock })
+        await ancient.load()
+        precondition(ancient.movies.isEmpty && ancient.phase == .failed)
+        precondition(!FileManager.default.fileExists(atPath: cacheURL.path), "Expired data is removed")
+
+        // With nothing cached, failures retry a bounded number of times and then stop.
+        let counter = Calls()
+        let failing = TrendingModel(isConfigured: true, fetch: { counter.fetches.append($0); throw TMDBError.rateLimited },
+                                    cacheURL: nil, now: { clock })
+        await failing.load()
+        precondition(failing.phase == .failed && counter.fetches.count == 6, "One attempt plus two retries, per kind")
+
+        // One kind failing keeps the other and keeps retrying only while something is missing.
+        let partial = TrendingModel(isConfigured: true,
+                                    fetch: { if $0 == .tv { throw TMDBError.network }; return list($0) },
+                                    cacheURL: nil, now: { clock })
+        await partial.load()
+        precondition(partial.movies.count == 15 && partial.shows.isEmpty && partial.phase == .loaded)
+    }
+
+    // MARK: Exact-ID matching
+
+    static func matchingTests() {
+        var movies = LibraryProviderIndex()
+        movies.add(itemID: "m-alpha", providerIDs: ["Tmdb": "100", "Imdb": "tt100"])
+        movies.add(itemID: "m-beta", providerIDs: ["Tmdb": "200"])
+        movies.add(itemID: "m-dupe-1", providerIDs: ["Tmdb": "300"])
+        movies.add(itemID: "m-dupe-2", providerIDs: ["Tmdb": "300"])
+        movies.add(itemID: "m-noids", providerIDs: nil)
+        movies.add(itemID: "m-titleonly", providerIDs: ["Imdb": "tt555"])
+
+        precondition(TrendingMatch.resolve(tmdbID: 100, in: movies, complete: true) == .match(itemID: "m-alpha"))
+        precondition(TrendingMatch.resolve(tmdbID: 200, in: movies, complete: false) == .match(itemID: "m-beta"),
+                     "An exact match stands even when the catalog was only partly read")
+        precondition(TrendingMatch.resolve(tmdbID: 300, in: movies, complete: true) == .ambiguous,
+                     "Two library items with one TMDB ID are never guessed between")
+        precondition(TrendingMatch.resolve(tmdbID: 999, in: movies, complete: true) == .notFound)
+        precondition(TrendingMatch.resolve(tmdbID: 999, in: movies, complete: false) == .unconfirmed,
+                     "Absence is not claimed from a partly read catalog")
+        precondition(TrendingMatch.resolve(tmdbID: 0, in: movies, complete: true) == .notFound)
+        precondition(TrendingMatch.resolve(tmdbID: -5, in: movies, complete: true) == .notFound)
+        precondition(TrendingMatch.resolve(tmdbID: 555, in: movies, complete: true) == .notFound,
+                     "Only the TMDB ID is consulted; an IMDb-only or ID-less item never matches")
+        precondition(movies.tmdbItemIDs(300) == ["m-dupe-1", "m-dupe-2"])
+
+        // Kinds are separate catalogs: series 100 is not movie 100.
+        var series = LibraryProviderIndex()
+        series.add(itemID: "s-one", providerIDs: ["Tmdb": "100"])
+        precondition(TrendingMatch.resolve(tmdbID: 100, in: series, complete: true) == .match(itemID: "s-one"))
+        precondition(TrendingMatch.resolve(tmdbID: 100, in: movies, complete: true) == .match(itemID: "m-alpha"))
+        precondition(LibraryProviderIndex().tmdbItemIDs(100).isEmpty)
+        // The same item reported twice is one item, not an ambiguity.
+        var repeated = LibraryProviderIndex()
+        repeated.add(itemID: "x", providerIDs: ["Tmdb": "1"]); repeated.add(itemID: "x", providerIDs: ["Tmdb": "1"])
+        precondition(TrendingMatch.resolve(tmdbID: 1, in: repeated, complete: true) == .match(itemID: "x"))
+    }
+
+    // MARK: Server-switch isolation and cache rules
+
+    static func cacheTests() {
+        let item = MediaItem(id: "m1", title: "Film", subtitle: "", kind: .movie, imageURL: nil, accent: "purple")
+        let found = TrendingAvailability.available(ConfirmedLibraryTitle(item: item, scope: "A"))
+        let t = title(.movie, 100)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var cache = TrendingAvailabilityCache()
+
+        cache.store(found, scope: "A", title: t, now: now)
+        precondition(cache.answer(scope: "A", title: t, now: now) == found)
+        precondition(cache.answer(scope: "B", title: t, now: now) == nil, "Server A's answer is never read for server B")
+        precondition(cache.answer(scope: "A", title: title(.tv, 100), now: now) == nil, "Movie 100 is not series 100")
+
+        // Lifetimes: found 1h, missing 5min.
+        precondition(cache.answer(scope: "A", title: t, now: now.addingTimeInterval(3599)) == found)
+        precondition(cache.answer(scope: "A", title: t, now: now.addingTimeInterval(3601)) == nil)
+        precondition(cache.answer(scope: "A", title: t, now: now.addingTimeInterval(-10)) == nil, "A clock that went backwards is not trusted")
+        cache.store(.unavailable, scope: "A", title: title(.movie, 5), now: now)
+        precondition(cache.answer(scope: "A", title: title(.movie, 5), now: now.addingTimeInterval(299)) == .unavailable)
+        precondition(cache.answer(scope: "A", title: title(.movie, 5), now: now.addingTimeInterval(301)) == nil)
+
+        // Only settled answers are kept.
+        for unsettled in [TrendingAvailability.pending, .ambiguous, .failed] {
+            cache.store(unsettled, scope: "A", title: title(.movie, 9), now: now)
+            precondition(cache.answer(scope: "A", title: title(.movie, 9), now: now) == nil, "\(unsettled) is always re-asked")
+        }
+
+        // Indexes: complete only, per scope and kind, one hour.
+        var index = LibraryProviderIndex()
+        index.add(itemID: "m1", providerIDs: ["Tmdb": "100"])
+        cache.store(index: index, complete: false, scope: "A", kind: .movie, now: now)
+        precondition(cache.index(scope: "A", kind: .movie, now: now) == nil, "A partial index is never reused")
+        cache.store(index: index, complete: true, scope: "A", kind: .movie, now: now)
+        precondition(cache.index(scope: "A", kind: .movie, now: now)?.tmdbItemIDs(100) == ["m1"])
+        precondition(cache.index(scope: "B", kind: .movie, now: now) == nil)
+        precondition(cache.index(scope: "A", kind: .tv, now: now) == nil)
+        precondition(cache.index(scope: "A", kind: .movie, now: now.addingTimeInterval(3601)) == nil)
+
+        // A logout, account switch, or library refresh forgets everything.
+        cache.removeAll()
+        precondition(cache.answer(scope: "A", title: t, now: now) == nil && cache.index(scope: "A", kind: .movie, now: now) == nil)
+    }
+
+    // MARK: TMDB image boundary
+
+    static func imageTests() {
+        precondition(TMDBImage.url(path: "/abc123.jpg", size: .poster)?.absoluteString == "https://image.tmdb.org/t/p/w342/abc123.jpg")
+        precondition(TMDBImage.url(path: "/b-1_x.jpg", size: .backdrop)?.absoluteString == "https://image.tmdb.org/t/p/w1280/b-1_x.jpg")
+        precondition(TMDBImage.url(path: "/x.jpg", size: .backdropSmall)?.absoluteString.contains("/w300/") == true)
+        // Malformed or hostile paths build no URL.
+        for bad in [nil, "", "/", "abc.jpg", "/../secret", "//evil.example/x.jpg", "/a b.jpg", "/a.jpg?token=1",
+                    "/a.jpg#frag", "https://evil.example/x.jpg", "/é.jpg", String(repeating: "/a", count: 150)] as [String?] {
+            precondition(TMDBImage.url(path: bad, size: .poster) == nil, "Rejected: \(bad ?? "nil")")
+        }
+        // Only image.tmdb.org over https may be fetched; the Silo origin and look-alikes never.
+        precondition(TMDBImage.isAllowed(URL(string: "https://image.tmdb.org/t/p/w342/a.jpg")!))
+        for foreign in ["http://image.tmdb.org/t/p/w342/a.jpg", "https://jellyfin.example.test/Items/1/Images/Primary",
+                        "https://image.tmdb.org.evil.example/a.jpg", "https://evil.example/image.tmdb.org/a.jpg",
+                        "https://image.tmdb.org:8443/a.jpg", "https://api.themoviedb.org/3/trending"] {
+            precondition(!TMDBImage.isAllowed(URL(string: foreign)!), "Refused: \(foreign)")
+        }
+    }
+}

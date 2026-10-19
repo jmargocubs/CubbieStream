@@ -12,6 +12,7 @@
     <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
     <key>LSRequiresIPhoneOS</key><true/>
+    <key>TMDBReadAccessToken</key><string>$(TMDB_READ_ACCESS_TOKEN)</string>
     <key>UIBackgroundModes</key>
     <array><string>audio</string></array>
     <key>UIApplicationSceneManifest</key>

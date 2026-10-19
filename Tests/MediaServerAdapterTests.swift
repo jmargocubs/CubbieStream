@@ -162,6 +162,16 @@ struct MediaServerAdapterTests {
         precondition(ids.items.first?.ids?["Imdb"] == "tt1")
         let artwork = try await adapter.artworkData(session: session, at: movie.imageURL!)
         precondition(artwork.count == 3)
+        // The Silo token must never reach another host: foreign artwork URLs are refused outright.
+        for foreign in ["https://image.tmdb.org/t/p/w342/poster.jpg", "http://fixture.invalid/Items/m1/Images/Primary",
+                        "https://other.example.test/Items/m1/Images/Primary"] {
+            do {
+                _ = try await adapter.artworkData(session: session, at: URL(string: foreign)!)
+                preconditionFailure("A foreign artwork URL must not be fetched with the Silo token")
+            } catch let error as JellyfinAPIError {
+                guard case .invalidResponse = error else { preconditionFailure("Unexpected error \(error)") }
+            }
+        }
         let source = try await adapter.playbackSource(session: session, itemID: "m1")
         precondition(source.mode == .directPlay && source.url.query?.contains("PlaySessionId=play-1") == true)
         precondition(source.url.query?.contains("api_key") != true)

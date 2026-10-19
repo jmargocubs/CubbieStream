@@ -23,28 +23,31 @@ private enum OutlinedRank {
     }
 }
 
+/// One numbered trending row. A poster is a TMDB title, so every poster opens its details on the
+/// first tap whether or not the title is on the server. The row only reports which title was
+/// tapped; Home owns the single navigation destination.
 struct TopTenRow: View {
-    let kind: SimklKind
-    let entries: [TopTenModel.Entry]
-    let service: LibraryService
+    let kind: TrendingKind
+    let titles: [TrendingTitle]
+    let onSelect: (HomeSelection) -> Void
 
     var body: some View {
-        if !entries.isEmpty {
+        if !titles.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(kind.heading)
                         .font(.title2.bold())
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
-                    Text("This week")
+                    Text("This week · Trending on TMDB")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(KyroTheme.textSecondary)
                 }
                 .padding(.horizontal, 20)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .bottom, spacing: 10) {
-                        ForEach(entries) { entry in
-                            TopTenCard(entry: entry, service: service)
+                        ForEach(Array(titles.enumerated()), id: \.element.id) { index, title in
+                            TopTenCard(rank: index + 1, title: title) { onSelect(.trending(title)) }
                         }
                     }
                     .padding(.horizontal, 20)
@@ -55,14 +58,15 @@ struct TopTenRow: View {
 }
 
 private struct TopTenCard: View {
-    let entry: TopTenModel.Entry
-    let service: LibraryService
+    let rank: Int
+    let title: TrendingTitle
+    let open: () -> Void
 
     private let posterWidth: CGFloat = 118
     private let numberHeight: CGFloat = 150
 
     var body: some View {
-        let number = OutlinedRank.image(entry.ranked.rank)
+        let number = OutlinedRank.image(rank)
         let numberWidth = numberHeight * number.size.width / number.size.height
         HStack(alignment: .bottom, spacing: 0) {
             Image(uiImage: number)
@@ -71,46 +75,15 @@ private struct TopTenCard: View {
                 .frame(width: numberWidth, height: numberHeight)
                 .padding(.trailing, -numberWidth * 0.42)
                 .accessibilityHidden(true)
-            posterLink
-                .frame(width: posterWidth, height: posterWidth * 1.5)
-                .zIndex(1)
-        }
-    }
-
-    @ViewBuilder private var posterLink: some View {
-        if let item = entry.libraryItem {
-            NavigationLink(destination: MediaDetailView(item: item, service: service)) {
-                ArtworkView(item: item, service: service)
+            Button(action: open) {
+                TMDBImageView(path: title.posterPath, size: .poster)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Number \(entry.ranked.rank), \(entry.ranked.title)")
-        } else {
-            simklPoster
-                .overlay(alignment: .bottom) {
-                    if !entry.matchPending {
-                        Text("Not in library")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(.black.opacity(0.7), in: Capsule())
-                            .padding(.bottom, 8)
-                    }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Number \(entry.ranked.rank), \(entry.ranked.title)\(entry.matchPending ? "" : ", not in your library")")
+            .frame(width: posterWidth, height: posterWidth * 1.5)
+            .zIndex(1)
+            .accessibilityLabel("Number \(rank), \(title.title)")
+            .accessibilityAddTraits(.isButton)
         }
-    }
-
-    /// Simkl's public poster. It deliberately bypasses `ArtworkView`, whose
-    /// pipeline attaches the Silo token to every request it makes.
-    private var simklPoster: some View {
-        AsyncImage(url: SimklImage.posterURL(path: entry.ranked.posterPath)) { phase in
-            switch phase {
-            case .success(let image): image.resizable().scaledToFill()
-            default:
-                LinearGradient(colors: [KyroTheme.surface.opacity(0.92), KyroTheme.background],
-                               startPoint: .top, endPoint: .bottom)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 }

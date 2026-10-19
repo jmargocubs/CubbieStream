@@ -150,7 +150,21 @@ struct JellyfinAPIClient {
         return response.items
     }
 
+    /// True only for URLs on the connected server's own origin. The Silo token is attached to
+    /// artwork requests, so a URL for any other host must never reach this client.
+    func isServerOrigin(_ url: URL) -> Bool {
+        func origin(_ url: URL) -> (String, String, Int)? {
+            guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else { return nil }
+            return (scheme, host, url.port ?? (scheme == "https" ? 443 : 80))
+        }
+        guard let candidate = origin(url), let server = origin(serverURL) else { return false }
+        return candidate == server
+    }
+
     func artworkData(url: URL) async throws -> Data {
+        guard isServerOrigin(url) else {
+            throw JellyfinAPIError.invalidResponse("Artwork URL does not belong to the connected server.")
+        }
         var request = URLRequest(url: url)
         request.cachePolicy = .returnCacheDataElseLoad
         request.timeoutInterval = 20

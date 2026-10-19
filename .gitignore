@@ -24,6 +24,9 @@ build/
 !.env.example
 Secrets.swift
 LocalConfig.swift
+# Real build credentials (the committed template is Config/Secrets.xcconfig.template)
+Secrets.xcconfig
+**/Secrets.xcconfig
 
 # Temporary tooling output
 .swiftpm/

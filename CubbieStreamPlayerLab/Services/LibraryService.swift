@@ -60,6 +60,14 @@ final class LibraryService {
     private(set) var resolvedNextUpIdentifiers = Set<String>()
     @ObservationIgnored private var inFlightNextUpResolutions = Set<String>()
     @ObservationIgnored private var failedNextUpResolution = Set<String>()
+    /// Trending-title availability answers and complete catalog indexes, keyed by session scope.
+    @ObservationIgnored private var trendingCache = TrendingAvailabilityCache()
+    /// One shared catalog read per (scope, kind). A details view going away does not cancel it.
+    @ObservationIgnored private var catalogIndexTasks: [String: (id: UUID, task: Task<CatalogIndex?, Never>)] = [:]
+    typealias CatalogIndex = (index: LibraryProviderIndex, complete: Bool)
+    /// Bumped whenever availability is reset (logout, library refresh). A details view keys its
+    /// check on it, so a reset that interrupts a check makes the view ask again, not show a failure.
+    private(set) var trendingGeneration = 0
 
     var artworkScope: String { "\(artworkInstanceID)|\(sessionGeneration)|\(user?.id ?? "")|\(serverURL.absoluteString)" }
 
@@ -157,6 +165,7 @@ final class LibraryService {
         artworkTasks.removeAll()
         artworkOrphans = ArtworkOrphanRetention<URL>(limit: 2)
         artworkCache.removeAll()
+        resetTrendingAvailability()
     }
 
 #if DEBUG || ARTWORK_DIAGNOSTICS
@@ -389,7 +398,9 @@ final class LibraryService {
         guard isAuthenticated, !isLoading else { return }
         isLoading = true; errorMessage = nil
         defer { isLoading = false }
+        resetTrendingAvailability()
         await loadLibraries(generation: sessionGeneration)
+        resetTrendingAvailability()
     }
 
     private func loadLibraries(generation: Int) async {
@@ -570,6 +581,91 @@ final class LibraryService {
             guard let page = try? await adapter.providerIDPage(session: context, kind: kind,
                                                                 startIndex: start, limit: pageSize)
             else { return index.itemCount > 0 ? (index, false) : nil }
+            for item in page.items { index.add(itemID: item.itemID, providerIDs: item.ids) }
+            start += page.items.count
+            if page.items.isEmpty || start >= page.totalCount { return (index, true) }
+        }
+        return (index, false)
+    }
+
+    // MARK: Trending availability
+
+    /// Cancels in-flight catalog reads and forgets every availability answer and index.
+    private func resetTrendingAvailability() {
+        catalogIndexTasks.values.forEach { $0.task.cancel() }
+        catalogIndexTasks.removeAll()
+        trendingCache.removeAll()
+        trendingGeneration += 1
+    }
+
+    /// Whether a trending title is on the active server, by exact TMDB ID in the matching kind's
+    /// catalog and nothing else. The session is captured before the first suspension and compared
+    /// after every one, so an answer for one server is never returned for another; a mismatch
+    /// reports `.pending` and the caller asks again under the new scope.
+    func trendingAvailability(for title: TrendingTitle) async -> TrendingAvailability {
+        let scope = artworkScope
+        let generation = trendingGeneration
+        guard isAuthenticated, title.isValid, let context = currentSession else { return .failed }
+        if let known = trendingCache.answer(scope: scope, title: title) { return known }
+        guard let catalog = await catalogIndex(for: title.kind, scope: scope, context: context) else {
+            // A read cancelled by a reset or a scope change is not a failure: ask again.
+            return scope == artworkScope && generation == trendingGeneration ? .failed : .pending
+        }
+        guard scope == artworkScope, generation == trendingGeneration else { return .pending }
+        let result: TrendingAvailability
+        switch TrendingMatch.resolve(tmdbID: title.tmdbID, in: catalog.index, complete: catalog.complete) {
+        case .notFound: result = .unavailable
+        case .unconfirmed: result = .failed
+        case .ambiguous: result = .ambiguous
+        case .match(let itemID):
+            // The index is the only link to a library item. MediaItem carries no provider IDs, so
+            // the re-read can confirm the ID and kind but never substitutes for the TMDB match.
+            guard let item = try? await adapter.item(session: context, id: itemID) else {
+                return scope == artworkScope && generation == trendingGeneration ? .failed : .pending
+            }
+            guard scope == artworkScope, generation == trendingGeneration else { return .pending }
+            guard item.id == itemID, item.kind == title.kind.libraryKind else { return .failed }
+            result = .available(ConfirmedLibraryTitle(item: item, scope: scope))
+        }
+        guard generation == trendingGeneration else { return .pending }
+        trendingCache.store(result, scope: scope, title: title)
+        return result
+    }
+
+    private func catalogIndex(for kind: TrendingKind, scope: String, context: MediaServerSession) async -> CatalogIndex? {
+        if let cached = trendingCache.index(scope: scope, kind: kind) { return (cached, true) }
+        let key = "\(scope)|\(kind.rawValue)"
+        if let running = catalogIndexTasks[key] { return await running.task.value }
+        let adapter = adapter
+        let id = UUID()
+        let task = Task<CatalogIndex?, Never> { @MainActor [weak self] in
+            let result = await Self.readCatalog(adapter: adapter, context: context, kind: kind.libraryKind)
+            guard let self else { return result }
+            // Only this task's own entry is cleared, and a read cancelled by a reset stores nothing,
+            // so a stale index can never outlive the reset that cancelled it.
+            if self.catalogIndexTasks[key]?.id == id { self.catalogIndexTasks[key] = nil }
+            guard !Task.isCancelled else { return nil }
+            if let result, scope == self.artworkScope {
+                self.trendingCache.store(index: result.index, complete: result.complete, scope: scope, kind: kind)
+            }
+            return result
+        }
+        catalogIndexTasks[key] = (id, task)
+        return await task.value
+    }
+
+    /// Reads the whole catalog of one kind (bounded to 20 pages of 500). A failed or cancelled read
+    /// returns nil rather than a partial index; hitting the page bound returns `complete: false`.
+    nonisolated private static func readCatalog(adapter: any MediaServerAdapter, context: MediaServerSession,
+                                                kind: MediaKind) async -> CatalogIndex? {
+        var index = LibraryProviderIndex()
+        let pageSize = 500, maxPages = 20
+        var start = 0
+        for _ in 0..<maxPages {
+            if Task.isCancelled { return nil }
+            guard let page = try? await adapter.providerIDPage(session: context, kind: kind,
+                                                                startIndex: start, limit: pageSize)
+            else { return nil }
             for item in page.items { index.add(itemID: item.itemID, providerIDs: item.ids) }
             start += page.items.count
             if page.items.isEmpty || start >= page.totalCount { return (index, true) }

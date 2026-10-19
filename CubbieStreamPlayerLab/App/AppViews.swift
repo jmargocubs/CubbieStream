@@ -124,14 +124,26 @@ struct CubbieStreamRootView: View {
 struct HomeView: View {
     let model: AppViewModel
     private var service: LibraryService { model.libraryService }
-    @State private var topTen = TopTenModel()
+    @State private var trending = TrendingModel()
+    /// The one navigation state for everything Home can open. Rows report taps; this view alone
+    /// owns the destination, outside the lazy stack, so a tap is never lost to a destination that
+    /// was not loaded and a rapid second tap cannot push a second screen.
+    @State private var selection: HomeSelection?
+    @Environment(\.scenePhase) private var scenePhase
+
+    private func select(_ new: HomeSelection) {
+        guard let next = HomeNavigation.select(new, current: selection) else { return }
+        if case .library(let item) = next { ArtworkPrefetch.warmHero(for: item, service: service) }
+        selection = next
+    }
+
     var body: some View {
         ZStack(alignment: .topTrailing) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 30) {
                     if !service.featuredItems.isEmpty {
                         FeaturedCarousel(items: service.featuredItems, service: service,
-                                         isActive: model.selectedTab == .home)
+                                         isActive: model.selectedTab == .home, onSelect: select)
                     } else if service.isLoading {
                         KyroWordmark()
                             .frame(maxWidth: .infinity, minHeight: 250)
@@ -143,15 +155,16 @@ struct HomeView: View {
                             Button("Refresh library", action: model.connect).buttonStyle(.borderedProminent)
                         }.padding(.horizontal, 20).padding(.top, 80)
                     }
-                    // Featured, Continue Watching, the two Top 10 rows, then the rest.
+                    // Featured, Continue Watching, the two trending rows, then the library rows.
+                    // Everything but the trending rows comes from the active server's library.
                     let rows = service.discoveryRows.filter { $0.kind != .nextUp }
                     ForEach(rows.filter { $0.kind == .continueWatching }) { row in
-                        DiscoveryContentRow(row: row, service: service)
+                        DiscoveryContentRow(row: row, service: service, onSelect: select)
                     }
-                    TopTenRow(kind: .movie, entries: topTen.movies, service: service)
-                    TopTenRow(kind: .tv, entries: topTen.shows, service: service)
+                    TopTenRow(kind: .movie, titles: trending.movies, onSelect: select)
+                    TopTenRow(kind: .tv, titles: trending.shows, onSelect: select)
                     ForEach(rows.filter { $0.kind != .continueWatching }) { row in
-                        DiscoveryContentRow(row: row, service: service)
+                        DiscoveryContentRow(row: row, service: service, onSelect: select)
                     }
                     if service.discoveryRows.isEmpty && service.isLoading && !service.featuredItems.isEmpty {
                         ProgressView("Finding more to watch…").frame(maxWidth: .infinity)
@@ -164,9 +177,17 @@ struct HomeView: View {
         .background(AppPalette.background)
         .scrollIndicators(.hidden)
         .toolbar(.hidden, for: .navigationBar)
-        .task(id: service.isAuthenticated) {
-            guard service.isAuthenticated else { return }
-            await topTen.load(service: service)
+        .navigationDestination(item: $selection) { selected in
+            switch selected {
+            case .library(let item): MediaDetailView(item: item, service: service)
+            case .trending(let title): TrendingDetailView(title: title, service: service)
+            }
+        }
+        // Trending is global, so it loads once per foreground; the model refreshes only when its
+        // cached lists are older than six hours.
+        .task(id: "\(service.isAuthenticated)|\(scenePhase == .active)") {
+            guard service.isAuthenticated, scenePhase == .active else { return }
+            await trending.load()
         }
     }
 
@@ -366,6 +387,7 @@ struct SearchView: View {
 struct SettingsView: View {
     @Bindable var model: AppViewModel
     @Environment(PlaybackCoordinator.self) private var playback
+    @State private var simkl = SimklSettings()
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
@@ -398,6 +420,8 @@ struct SettingsView: View {
                 }
                 .padding(20).frame(maxWidth: .infinity, alignment: .leading)
                 .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+                simklSection
+                aboutSection
 #if DEBUG || ARTWORK_DIAGNOSTICS
                 NavigationLink {
                     ArtworkDiagnosticsView()
@@ -426,6 +450,56 @@ struct SettingsView: View {
         .background(AppPalette.background)
         .scrollIndicators(.hidden)
         .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+extension SettingsView {
+    /// Optional Simkl integration. Off by default; Home never depends on it. Account sign-in
+    /// and the opt-in lists both need a Simkl app registration that this build does not have.
+    fileprivate var simklSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("SIMKL (OPTIONAL)", systemImage: "chart.line.uptrend.xyaxis")
+                .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
+            Text("Not connected").font(.headline)
+            Text("Optional and off by default. The trending rows on Home come from TMDB, not Simkl.")
+                .font(.subheadline).foregroundStyle(.white.opacity(0.65))
+            Toggle(isOn: $simkl.discoveryListsEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Most Watched lists from Simkl").font(.subheadline.weight(.semibold))
+                    Text("Weekly public rankings, matched to your library on this device.")
+                        .font(.caption).foregroundStyle(.white.opacity(0.6))
+                }
+            }
+            .disabled(simkl.availability != .available)
+            .tint(KyroTheme.highlight)
+            if simkl.availability == .requiresAppRegistration {
+                Text("Unavailable in this build. Simkl requires a registered app for sign-in and for its lists, and Kyro has not been registered yet.")
+                    .font(.caption).foregroundStyle(.white.opacity(0.6))
+            }
+            Text("Kyro does not sync your viewing history or send your library to Simkl.")
+                .font(.caption).foregroundStyle(.white.opacity(0.6))
+        }
+        .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+    }
+}
+
+extension SettingsView {
+    /// TMDB's required attribution notice. The text is TMDB's own wording from its API terms.
+    fileprivate var aboutSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("ABOUT", systemImage: "info.circle")
+                .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
+            Text("Trending titles")
+                .font(.headline)
+            Text("This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.")
+                .font(.subheadline).foregroundStyle(.white.opacity(0.65))
+            Text("Trending rows on Home show what is popular this week, whether or not a title is on your server.")
+                .font(.caption).foregroundStyle(.white.opacity(0.6))
+        }
+        .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -516,6 +590,8 @@ private struct FilterPill: View {
 private struct DiscoveryContentRow: View {
     let row: DiscoveryRow
     let service: LibraryService
+    let onSelect: (HomeSelection) -> Void
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -526,12 +602,14 @@ private struct DiscoveryContentRow: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(Array(row.items.enumerated()), id: \.element.id) { index, item in
-                        DiscoveryCard(item: item, service: service, showsProgress: row.kind == .continueWatching)
-                            .onAppear {
-                                ArtworkPrefetch.prefetch(
-                                    items: row.items, around: index, service: service,
-                                    wide: true, targetPixelWidth: 720)
-                            }
+                        DiscoveryCard(item: item, service: service, showsProgress: row.kind == .continueWatching) {
+                            onSelect(.library(item))
+                        }
+                        .onAppear {
+                            ArtworkPrefetch.prefetch(
+                                items: row.items, around: index, service: service,
+                                wide: true, targetPixelWidth: 720)
+                        }
                     }
                     if row.hasMore {
                         ProgressView()
@@ -548,12 +626,13 @@ private struct DiscoveryCard: View {
     let item: MediaItem
     let service: LibraryService
     let showsProgress: Bool
+    let open: () -> Void
     private var progress: Double {
         guard let minutes = item.runtimeMinutes, minutes > 0 else { return 0 }
         return min(1, Double(item.resumePositionTicks) / Double(minutes * 60 * 10_000_000))
     }
     var body: some View {
-        NavigationLink(destination: MediaDetailView(item: item, service: service)) {
+        Button(action: open) {
             VStack(alignment: .leading, spacing: 8) {
                 ArtworkView(item: item, service: service, wide: true, targetPixelWidth: 720)
                     .frame(width: 245, height: 138).clipped()

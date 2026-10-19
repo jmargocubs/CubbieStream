@@ -1,0 +1,147 @@
+import Foundation
+
+enum TrendingKind: String, Codable, Hashable {
+    case movie
+    case tv
+
+    /// The library kind whose catalog may contain this title. Movies and series are never
+    /// matched against each other, even when their TMDB numbers coincide.
+    var libraryKind: MediaKind { self == .movie ? .movie : .series }
+    var heading: String { self == .movie ? "Top 15 Trending Movies" : "Top 15 Trending Series" }
+}
+
+/// A title in a trending row. It is TMDB's identity and metadata only: it carries no server
+/// item ID and is not a `MediaItem`, so it can never be handed to the library artwork or
+/// playback paths by accident. Equality and hashing use identity (`kind` and `tmdbID`) alone,
+/// so a refresh that changes the overview or artwork does not make an open selection unequal.
+struct TrendingTitle: Identifiable, Hashable, Codable {
+    let kind: TrendingKind
+    let tmdbID: Int
+    let title: String
+    let year: Int?
+    let overview: String?
+    let posterPath: String?
+    let backdropPath: String?
+
+    var id: String { "tmdb-\(kind.rawValue)-\(tmdbID)" }
+    var isValid: Bool { tmdbID > 0 && !title.isEmpty }
+
+    static func == (lhs: TrendingTitle, rhs: TrendingTitle) -> Bool {
+        lhs.kind == rhs.kind && lhs.tmdbID == rhs.tmdbID
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(kind)
+        hasher.combine(tmdbID)
+    }
+}
+
+/// What Home can open. Library rows carry a real server item; trending rows carry TMDB identity.
+enum HomeSelection: Hashable {
+    case library(MediaItem)
+    case trending(TrendingTitle)
+
+    var isValid: Bool {
+        switch self {
+        case .library(let item): !item.id.isEmpty && !item.title.isEmpty
+        case .trending(let title): title.isValid
+        }
+    }
+}
+
+/// Opening is idempotent: while a title is already open, further taps do nothing, so a rapid
+/// second tap cannot push a second details screen. Home clears `current` when the user goes back.
+enum HomeNavigation {
+    static func select(_ new: HomeSelection, current: HomeSelection?) -> HomeSelection? {
+        if let current { return current }
+        return new.isValid ? new : nil
+    }
+}
+
+/// Where a trending title stands against the active server's library.
+enum TrendingAvailability: Equatable {
+    case pending
+    /// Confirmed by exact TMDB ID. `scope` is the session the match was made on; playback and
+    /// navigation must still be on that scope or the match is void.
+    case available(ConfirmedLibraryTitle)
+    case unavailable
+    /// More than one library item carries this TMDB ID, so no single title can be confirmed.
+    case ambiguous
+    /// The library could not be read (or only partly), so absence cannot be claimed.
+    case failed
+}
+
+struct ConfirmedLibraryTitle: Equatable {
+    let item: MediaItem
+    let scope: String
+}
+
+/// Pure outcome of looking one TMDB ID up in one kind's catalog index. Titles and years are
+/// never compared: a remake cannot match an original, and a missing ID matches nothing.
+enum TrendingMatch: Equatable {
+    case match(itemID: String)
+    case ambiguous
+    case notFound
+    /// Nothing matched, but the catalog was only partly read, so absence is unproven.
+    case unconfirmed
+
+    static func resolve(tmdbID: Int, in index: LibraryProviderIndex, complete: Bool) -> TrendingMatch {
+        guard tmdbID > 0 else { return .notFound }
+        let ids = index.tmdbItemIDs(tmdbID)
+        switch ids.count {
+        case 0: return complete ? .notFound : .unconfirmed
+        case 1: return .match(itemID: ids[0])
+        default: return .ambiguous
+        }
+    }
+}
+
+/// Availability and catalog-index caches, both keyed by session scope so one server's answers
+/// can never be read for another. Only complete indexes are kept; a partial read is never reused.
+struct TrendingAvailabilityCache {
+    static let indexLifetime: TimeInterval = 60 * 60
+    static let foundLifetime: TimeInterval = 60 * 60
+    static let missingLifetime: TimeInterval = 5 * 60
+
+    struct Entry { let value: TrendingAvailability; let at: Date }
+    struct IndexEntry { let index: LibraryProviderIndex; let at: Date }
+
+    private var answers: [String: Entry] = [:]
+    private var indexes: [String: IndexEntry] = [:]
+
+    private static func answerKey(scope: String, title: TrendingTitle) -> String { "\(scope)|\(title.id)" }
+    private static func indexKey(scope: String, kind: TrendingKind) -> String { "\(scope)|\(kind.rawValue)" }
+
+    func answer(scope: String, title: TrendingTitle, now: Date = Date()) -> TrendingAvailability? {
+        guard let entry = answers[Self.answerKey(scope: scope, title: title)] else { return nil }
+        let lifetime = entry.value == .unavailable ? Self.missingLifetime : Self.foundLifetime
+        let age = now.timeIntervalSince(entry.at)
+        return age >= 0 && age < lifetime ? entry.value : nil
+    }
+
+    /// Only settled answers are kept. Pending, ambiguous, and failed results are always re-asked.
+    mutating func store(_ value: TrendingAvailability, scope: String, title: TrendingTitle, now: Date = Date()) {
+        switch value {
+        case .available, .unavailable: answers[Self.answerKey(scope: scope, title: title)] = Entry(value: value, at: now)
+        case .pending, .ambiguous, .failed: break
+        }
+    }
+
+    func index(scope: String, kind: TrendingKind, now: Date = Date()) -> LibraryProviderIndex? {
+        guard let entry = indexes[Self.indexKey(scope: scope, kind: kind)] else { return nil }
+        let age = now.timeIntervalSince(entry.at)
+        return age >= 0 && age < Self.indexLifetime ? entry.index : nil
+    }
+
+    /// A partial index is refused: reusing it would turn every later lookup into a false "missing".
+    mutating func store(index: LibraryProviderIndex, complete: Bool, scope: String, kind: TrendingKind,
+                        now: Date = Date()) {
+        guard complete else { return }
+        indexes[Self.indexKey(scope: scope, kind: kind)] = IndexEntry(index: index, at: now)
+    }
+
+    mutating func removeAll() {
+        answers.removeAll()
+        indexes.removeAll()
+    }
+}

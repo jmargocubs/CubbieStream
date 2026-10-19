@@ -92,6 +92,16 @@ enum TrendingPresentation: Equatable {
         return .library(confirmed.item)
     }
 
+    /// The "checking" state is for a title with no settled answer on this session. A title already
+    /// answered (matched or not in the library) keeps showing that answer while a recheck runs,
+    /// so reopening it never flashes back to "Checking your library…".
+    static func needsPendingReset(current: TrendingAvailability, answeredScope: String?, currentScope: String) -> Bool {
+        switch current {
+        case .available, .unavailable: return answeredScope != currentScope
+        case .pending, .ambiguous, .failed: return true
+        }
+    }
+
     /// An already-confirmed series is not demoted by a recheck that only failed or was interrupted
     /// (a library refresh, a dropped request): a viewer in the middle of the episode list keeps it.
     /// A definite answer (not found, ambiguous, or a new match) or a changed session replaces it.

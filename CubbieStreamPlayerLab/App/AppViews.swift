@@ -131,6 +131,11 @@ struct HomeView: View {
     @State private var selection: HomeSelection?
     @Environment(\.scenePhase) private var scenePhase
 
+    private var warmKey: String {
+        "\(service.artworkScope)|\(service.isLoading)|\(service.trendingGeneration)|\(scenePhase == .active)|"
+            + trending.shows.map(\.id).joined(separator: ",")
+    }
+
     private func select(_ new: HomeSelection) {
         guard let next = HomeNavigation.select(new, current: selection) else { return }
         if case .library(let item) = next { ArtworkPrefetch.warmHero(for: item, service: service) }
@@ -188,6 +193,13 @@ struct HomeView: View {
         .task(id: "\(service.isAuthenticated)|\(scenePhase == .active)") {
             guard service.isAuthenticated, scenePhase == .active else { return }
             await trending.load()
+        }
+        // Once the library has loaded, settle which trending series are on this server, at low
+        // priority, so tapping one opens the series screen directly instead of swapping to it.
+        .task(id: warmKey, priority: .utility) {
+            guard service.isAuthenticated, !service.isLoading, scenePhase == .active,
+                  !trending.shows.isEmpty else { return }
+            await service.warmTrendingAvailability(for: trending.shows)
         }
     }
 
@@ -861,8 +873,6 @@ struct FullScreenPlaybackView: View {
     @State private var adjustmentRejected = false
     @State private var brightnessSession = BrightnessSession()
     @State private var brightnessLevel = 1.0
-    @State private var volumeMonitor = SystemVolumeMonitor()
-    @State private var volumeLevel = 1.0
     @State private var nextEpisodeItem: MediaItem?
     @State private var isPreparingNextEpisode = false
     @State private var nextEpisodeError: String?
@@ -957,11 +967,10 @@ struct FullScreenPlaybackView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
 
-                // Volume / Brightness indicator
+                // Brightness indicator. The system shows its own volume indicator.
                 if let indicatorSide, geometry.size.width > geometry.size.height {
                     adjustmentIndicator(for: indicatorSide)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity,
-                               alignment: indicatorSide == .volume ? .trailing : .leading)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         .padding(.horizontal, 28)
                         .allowsHitTesting(false)
                         .transition(.opacity)
@@ -1035,15 +1044,10 @@ struct FullScreenPlaybackView: View {
                 UIScreen.main.brightness = CGFloat(original)
             }
         }
-        .onChange(of: volumeMonitor.level) { _, level in
-            showVolumeAdjustment(level)
-        }
         .task {
             controls.activity()
             brightnessSession.begin(current: Double(UIScreen.main.brightness))
             brightnessLevel = Double(UIScreen.main.brightness)
-            volumeMonitor.begin()
-            volumeLevel = volumeMonitor.level
             playback.refreshPictureInPicture()
             playback.fullscreenDidAppear()
             await checkNextEpisode()
@@ -1052,7 +1056,6 @@ struct FullScreenPlaybackView: View {
             controls.cancelTimer()
             feedbackTask?.cancel()
             indicatorTask?.cancel()
-            volumeMonitor.end()
             if let original = brightnessSession.end() {
                 UIScreen.main.brightness = CGFloat(original)
             }
@@ -1412,7 +1415,7 @@ struct FullScreenPlaybackView: View {
             .simultaneousGesture(verticalGesture(size: size))
     }
 
-    private enum AdjustmentSide: Equatable { case brightness, volume, minimize }
+    private enum AdjustmentSide: Equatable { case brightness, minimize }
 
     private func verticalGesture(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 12).onChanged { value in
@@ -1460,12 +1463,9 @@ struct FullScreenPlaybackView: View {
     }
 
     private func adjustmentIndicator(for side: AdjustmentSide) -> some View {
-        let isVolume = side == .volume
-        let level = isVolume ? volumeLevel : brightnessLevel
+        let level = brightnessLevel
         return VStack(spacing: 9) {
-            Image(systemName: isVolume
-                  ? (level < 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                  : "sun.max.fill")
+            Image(systemName: "sun.max.fill")
             Capsule().fill(.white.opacity(0.25)).frame(width: 8, height: 105)
                 .overlay(alignment: .bottom) {
                     Capsule().fill(.white).frame(width: 8, height: 105 * level)
@@ -1476,23 +1476,6 @@ struct FullScreenPlaybackView: View {
         .foregroundStyle(.white)
         .padding(14)
         .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 16))
-    }
-
-    /// Shows the volume indicator while the system output level changes, then fades it out
-    /// on the same 1.5 s timing the brightness indicator uses after a vertical drag.
-    private func showVolumeAdjustment(_ level: Double) {
-        guard !controls.isLocked else { return }
-        volumeLevel = min(1, max(0, level))
-        indicatorSide = .volume
-        // A hardware-button or AirPods change keeps visible controls up; with the controls
-        // hidden it shows only this indicator.
-        if controls.isVisible { controls.activity() }
-        indicatorTask?.cancel()
-        indicatorTask = Task {
-            try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled else { return }
-            if indicatorSide == .volume { indicatorSide = nil }
-        }
     }
 
     private func showSeekFeedback(_ direction: Int) {

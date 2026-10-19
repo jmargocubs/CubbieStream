@@ -114,6 +114,16 @@ struct TrendingTests {
                      "A match from the previous session is dropped, not kept")
         precondition(TrendingPresentation.settle(current: found, result: .failed, currentScope: "B") == .failed)
         precondition(TrendingPresentation.settle(current: .pending, result: .failed, currentScope: "A") == .failed)
+        // Reopening an already-answered title never flashes "Checking your library…" again.
+        precondition(!TrendingPresentation.needsPendingReset(current: found, answeredScope: "A", currentScope: "A"))
+        precondition(!TrendingPresentation.needsPendingReset(current: .unavailable, answeredScope: "A", currentScope: "A"))
+        // ...but a new session, an unanswered title, and every unsettled state do show it.
+        precondition(TrendingPresentation.needsPendingReset(current: found, answeredScope: "A", currentScope: "B"))
+        precondition(TrendingPresentation.needsPendingReset(current: .unavailable, answeredScope: nil, currentScope: "A"))
+        for unsettled in [TrendingAvailability.pending, .ambiguous, .failed] {
+            precondition(TrendingPresentation.needsPendingReset(current: unsettled, answeredScope: "A", currentScope: "A"),
+                         "\(unsettled) is rechecked from the checking state")
+        }
         let other = TrendingAvailability.available(ConfirmedLibraryTitle(
             item: MediaItem(id: "series-2", title: "Other", subtitle: "", kind: .series, imageURL: nil, accent: "orange"), scope: "A"))
         precondition(TrendingPresentation.settle(current: found, result: other, currentScope: "A") == other,

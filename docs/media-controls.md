@@ -38,20 +38,18 @@ attempts at an in-app control were removed after device testing: an invisible fu
 swipes mostly missed and the strip swallowed taps), and a top-bar speaker button opening an
 `MPVolumeView` panel. Nothing in the player uses `MPVolumeView` now.
 
-`SystemVolumeMonitor` observes the read-only `AVAudioSession.outputVolume`. When the level
-changes from the hardware buttons or AirPods, the player shows the brightness-style indicator
-(speaker icon, 1.5 s fade), which does not hit-test. A right-side vertical drag is rejected
-and never touches engine gain.
+Kyro shows no volume indicator of its own: iOS already shows its native one when the hardware
+buttons are pressed, so a second one would only duplicate it. A right-side vertical drag is
+rejected and never touches engine gain.
 
 ## Device verification required
 
 - AirPods play/pause (single press), in fullscreen, mini-player, PiP, and with the
   screen locked; no response when nothing is playing.
 - Lock-screen and Control Center title, scrubber, play/pause, and ±15 s.
-- Hardware volume buttons and AirPods volume change the output volume, and the fading
-  indicator appears while playing in fullscreen.
+- Hardware volume buttons and AirPods volume change the output volume and show only the
+  system's own indicator; Kyro draws none.
 - No speaker button in the top bar; taps anywhere on the video, including the right edge,
   show and hide the controls.
 - Interruption (call, Siri) pause/resume and AirPods removal pause, handled by Aether
   and AVPlayer, not Kyro.
-- The indicator needs a device: the Simulator has no hardware volume buttons.

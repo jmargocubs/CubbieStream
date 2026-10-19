@@ -632,6 +632,21 @@ final class LibraryService {
         return result
     }
 
+    /// Checks trending series ahead of a tap so opening one needs no loading step and no screen swap.
+    /// It uses the same session-scoped, exact-ID check as the details screen and shares its catalog
+    /// read, so the cost is one series catalog read plus one item read per match, cached for an hour.
+    /// It stops at the first failure rather than hammering a server that is not answering.
+    func warmTrendingAvailability(for titles: [TrendingTitle]) async {
+        for title in titles where title.kind == .tv {
+            if Task.isCancelled { return }
+            let result = await trendingAvailability(for: title)
+            if result == .failed || result == .pending { return }
+            // Only a completely read catalog is cached. If it is not (a library past the page bound),
+            // stop rather than re-read every page for each remaining title.
+            if trendingCache.index(scope: artworkScope, kind: title.kind) == nil { return }
+        }
+    }
+
     /// A settled answer already known for the active session, without any request. It lets a
     /// details screen open directly in its final state for a title checked before.
     func knownTrendingAvailability(for title: TrendingTitle) -> TrendingAvailability? {

@@ -11,6 +11,8 @@ struct TrendingDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(PlaybackCoordinator.self) private var playback
     @State private var availability: TrendingAvailability
+    /// The session the current settled answer was made on, so a recheck never flashes "checking".
+    @State private var answeredScope: String?
     @State private var attempt = 0
     @State private var isPreparing = false
     @State private var playError: String?
@@ -20,7 +22,9 @@ struct TrendingDetailView: View {
         self.service = service
         // A title already checked on this session opens directly in its final state, with no
         // loading frame. Otherwise it opens pending and the check runs after the page is on screen.
-        _availability = State(initialValue: service.knownTrendingAvailability(for: title) ?? .pending)
+        let known = service.knownTrendingAvailability(for: title)
+        _availability = State(initialValue: known ?? .pending)
+        _answeredScope = State(initialValue: known == nil ? nil : service.artworkScope)
     }
 
     private var presentation: TrendingPresentation {
@@ -38,25 +42,29 @@ struct TrendingDetailView: View {
                 // returns to Home. The match is session-scoped: if the session changes, this view
                 // falls back to TMDB details on the next render.
                 MediaDetailView(item: item, service: service)
-                    .transition(.opacity)
             case .trending:
-                trendingContent.transition(.opacity)
+                trendingContent
             }
         }
-        .animation(.easeOut(duration: 0.2), value: presentation != .trending)
+        // No transition on the swap: cross-fading two full-screen heroes is the flicker. A series
+        // checked ahead of the tap (see HomeView) never swaps at all.
         // Reruns on a server or account switch (new scope), a library refresh, or a retry, and
         // cancels with the view. A confirmed match on this session stays on screen while it is
         // rechecked; only a definite answer or a new session replaces it.
         .task(id: "\(service.artworkScope)|\(title.id)|\(attempt)|\(service.trendingGeneration)") {
-            if case .available(let held) = availability, held.scope == service.artworkScope {
-                // keep showing the confirmed state during the recheck
-            } else {
+            if TrendingPresentation.needsPendingReset(current: availability, answeredScope: answeredScope,
+                                                      currentScope: service.artworkScope) {
                 availability = .pending
+                answeredScope = nil
             }
             let result = await service.trendingAvailability(for: title)
             guard !Task.isCancelled else { return }
             availability = TrendingPresentation.settle(current: availability, result: result,
                                                        currentScope: service.artworkScope)
+            switch availability {
+            case .available, .unavailable: answeredScope = service.artworkScope
+            case .pending, .ambiguous, .failed: answeredScope = nil
+            }
         }
     }
 

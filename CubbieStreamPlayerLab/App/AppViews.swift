@@ -784,6 +784,7 @@ struct FullScreenPlaybackView: View {
     @State private var brightnessLevel = 1.0
     @State private var volumeMonitor = SystemVolumeMonitor()
     @State private var volumeLevel = 1.0
+    @State private var showVolumePanel = false
     @State private var nextEpisodeItem: MediaItem?
     @State private var isPreparingNextEpisode = false
     @State private var nextEpisodeError: String?
@@ -805,23 +806,6 @@ struct FullScreenPlaybackView: View {
                     model.engine?.surface.ignoresSafeArea()
                 }
                 videoGestureSurface(size: geometry.size)
-
-                // Invisible, interactive system-volume surface. It stays mounted for the whole
-                // landscape session instead of only while the controls are visible: the idle
-                // state is exactly when a right-side swipe is used, so dropping the surface
-                // then is what made the gesture do nothing. A right-side vertical drag changes
-                // the actual output volume; Kyro draws its own indicator instead of a track.
-                if SystemVolumeSwipePolicy.isAvailable(
-                    isLandscape: geometry.size.width > geometry.size.height,
-                    isLocked: controls.isLocked
-                ) {
-                    VerticalSystemVolume(
-                        length: SystemVolumeSwipePolicy.surfaceLength(
-                            screenHeight: Double(geometry.size.height))
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                    .padding(.trailing, max(geometry.safeAreaInsets.trailing, 16) + 8)
-                }
 
                 // Dimmer and Controls
                 if controls.isLocked {
@@ -857,6 +841,18 @@ struct FullScreenPlaybackView: View {
                     .transition(.opacity)
 
                     centerTransportControls
+                        .transition(.opacity)
+                }
+
+                // Visible system volume slider, opened from the top bar. It exists only while
+                // open, so no invisible surface sits over the video when it is closed.
+                if SystemVolumePanelPolicy.isVisible(
+                    requested: showVolumePanel, controlsVisible: controls.isVisible && !showSettings,
+                    isLocked: controls.isLocked
+                ) {
+                    volumePanel
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                        .padding(.trailing, max(geometry.safeAreaInsets.trailing, 16) + 12)
                         .transition(.opacity)
                 }
 
@@ -935,6 +931,7 @@ struct FullScreenPlaybackView: View {
             .animation(.easeOut(duration: 0.22), value: controls.isVisible)
             .animation(.easeOut(duration: 0.18), value: seekFeedback)
             .animation(.easeOut(duration: 0.2), value: indicatorSide)
+            .animation(.easeOut(duration: 0.2), value: showVolumePanel)
             .animation(.easeInOut(duration: 0.25), value: showSettings)
         }
         .onChange(of: model.diagnostics.currentTime) { _, newValue in
@@ -976,11 +973,18 @@ struct FullScreenPlaybackView: View {
         .onChange(of: volumeMonitor.level) { _, level in
             showVolumeAdjustment(level)
         }
+        .onChange(of: controls.isVisible) { _, visible in
+            if !visible {
+                showVolumePanel = false
+                controls.setHeld(false)
+            }
+        }
         .task {
             controls.activity()
             brightnessSession.begin(current: Double(UIScreen.main.brightness))
             brightnessLevel = Double(UIScreen.main.brightness)
             volumeMonitor.begin()
+            volumeLevel = volumeMonitor.level
             playback.refreshPictureInPicture()
             playback.fullscreenDidAppear()
             await checkNextEpisode()
@@ -1072,7 +1076,16 @@ struct FullScreenPlaybackView: View {
             Spacer()
 
             Button {
+                showVolumePanel.toggle()
+                // The slider reports no touch state, so the controls must not auto-hide (and
+                // unmount it) under a held thumb. Closing the panel resumes auto-hide.
+                controls.setHeld(showVolumePanel)
+            } label: { playerIcon(showVolumePanel ? "speaker.wave.2.circle.fill" : "speaker.wave.2.fill", size: 18) }
+            .accessibilityLabel(showVolumePanel ? "Hide volume" : "Show volume")
+
+            Button {
                 showSettings = false
+                showVolumePanel = false
                 controls.toggleLock()
             } label: { playerIcon("lock.fill", size: 17) }
             .accessibilityLabel("Lock player controls")
@@ -1396,6 +1409,19 @@ struct FullScreenPlaybackView: View {
         }
     }
 
+    /// Apple's system slider with its normal thumb, so a drag that starts on the thumb
+    /// always changes the output volume of the current route.
+    private var volumePanel: some View {
+        VStack(spacing: 10) {
+            Image(systemName: volumeLevel < 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+            VerticalSystemVolume(length: 150)
+        }
+        .foregroundStyle(.white)
+        .padding(.vertical, 14)
+        .padding(.horizontal, 8)
+        .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 16))
+    }
+
     private func adjustmentIndicator(for side: AdjustmentSide) -> some View {
         let isVolume = side == .volume
         let level = isVolume ? volumeLevel : brightnessLevel
@@ -1420,6 +1446,8 @@ struct FullScreenPlaybackView: View {
     private func showVolumeAdjustment(_ level: Double) {
         guard !controls.isLocked else { return }
         volumeLevel = min(1, max(0, level))
+        // The open panel already shows the level, and its open state holds the controls up.
+        if showVolumePanel && controls.isVisible { return }
         indicatorSide = .volume
         // Keep the controls up through a slider drag; a hardware-button change while they
         // are hidden leaves them hidden and shows only the indicator.

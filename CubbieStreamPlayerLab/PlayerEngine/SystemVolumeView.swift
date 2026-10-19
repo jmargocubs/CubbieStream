@@ -6,36 +6,25 @@ import UIKit
 
 /// Apple's supported system-volume control. It reads and sets the output volume of the
 /// current route (speaker, AirPods, AirPlay) and follows the hardware buttons by itself.
-/// iOS has no public API to set the output volume from code, so this slider must stay
-/// interactive: a vertical drag on it is the only supported gesture that changes volume.
-/// Its artwork is cleared so nothing is drawn while idle; Kyro shows its own indicator
-/// while the level changes. On the iOS Simulator it draws nothing; verify it on a device.
+/// It keeps its normal track and thumb: a UISlider only tracks drags that begin on the
+/// thumb, so an invisible thumb makes the control unreliable. On the iOS Simulator it
+/// draws nothing; verify it on a device.
 struct SystemVolumeView: UIViewRepresentable {
     func makeUIView(context: Context) -> MPVolumeView {
         let view = MPVolumeView(frame: .zero)
         view.showsRouteButton = false
-        view.tintColor = .clear
-        for state: UIControl.State in [.normal, .highlighted, .selected, .disabled] {
-            view.setMinimumVolumeSliderImage(Self.clearImage, for: state)
-            view.setMaximumVolumeSliderImage(Self.clearImage, for: state)
-            view.setVolumeThumbImage(Self.clearImage, for: state)
-        }
+        view.tintColor = .white
         return view
     }
 
     func updateUIView(_ uiView: MPVolumeView, context: Context) {}
-
-    private static let clearImage = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1))
-        .image { _ in }
 }
 
-/// A vertical system volume slider for the landscape player. The view is a horizontal
-/// slider turned a quarter turn, sized so the rotated frame is what layout sees. It draws
-/// nothing, so it stays a live volume surface without the always-visible track. It is kept
-/// tall and reasonably thick because it is invisible: a swipe has to land on it blind.
+/// A vertical system volume slider. The view is a horizontal slider turned a quarter
+/// turn, sized so the rotated frame is what layout sees.
 struct VerticalSystemVolume: View {
-    var length: CGFloat = 240
-    var thickness: CGFloat = 56
+    var length: CGFloat = 150
+    var thickness: CGFloat = 44
 
     var body: some View {
         SystemVolumeView()

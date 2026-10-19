@@ -43,6 +43,25 @@ struct PlayerControlTests {
         controls.setSettingsOpen(false)
         precondition(!controls.isSettingsOpen, "Settings closed successfully")
 
+        // The open volume panel holds the controls up: the system slider reports no touch
+        // state, so auto-hide must not unmount it under a held thumb, even after activity().
+        controls.setHeld(true)
+        controls.activity()
+        controls.expireTimer(generation: controls.timerGeneration)
+        precondition(controls.isVisible, "A held panel keeps controls visible through activity")
+        controls.setHeld(false)
+        controls.expireTimer(generation: controls.timerGeneration)
+        precondition(!controls.isVisible, "Releasing the hold resumes auto-hide")
+        controls.setHeld(false)
+        precondition(!controls.isVisible, "Releasing does not force hidden controls back on")
+        controls.activity()
+        controls.setHeld(true)
+        controls.toggleLock()
+        precondition(!controls.isHeld, "Locking drops the hold")
+        controls.setHeld(true)
+        precondition(!controls.isHeld, "A locked player cannot be held")
+        controls.toggleLock()
+
         controls.cancelTimer()
         let cancelled = controls.timerGeneration
         controls.expireTimer(generation: cancelled - 1)
@@ -69,19 +88,15 @@ struct PlayerControlTests {
         precondition(brightness.end() == 0.42)
         precondition(brightness.end() == nil)
 
-        // Mission 14: The hidden system-volume surface must be live in the idle state too,
-        // not only while the controls are visible, and must never mount when locked.
-        precondition(SystemVolumeSwipePolicy.isAvailable(isLandscape: true, isLocked: false),
-                     "Volume swipe surface is live in landscape regardless of control visibility")
-        precondition(!SystemVolumeSwipePolicy.isAvailable(isLandscape: false, isLocked: false),
-                     "Volume swipe surface is portrait-independent and stays off in portrait")
-        precondition(!SystemVolumeSwipePolicy.isAvailable(isLandscape: true, isLocked: true),
-                     "A locked player has no volume swipe surface")
-        precondition(SystemVolumeSwipePolicy.surfaceLength(screenHeight: 390) == 366)
-        precondition(SystemVolumeSwipePolicy.surfaceLength(screenHeight: 100) == 160,
-                     "Short landscape windows keep a usable minimum length")
-        precondition(SystemVolumeSwipePolicy.surfaceLength(screenHeight: .nan) == 160)
-        precondition(SystemVolumeSwipePolicy.surfaceLength(screenHeight: 0) == 160)
+        // The system volume slider is visible and on request only. With the panel closed,
+        // the controls hidden, or the player locked, nothing volume-related can take a touch.
+        precondition(SystemVolumePanelPolicy.isVisible(requested: true, controlsVisible: true, isLocked: false))
+        precondition(!SystemVolumePanelPolicy.isVisible(requested: false, controlsVisible: true, isLocked: false),
+                     "A closed panel mounts nothing over the video")
+        precondition(!SystemVolumePanelPolicy.isVisible(requested: true, controlsVisible: false, isLocked: false),
+                     "The panel leaves with the controls")
+        precondition(!SystemVolumePanelPolicy.isVisible(requested: true, controlsVisible: true, isLocked: true),
+                     "A locked player shows no volume panel")
 
         // Mission 13: Timeline formatting tests
         precondition(PlayerTimeFormatter.formatElapsed(0) == "0:00")

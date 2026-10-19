@@ -27,20 +27,11 @@ enum PlayerGestureMath {
     }
 }
 
-enum SystemVolumeSwipePolicy {
-    /// The hidden system-volume surface must stay live whenever the player is in landscape,
-    /// independent of the controls' visibility. The brightness swipe works in the idle
-    /// state too, so the volume swipe must not wait for the controls to appear: gating it on
-    /// `isVisible` is what made the right-side gesture do nothing after mission 2.
-    static func isAvailable(isLandscape: Bool, isLocked: Bool) -> Bool {
-        isLandscape && !isLocked
-    }
-
-    /// A tall surface gives the invisible slider the same full-height reach as the
-    /// brightness gesture. The floor keeps it usable on short landscape windows.
-    static func surfaceLength(screenHeight: Double) -> Double {
-        guard screenHeight.isFinite, screenHeight > 0 else { return 160 }
-        return max(160, screenHeight - 24)
+enum SystemVolumePanelPolicy {
+    /// The visible system volume slider is shown only on request, with the controls up and
+    /// the player unlocked. Nothing volume-related hit-tests while it is closed.
+    static func isVisible(requested: Bool, controlsVisible: Bool, isLocked: Bool) -> Bool {
+        requested && controlsVisible && !isLocked
     }
 }
 
@@ -101,6 +92,8 @@ final class PlayerControlState {
     private(set) var isScrubbing = false
     private(set) var isVerticalDragging = false
     private(set) var isSettingsOpen = false
+    /// Held up by a surface that reports no touch state of its own (the volume panel).
+    private(set) var isHeld = false
     private(set) var isLocked = false
     private(set) var timerGeneration = 0
     @ObservationIgnored private var hideTask: Task<Void, Never>?
@@ -146,6 +139,14 @@ final class PlayerControlState {
         scheduleHide()
     }
 
+    /// Holding never forces the controls back on screen when released; it only resumes auto-hide.
+    func setHeld(_ held: Bool) {
+        guard !isLocked || !held else { return }
+        isHeld = held
+        if held { isVisible = true }
+        scheduleHide()
+    }
+
     func setSettingsOpen(_ open: Bool) {
         guard !isLocked else { return }
         isSettingsOpen = open
@@ -160,6 +161,7 @@ final class PlayerControlState {
     func toggleLock() {
         isLocked.toggle()
         isSettingsOpen = false
+        isHeld = false
         cancelTimer()
         isVisible = !isLocked
         if !isLocked { scheduleHide() }
@@ -172,7 +174,7 @@ final class PlayerControlState {
     }
 
     func expireTimer(generation: Int) {
-        guard generation == timerGeneration, !isPaused, !isScrubbing, !isVerticalDragging, !isSettingsOpen else { return }
+        guard generation == timerGeneration, !isPaused, !isScrubbing, !isVerticalDragging, !isSettingsOpen, !isHeld else { return }
         isVisible = false
         hideTask = nil
     }
@@ -185,7 +187,7 @@ final class PlayerControlState {
 
     private func scheduleHide() {
         cancelTimer()
-        guard !isPaused, !isScrubbing, !isVerticalDragging, !isSettingsOpen, isVisible else { return }
+        guard !isPaused, !isScrubbing, !isVerticalDragging, !isSettingsOpen, !isHeld, isVisible else { return }
         let generation = timerGeneration
         hideTask = Task { [weak self, delay] in
             try? await Task.sleep(for: delay)

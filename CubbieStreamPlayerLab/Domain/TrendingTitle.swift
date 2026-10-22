@@ -82,6 +82,13 @@ enum MovieRecommendationOrder {
 }
 
 enum RelatedTitleOrder {
+    static let initialAvailabilityLimit = 16
+
+    /// Only the initially visible cards need a related-title availability lookup.
+    static func availabilityCandidates(_ titles: [TrendingTitle], limit: Int = initialAvailabilityLimit) -> [TrendingTitle] {
+        Array(titles.prefix(max(0, limit)))
+    }
+
     static func kind(for mediaKind: MediaKind) -> TrendingKind? {
         switch mediaKind {
         case .movie: .movie
@@ -333,5 +340,14 @@ struct TrendingAvailabilityCache {
     mutating func removeAll() {
         answers.removeAll()
         indexes.removeAll()
+    }
+}
+
+enum TMDBArtworkIdentityPolicy {
+    /// Artwork may use an exact identity already present in a cached index, but must not cause
+    /// discovery or guess from a title. Multiple provider IDs for one item remain ambiguous.
+    static func cachedID(itemID: String, in index: LibraryProviderIndex) -> Int? {
+        let ids = index.tmdbIDs(itemID: itemID)
+        return ids.count == 1 ? ids[0] : nil
     }
 }

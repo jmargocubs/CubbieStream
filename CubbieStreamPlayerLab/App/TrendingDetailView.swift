@@ -329,17 +329,23 @@ struct RelatedTitlesSection: View {
             }
             let ordered = RelatedTitleOrder.candidates(kind: kind, currentTMDBID: tmdbID,
                 recommendations: recommendedTitles ?? [], similar: similarTitles ?? [])
-            guard !ordered.isEmpty else { return }
+            guard !ordered.isEmpty else { isLoading = false; return }
             ordered.forEach { TMDBArtworkCatalog.shared.seed($0) }
             titles = ordered
             isLoading = false
-            await service.warmTrendingAvailability(for: ordered)
-            // These are secondary cards, not the presented title's detail check. Recording them as
-            // detail used to evict the real lookup from the bounded detail history.
+            // Check a bounded initial candidate window once. Reuse settled answers and do not
+            // prewarm the entire recommendation shelf or immediately query it again afterward.
             for candidate in ordered {
+                if let known = service.knownTrendingAvailability(for: candidate) {
+                    availability[candidate.id] = known
+                }
+            }
+            for candidate in RelatedTitleOrder.availabilityCandidates(ordered) {
                 guard !Task.isCancelled, scope == service.artworkScope else { return }
-                availability[candidate.id] = await service.trendingAvailability(
-                    for: candidate, origin: AvailabilityCheckOrigin.relatedTitles)
+                if availability[candidate.id] == nil {
+                    availability[candidate.id] = await service.trendingAvailability(
+                        for: candidate, origin: AvailabilityCheckOrigin.relatedTitles)
+                }
             }
         }
     }

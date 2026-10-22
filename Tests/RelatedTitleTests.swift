@@ -29,6 +29,12 @@ struct RelatedTitleTests {
         precondition(RelatedTitleOrder.kind(for: .movie) == .movie)
         precondition(RelatedTitleOrder.kind(for: .series) == .tv)
         precondition(RelatedTitleOrder.kind(for: .episode) == nil)
+        let expanded = (1...30).map { title(.movie, 100 + $0, "Candidate \($0)") }
+        let availabilitySet = RelatedTitleOrder.availabilityCandidates(expanded)
+        precondition(availabilitySet.count == 16 && availabilitySet.first?.tmdbID == 101
+                     && availabilitySet.last?.tmdbID == 116,
+                     "Initial related-title availability checks stay within the visible candidate budget")
+        precondition(RelatedTitleOrder.availabilityCandidates(expanded, limit: 0).isEmpty)
 
         let searchHits = [
             TrendingTitle(kind: .movie, tmdbID: 80, title: "Amélie", year: 2001, overview: nil, posterPath: nil, backdropPath: nil),
@@ -46,6 +52,15 @@ struct RelatedTitleTests {
 
         var partialIndex = LibraryProviderIndex()
         partialIndex.add(itemID: "seen", providerIDs: ["Tmdb": "80"])
+        precondition(TMDBArtworkIdentityPolicy.cachedID(itemID: "seen", in: partialIndex) == 80,
+                     "Artwork can use an exact identity from an already cached provider index")
+        precondition(TMDBArtworkIdentityPolicy.cachedID(itemID: "missing", in: partialIndex) == nil,
+                     "An uncached/missing provider ID does not imply a catalog scan or title guess")
+        var ambiguousItem = LibraryProviderIndex()
+        ambiguousItem.add(itemID: "ambiguous", providerIDs: ["Tmdb": "80"])
+        ambiguousItem.add(itemID: "ambiguous", providerIDs: ["Tmdb": "81"])
+        precondition(TMDBArtworkIdentityPolicy.cachedID(itemID: "ambiguous", in: ambiguousItem) == nil,
+                     "Multiple cached IDs for one item are not guessed")
         precondition(TrendingMatch.resolve(tmdbID: 999, in: partialIndex, complete: false) == .unconfirmed,
                      "Absence in an incomplete catalog must not mean unavailable")
         print("Related title tests passed")

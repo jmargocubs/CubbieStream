@@ -1124,8 +1124,8 @@ struct FullScreenPlaybackView: View {
     }
 
     private var activeValidatedCreditsMarker: MediaSegment? {
-        guard let credits = mediaSegments.first(where: { $0.kind == .credits }) else { return nil }
-        return credits.validated(duration: model.diagnostics.duration)
+        UpNextTriggerPolicy.latestTrustworthyCredits(in: mediaSegments,
+            duration: model.diagnostics.duration)
     }
 
     /// Markers are requested once per item and session, after the engine reports a duration.
@@ -1810,7 +1810,7 @@ struct FullScreenPlaybackView: View {
         guard let item = currentPlayerItem, item.kind == .episode || item.kind == .movie else { return "" }
         let plan = UpNextTriggerPolicy.triggerDescription(
             duration: model.diagnostics.duration, runtimeMinutes: item.runtimeMinutes,
-            credits: mediaSegments.first { $0.kind == .credits }, isMovie: item.kind == .movie)
+            credits: activeValidatedCreditsMarker, isMovie: item.kind == .movie)
         return nextUpDiagnostic == "Waiting" ? plan : "\(plan) · \(nextUpDiagnostic)"
     }
 
@@ -1852,8 +1852,7 @@ struct FullScreenPlaybackView: View {
             requestMovieRecommendation(for: item)
         }
         guard !upNextTriggered.contains(item.id) else { return }
-        let credits = mediaSegments.first(where: { $0.kind == .credits })?
-            .validated(duration: model.diagnostics.duration)
+        let credits = activeValidatedCreditsMarker
         let reachedTrigger = UpNextTriggerPolicy.shouldTrigger(
             position: model.diagnostics.currentTime, duration: model.diagnostics.duration,
             runtimeMinutes: item.runtimeMinutes, credits: credits, markersLoaded: true,

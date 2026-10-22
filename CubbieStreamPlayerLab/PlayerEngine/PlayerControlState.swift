@@ -11,6 +11,23 @@ enum AutoplayPreferences {
 }
 
 enum UpNextTriggerPolicy {
+    /// A marker is trustworthy for autoplay only when it begins in the final 40% of the
+    /// playback clock. When providers send multiple credits entries, use the latest valid one.
+    static func latestTrustworthyCredits(in segments: [MediaSegment], duration: Double) -> MediaSegment? {
+        guard duration.isFinite, duration > 0 else { return nil }
+        return segments.compactMap { segment -> MediaSegment? in
+            guard segment.kind == .credits,
+                  let valid = segment.validated(duration: duration),
+                  valid.startSeconds / duration >= minimumCreditsFraction else { return nil }
+            return valid
+        }.max {
+            if $0.startSeconds != $1.startSeconds { return $0.startSeconds < $1.startSeconds }
+            return $0.endSeconds < $1.endSeconds
+        }
+    }
+
+    static let minimumCreditsFraction = 0.60
+
     static func mayEvaluate(isPlaying: Bool, isBuffering: Bool, isStalled: Bool) -> Bool {
         isPlaying || isBuffering || isStalled
     }
@@ -35,7 +52,8 @@ enum UpNextTriggerPolicy {
                               credits: MediaSegment?, markersLoaded: Bool,
                               isMovie: Bool = false) -> Bool {
         guard markersLoaded, position.isFinite, duration.isFinite, duration > 0 else { return false }
-        if let credits, let valid = credits.validated(duration: duration) {
+        if let credits, let valid = credits.validated(duration: duration),
+           valid.startSeconds / duration >= minimumCreditsFraction {
             let trigger = isMovie ? valid.startSeconds + (valid.endSeconds - valid.startSeconds) / 2
                                   : valid.startSeconds
             return position >= trigger
@@ -51,7 +69,8 @@ enum UpNextTriggerPolicy {
     static func triggerDescription(duration: Double, runtimeMinutes: Int?, credits: MediaSegment?,
                                    isMovie: Bool) -> String {
         guard duration.isFinite, duration > 0 else { return "Waiting for duration" }
-        if let valid = credits?.validated(duration: duration) {
+        if let valid = credits?.validated(duration: duration),
+           valid.startSeconds / duration >= minimumCreditsFraction {
             let at = isMovie ? valid.startSeconds + (valid.endSeconds - valid.startSeconds) / 2 : valid.startSeconds
             return "\(isMovie ? "Mid-credits" : "Credits marker") at \(PlayerTimeFormatter.formatElapsed(at))"
         }

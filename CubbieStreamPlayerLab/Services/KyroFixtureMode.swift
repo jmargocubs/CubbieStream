@@ -129,13 +129,13 @@ struct KyroFixtureMediaServerAdapter: MediaServerAdapter {
         if KyroFixtureMode.markerMode == "delayed" || KyroFixtureMode.scenario == "delayedMarkers" {
             try? await Task.sleep(for: .seconds(2))
         }
-        if itemID == movie.id { return [MediaSegment(kind: .credits, startSeconds: 30, endSeconds: 50)] }
+        if itemID == movie.id { return [MediaSegment(kind: .credits, startSeconds: 37, endSeconds: 55)] }
         if KyroFixtureMode.scenario == "recapLayout" {
             return [MediaSegment(kind: .recap, startSeconds: 2, endSeconds: 50)]
         }
         return [MediaSegment(kind: .intro, startSeconds: 3, endSeconds: 8),
                 MediaSegment(kind: .recap, startSeconds: 10, endSeconds: 14),
-                MediaSegment(kind: .credits, startSeconds: 35, endSeconds: 55)]
+                MediaSegment(kind: .credits, startSeconds: 37, endSeconds: 55)]
     }
 
     private var series: MediaItem {

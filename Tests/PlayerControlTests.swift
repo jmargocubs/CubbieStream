@@ -147,6 +147,20 @@ struct PlayerControlTests {
         let credits = MediaSegment(kind: .credits, startSeconds: 5_200, endSeconds: 5_350)
         precondition(UpNextTriggerPolicy.shouldTrigger(position: 5_200, duration: 5_400,
             runtimeMinutes: nil, credits: credits, markersLoaded: true), "TV credits marker triggers at its start")
+        let earlyCredits = MediaSegment(kind: .credits, startSeconds: 2_000, endSeconds: 2_100)
+        precondition(!UpNextTriggerPolicy.shouldTrigger(position: 2_000, duration: 5_400,
+            runtimeMinutes: nil, credits: earlyCredits, markersLoaded: true),
+            "Implausibly early credits cannot trigger autoplay")
+        precondition(UpNextTriggerPolicy.shouldTrigger(position: 5_184, duration: 5_400,
+            runtimeMinutes: nil, credits: earlyCredits, markersLoaded: true),
+            "Untrusted early markers retain the established 96% fallback")
+        let latestCredits = MediaSegment(kind: .credits, startSeconds: 5_250, endSeconds: 5_350)
+        precondition(UpNextTriggerPolicy.latestTrustworthyCredits(in: [credits, earlyCredits, latestCredits],
+            duration: 5_400) == latestCredits, "Use the latest valid trustworthy credits segment")
+        precondition(UpNextTriggerPolicy.latestTrustworthyCredits(in: [earlyCredits], duration: 5_400) == nil,
+            "An early-only credits response has no trustworthy marker")
+        precondition(UpNextTriggerPolicy.latestTrustworthyCredits(in: [], duration: 5_400) == nil,
+            "Missing credits markers remain a fallback case")
         precondition(!UpNextTriggerPolicy.shouldTrigger(position: 5_200, duration: 5_400,
             runtimeMinutes: nil, credits: credits, markersLoaded: true, isMovie: true),
             "Movie marker waits for halfway through credits")

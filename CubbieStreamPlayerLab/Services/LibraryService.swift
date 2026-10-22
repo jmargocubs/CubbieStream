@@ -775,8 +775,8 @@ final class LibraryService {
     }
 
     /// Exact TMDB identity attached to this item. Silo's item DTO already carries the provider
-    /// ID for the selected item; other adapters may leave it empty, in which case the complete
-    /// provider index is still required. Titles are never used to infer an ID.
+    /// ID for the selected item; other adapters may leave it empty, in which case only an already
+    /// cached provider index may supply an exact ID. Artwork resolution must never start a catalog scan.
     func tmdbID(for item: MediaItem) async -> Int? {
         guard item.kind == .movie || item.kind == .series else { return nil }
         if let exactID = item.tmdbID, exactID > 0 { return exactID }
@@ -815,10 +815,12 @@ final class LibraryService {
         }
         guard scope == artworkScope else { return nil }
         let kind: MediaKind = item.kind == .movie ? .movie : .series
-        if let catalog = await providerIndex(for: kind), scope == artworkScope {
-            let ids = catalog.index.tmdbIDs(itemID: item.id)
-            if ids.count == 1 { return ids[0] }
-            if ids.count > 1 { return nil }
+        if let cached = trendingCache.index(scope: scope, kind: kind == .movie ? .movie : .tv),
+           scope == artworkScope {
+            if let exactID = TMDBArtworkIdentityPolicy.cachedID(itemID: item.id, in: cached.index) {
+                return exactID
+            }
+            if cached.index.tmdbIDs(itemID: item.id).count > 1 { return nil }
         }
         // Title/year lookup is only an identity fallback, never library availability proof.
         guard scope == artworkScope, let year = item.year, !Task.isCancelled else { return nil }

@@ -31,3 +31,6 @@ Secrets.xcconfig
 # Temporary tooling output
 .swiftpm/
 coverage/
+
+# Compiler index store left by a mis-quoted build flag
+CubbieStreamPlayerLab.xcodeproj/-Xcc/

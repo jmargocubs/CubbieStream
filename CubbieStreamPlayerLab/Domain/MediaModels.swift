@@ -1,5 +1,36 @@
 import Foundation
 
+enum MediaSegmentKind: String, Codable, CaseIterable, Sendable {
+    case intro, recap, credits, preview
+}
+
+struct MediaSegment: Codable, Equatable, Sendable, Identifiable {
+    let kind: MediaSegmentKind
+    let startSeconds: TimeInterval
+    let endSeconds: TimeInterval
+    var id: String { "\(kind.rawValue):\(startSeconds):\(endSeconds)" }
+
+    func validated(duration: TimeInterval, tolerance: TimeInterval = 2) -> MediaSegment? {
+        guard startSeconds.isFinite, endSeconds.isFinite, duration.isFinite,
+              startSeconds >= 0, endSeconds > startSeconds, duration > 0,
+              startSeconds < duration, endSeconds <= duration + tolerance else { return nil }
+        return MediaSegment(kind: kind, startSeconds: min(startSeconds, duration), endSeconds: min(endSeconds, duration))
+    }
+}
+
+/// One provider marker request. `failure` distinguishes "the server has no markers for this item"
+/// (an empty, successful answer) from a request that could not be completed.
+struct MediaSegmentLoad: Equatable, Sendable {
+    var segments: [MediaSegment] = []
+    var failure: String? = nil
+
+    static func reason(for error: Error) -> String {
+        if error is CancellationError { return "Cancelled" }
+        if let urlError = error as? URLError { return urlError.code == .cancelled ? "Cancelled" : "Network error" }
+        return (error as? LocalizedError)?.errorDescription ?? "Request failed"
+    }
+}
+
 enum MediaKind: String, CaseIterable, Identifiable {
     case movie = "Movies"
     case series = "TV Shows"
@@ -43,10 +74,16 @@ struct MediaItem: Identifiable, Hashable {
     let episodeNumber: Int?
     let unplayedItemCount: Int?
     let cast: [MediaCastMember]
+    let tmdbID: Int?
+    /// TVDB and IMDb provider IDs as reported by the media server. On an episode
+    /// these are the episode's IDs; the parent series is looked up separately.
+    let tvdbID: Int?
+    let imdbID: String?
 
-    init(id: String, title: String, subtitle: String, kind: MediaKind, imageURL: URL?, backdropURL: URL? = nil, thumbURL: URL? = nil, logoURL: URL? = nil, accent: String, overview: String? = nil, year: Int? = nil, genres: [String] = [], runtimeMinutes: Int? = nil, dateCreated: String? = nil, rating: Double? = nil, isPlayed: Bool = false, isFavorite: Bool = false, resumePositionTicks: Int64 = 0, seriesName: String? = nil, seriesID: String? = nil, seasonNumber: Int? = nil, episodeNumber: Int? = nil, unplayedItemCount: Int? = nil, cast: [MediaCastMember] = []) {
+    init(id: String, title: String, subtitle: String, kind: MediaKind, imageURL: URL?, backdropURL: URL? = nil, thumbURL: URL? = nil, logoURL: URL? = nil, accent: String, overview: String? = nil, year: Int? = nil, genres: [String] = [], runtimeMinutes: Int? = nil, dateCreated: String? = nil, rating: Double? = nil, isPlayed: Bool = false, isFavorite: Bool = false, resumePositionTicks: Int64 = 0, seriesName: String? = nil, seriesID: String? = nil, seasonNumber: Int? = nil, episodeNumber: Int? = nil, unplayedItemCount: Int? = nil, cast: [MediaCastMember] = [], tmdbID: Int? = nil, tvdbID: Int? = nil, imdbID: String? = nil) {
         self.id = id; self.title = title; self.subtitle = subtitle; self.kind = kind; self.imageURL = imageURL; self.backdropURL = backdropURL; self.thumbURL = thumbURL; self.logoURL = logoURL; self.accent = accent; self.overview = overview; self.year = year; self.genres = genres; self.runtimeMinutes = runtimeMinutes
-        self.dateCreated = dateCreated; self.rating = rating; self.isPlayed = isPlayed; self.isFavorite = isFavorite; self.resumePositionTicks = resumePositionTicks; self.seriesName = seriesName; self.seriesID = seriesID; self.seasonNumber = seasonNumber; self.episodeNumber = episodeNumber; self.unplayedItemCount = unplayedItemCount; self.cast = cast
+        self.dateCreated = dateCreated; self.rating = rating; self.isPlayed = isPlayed; self.isFavorite = isFavorite; self.resumePositionTicks = resumePositionTicks; self.seriesName = seriesName; self.seriesID = seriesID; self.seasonNumber = seasonNumber; self.episodeNumber = episodeNumber;         self.unplayedItemCount = unplayedItemCount; self.cast = cast; self.tmdbID = tmdbID
+        self.tvdbID = tvdbID; self.imdbID = imdbID
     }
 }
 

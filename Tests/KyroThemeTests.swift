@@ -11,6 +11,29 @@ struct KyroThemeTests {
         precondition(KyroTheme.Hex.textPrimary == 0xF5F0FC)
         precondition(KyroTheme.Hex.textSecondary == 0xA99CB7)
 
+        let defaults = UserDefaults(suiteName: "KyroThemeTests")!
+        defaults.removePersistentDomain(forName: "KyroThemeTests")
+        let selection = KyroThemeSelection(defaults: defaults)
+        precondition(selection.selectedTheme == .blackOrchid, "Unconfigured users retain Black Orchid")
+        selection.selectedTheme = .oceanTeal
+        precondition(defaults.string(forKey: "kyro.appearance.theme") == KyroThemeID.oceanTeal.rawValue)
+        precondition(KyroThemeSelection(defaults: defaults).selectedTheme == .oceanTeal,
+                     "Theme selection survives recreation")
+
+        precondition(KyroThemeID.allCases.count == 6)
+        for theme in KyroThemeID.allCases {
+            let palette = KyroThemePalette.forTheme(theme)
+            precondition(palette.navigation == palette.background)
+            precondition(palette.button == palette.accent)
+            precondition(palette.playerControl == palette.progress)
+            precondition(contrast(palette.textPrimary, palette.background) >= 4.5,
+                         "Primary text must meet WCAG AA on \(theme.title)")
+            precondition(contrast(palette.textSecondary, palette.background) >= 4.5,
+                         "Secondary text must meet WCAG AA on \(theme.title)")
+            precondition(contrast(palette.highlight, palette.background) >= 4.5,
+                         "Accent text must meet WCAG AA on \(theme.title)")
+        }
+
         for (foreground, background) in [
             (KyroTheme.Hex.textPrimary, KyroTheme.Hex.background),
             (KyroTheme.Hex.textSecondary, KyroTheme.Hex.background),

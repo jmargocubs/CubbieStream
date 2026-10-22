@@ -104,6 +104,7 @@ struct LibraryProviderIndex {
     private var tvdb: [String: String] = [:]
     /// Every item that carries a TMDB ID, in catalog order, so a shared ID is detectable.
     private var tmdbItems: [String: [String]] = [:]
+    private var tmdbByItem: [String: Set<Int>] = [:]
     private(set) var itemCount = 0
     private(set) var withIMDb = 0
     private(set) var withTMDb = 0
@@ -119,6 +120,7 @@ struct LibraryProviderIndex {
             withTMDb += 1
             if tmdb[value] == nil { tmdb[value] = itemID }
             if tmdbItems[value]?.contains(itemID) != true { tmdbItems[value, default: []].append(itemID) }
+            if let number = Int(value), number > 0 { tmdbByItem[itemID, default: []].insert(number) }
         }
         if let value = ids["tvdb"], !value.isEmpty { withTVDb += 1; if tvdb[value] == nil { tvdb[value] = itemID } }
     }
@@ -127,6 +129,7 @@ struct LibraryProviderIndex {
 
     /// All library items sharing this exact TMDB ID. The caller decides what more than one means.
     func tmdbItemIDs(_ id: Int) -> [String] { tmdbItems[String(id)] ?? [] }
+    func tmdbIDs(itemID: String) -> [Int] { Array(tmdbByItem[itemID] ?? []).sorted() }
 
     func match(_ entry: SimklRankedTitle) -> (itemID: String, via: Via)? {
         func lookup(_ value: String?, _ table: [String: String], _ via: Via) -> (String, Via)? {

@@ -2,6 +2,9 @@ import SwiftUI
 import AVKit
 import UIKit
 import Observation
+import OSLog
+
+private let movieAutoplayLog = Logger(subsystem: "com.cubbiestream.app", category: "MovieAutoplay")
 
 struct CubbieStreamRootView: View {
     @State private var model = AppViewModel()
@@ -9,6 +12,8 @@ struct CubbieStreamRootView: View {
     @State private var iptv = IPTVService()
     @State private var miniPlayerCenter: CGPoint?
     @State private var startupFinished = false
+    @State private var homePath: [HomeSelection] = []
+    @State private var discoverPath: [HomeSelection] = []
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -27,7 +32,20 @@ struct CubbieStreamRootView: View {
         if model.libraryService.isAuthenticated {
         TabView(selection: $model.selectedTab) {
             ForEach(AppTab.allCases) { tab in
-                NavigationStack { destination(for: tab).navigationTitle(tab.rawValue).toolbarTitleDisplayMode(.large) }
+                Group {
+                    if tab == .home {
+                        NavigationStack(path: $homePath) {
+                            HomeView(model: model, path: $homePath)
+                                .navigationTitle(tab.rawValue).toolbarTitleDisplayMode(.large)
+                        }
+                    } else if tab == .discover {
+                        NavigationStack(path: $discoverPath) {
+                            DiscoverView(model: model, path: $discoverPath)
+                        }
+                    } else {
+                        NavigationStack { destination(for: tab).navigationTitle(tab.rawValue).toolbarTitleDisplayMode(.large) }
+                    }
+                }
                     .tabItem { Label(tab.rawValue, systemImage: tab.icon) }.tag(tab)
             }
         }
@@ -84,7 +102,6 @@ struct CubbieStreamRootView: View {
 #if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.recordFlash("scope-changed from=\(ArtworkDiagnostics.token(old)) to=\(ArtworkDiagnostics.token(new))")
 #endif
-            ArtworkDecoding.clearCache()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .inactive { playback.prepareForAutomaticPictureInPicture() }
@@ -111,11 +128,11 @@ struct CubbieStreamRootView: View {
 
     @ViewBuilder private func destination(for tab: AppTab) -> some View {
         switch tab {
-        case .home: HomeView(model: model)
+        case .home: HomeView(model: model, path: $homePath)
         case .movies: MediaGridView(title: "Movies", items: model.libraryService.movies, service: model.libraryService)
         case .shows: MediaGridView(title: "TV Shows", items: model.libraryService.shows, service: model.libraryService)
         case .live: LiveTVView(service: iptv)
-        case .search: SearchView(model: model)
+        case .discover: DiscoverView(model: model, path: $discoverPath)
         case .settings: SettingsView(model: model)
         }
     }
@@ -123,135 +140,142 @@ struct CubbieStreamRootView: View {
 
 struct HomeView: View {
     let model: AppViewModel
+    @Binding var path: [HomeSelection]
     private var service: LibraryService { model.libraryService }
-    @State private var trending = TrendingModel()
-    /// The one navigation state for everything Home can open. Rows report taps; this view alone
-    /// owns the destination, outside the lazy stack, so a tap is never lost to a destination that
-    /// was not loaded and a rapid second tap cannot push a second screen.
-    @State private var selection: HomeSelection?
-    @Environment(\.scenePhase) private var scenePhase
+    /// Home's shelves and their order. Fixed until Settings offers Home customization.
+    private let rowConfiguration = HomeRowConfiguration.standard
 
-    private var warmKey: String {
-        "\(service.artworkScope)|\(service.isLoading)|\(service.trendingGeneration)|\(scenePhase == .active)|"
-            + trending.movies.map(\.id).joined(separator: ",") + "|"
-            + trending.shows.map(\.id).joined(separator: ",")
-    }
-
+    /// Home's root opens only library titles, straight into their library detail. Rows report
+    /// taps; this view alone owns the destination, outside the lazy stack, so a tap is never lost
+    /// to a destination that was not loaded and a rapid second tap cannot push a second screen.
     private func select(_ new: HomeSelection) {
-        let destination: HomeSelection
-        if case .trending(let title) = new,
-           let known = service.knownTrendingAvailability(for: title),
-           let library = HomeNavigation.confirmedSeries(for: title, availability: known,
-                                                        currentScope: service.artworkScope) {
-            destination = library
-        } else {
-            destination = new
-        }
-        guard let next = HomeNavigation.select(destination, current: selection) else { return }
+        guard let next = HomeNavigation.selectFromHome(new, on: path) else { return }
         switch next {
         case .library(let item), .confirmedSeries(let item, _):
             ArtworkPrefetch.warmHero(for: item, service: service)
-        case .trending: break
+        case .trending, .ranking: break
         }
-        selection = next
+        path.append(next)
     }
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 30) {
-                    if !service.featuredItems.isEmpty {
-                        FeaturedCarousel(items: service.featuredItems, service: service,
-                                         isActive: model.selectedTab == .home, onSelect: select)
-                    } else if service.isLoading {
-                        KyroWordmark()
-                            .frame(maxWidth: .infinity, minHeight: 250)
-                            .padding(.top, 80)
-                            .accessibilityLabel("Loading your library")
-                    } else {
-                        VStack(spacing: 14) {
-                            EmptyState(title: "Your library is empty", message: service.errorMessage ?? "Refresh your library to check for media.", icon: "film.stack")
-                            Button("Refresh library", action: model.connect).buttonStyle(.borderedProminent)
-                        }.padding(.horizontal, 20).padding(.top, 80)
+        GeometryReader { geometry in
+            let heroHeight = HomeHeroLayout.height(width: geometry.size.width, topInset: geometry.safeAreaInsets.top)
+            ZStack(alignment: .topTrailing) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 38) {
+                        // Featured, then the library shelves. Everything on Home comes from the
+                        // active server's library; TMDB discovery lives in the Discover tab.
+                        let rows = HomeRowPlanner.rows(from: service.discoveryRows, configuration: rowConfiguration)
+                        let overlapRow = service.featuredItems.isEmpty ? nil : rows.first
+                        if !service.featuredItems.isEmpty {
+                            // One composition: the first shelf is drawn over the hero's faded lower
+                            // edge. The hero keeps its controls and page dots above that band.
+                            VStack(alignment: .leading, spacing: 0) {
+                                FeaturedCarousel(items: service.featuredItems, service: service,
+                                                 width: geometry.size.width, height: heroHeight,
+                                                 isActive: model.selectedTab == .home, onSelect: select)
+                                if let overlapRow {
+                                    DiscoveryContentRow(row: overlapRow, service: service, onSelect: select)
+                                        .padding(.top, -HomeHeroLayout.rowOverlap)
+                                }
+                            }
+                        } else if service.isLoading {
+                            KyroWordmark()
+                                .frame(maxWidth: .infinity, minHeight: 250)
+                                .padding(.top, 80)
+                                .accessibilityLabel("Loading your library")
+                        } else {
+                            VStack(spacing: 14) {
+                                EmptyState(title: "Your library is empty", message: service.errorMessage ?? "Refresh your library to check for media.", icon: "film.stack")
+                                Button("Refresh library", action: model.connect).buttonStyle(.borderedProminent)
+                            }.padding(.horizontal, 20).padding(.top, 80)
+                        }
+                        ForEach(rows.filter { $0.kind != overlapRow?.kind }) { row in
+                            DiscoveryContentRow(row: row, service: service, onSelect: select)
+                        }
+                        if service.discoveryRows.isEmpty && service.isLoading && !service.featuredItems.isEmpty {
+                            ProgressView("Finding more to watch…").frame(maxWidth: .infinity)
+                        }
                     }
-                    // Featured, Continue Watching, the two trending rows, then the library rows.
-                    // Everything but the trending rows comes from the active server's library.
-                    let rows = service.discoveryRows.filter { $0.kind != .nextUp }
-                    ForEach(rows.filter { $0.kind == .continueWatching }) { row in
-                        DiscoveryContentRow(row: row, service: service, onSelect: select)
-                    }
-                    TopTenRow(kind: .movie, titles: trending.movies, onSelect: select)
-                    TopTenRow(kind: .tv, titles: trending.shows, onSelect: select)
-                    ForEach(rows.filter { $0.kind != .continueWatching }) { row in
-                        DiscoveryContentRow(row: row, service: service, onSelect: select)
-                    }
-                    if service.discoveryRows.isEmpty && service.isLoading && !service.featuredItems.isEmpty {
-                        ProgressView("Finding more to watch…").frame(maxWidth: .infinity)
-                    }
-                }.padding(.bottom, 30)
+                    .padding(.bottom, 30)
+                }
+                .ignoresSafeArea(edges: .top)
+                .kyroBottomClearance(base: 0)
+                homeToolbar
             }
-            .ignoresSafeArea(edges: .top)
-            homeToolbar
         }
         .background(AppPalette.background)
         .scrollIndicators(.hidden)
         .toolbar(.hidden, for: .navigationBar)
-        .navigationDestination(item: $selection) { selected in
+        .navigationDestination(for: HomeSelection.self) { selected in
             switch selected {
             case .library(let item): MediaDetailView(item: item, service: service)
             case .confirmedSeries(let item, let scope):
                 MediaDetailView(item: item, service: service, requiredSessionScope: scope)
             case .trending(let title):
-                TrendingDetailView(title: title, service: service) { item in
-                    guard selection == .trending(title), item.kind == .series,
-                          let confirmed = service.knownTrendingAvailability(for: title),
-                          let destination = HomeNavigation.confirmedSeries(for: title, availability: confirmed,
-                                                                           currentScope: service.artworkScope) else { return }
-                    ArtworkPrefetch.warmHero(for: item, service: service)
-                    selection = destination
-                }
+                // Only a library detail's related titles push TMDB details onto Home's stack.
+                TrendingRouteDestination(title: title, service: service, path: $path)
+            case .ranking:
+                // Rankings are Discover's; Home never offers one.
+                EmptyView()
             }
-        }
-        // Trending is global, so it loads once per foreground; the model refreshes only when its
-        // cached lists are older than six hours.
-        .task(id: "\(service.isAuthenticated)|\(scenePhase == .active)") {
-            guard service.isAuthenticated, scenePhase == .active else { return }
-            await trending.load()
-        }
-        // Once the library has loaded, settle which trending series are on this server, at low
-        // priority, so tapping one opens the series screen directly instead of swapping to it.
-        .task(id: warmKey, priority: .utility) {
-            guard service.isAuthenticated, !service.isLoading, scenePhase == .active,
-                  (!trending.movies.isEmpty || !trending.shows.isEmpty) else { return }
-            await service.warmTrendingAvailability(for: trending.movies + trending.shows)
         }
     }
 
-    /// Floating profile/settings controls that sit over the featured artwork
-    /// without adding a solid header bar above it.
+    /// Floating brand and navigation controls sit over the featured artwork without a toolbar fill.
     private var homeToolbar: some View {
         HStack(spacing: 12) {
-            Button { model.selectedTab = .settings } label: {
-                Image(systemName: "person.crop.circle")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .overlay(Circle().stroke(.white.opacity(0.18), lineWidth: 1))
-            }
-            .accessibilityLabel("Profile")
+            Text("KYRO")
+                .font(.system(.title2, design: .rounded, weight: .bold))
+                .tracking(4)
+                .foregroundStyle(KyroTheme.accent)
+                .accessibilityLabel("Kyro")
+            Spacer()
             Button { model.selectedTab = .settings } label: {
                 Image(systemName: "gearshape")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 48, height: 48)
                     .background(.ultraThinMaterial, in: Circle())
-                    .overlay(Circle().stroke(.white.opacity(0.18), lineWidth: 1))
             }
             .accessibilityLabel("Settings")
+            .accessibilityHint("Opens appearance and app settings")
+            Button { model.selectedTab = .discover } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .contentShape(Circle())
+            }
+            .accessibilityLabel("Discover movies and TV shows")
+            .accessibilityHint("Opens Discover to search and browse trending titles")
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)
+    }
+}
+
+/// TMDB details pushed onto a stack. A series confirmed on this session while the details are on
+/// top is replaced by its library screen, only when the details were opened from a stack's root
+/// or a ranked list (see `HomeNavigation.canPushConfirmedSeries`).
+struct TrendingRouteDestination: View {
+    let title: TrendingTitle
+    let service: LibraryService
+    @Binding var path: [HomeSelection]
+
+    var body: some View {
+        TrendingDetailView(title: title, service: service) { item in
+            guard HomeNavigation.canPushConfirmedSeries(for: title, on: path), item.kind == .series,
+                  let confirmed = service.knownTrendingAvailability(for: title),
+                  let destination = HomeNavigation.confirmedSeries(for: title, availability: confirmed,
+                                                                   currentScope: service.artworkScope) else { return }
+            ArtworkPrefetch.warmHero(for: item, service: service)
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { path.append(destination) }
+        }
     }
 }
 
@@ -339,84 +363,308 @@ struct MediaGridView: View {
     }
 }
 
-struct SearchView: View {
+/// TMDB discovery: search plus the weekly trending lists. Titles here may be outside the library;
+/// each one's details check availability on demand once opened. Nothing here warms whole shelves.
+struct DiscoverView: View {
     let model: AppViewModel
+    @Binding var path: [HomeSelection]
+    @State private var trending = TrendingModel()
     @State private var query = ""
-    @State private var results: [MediaItem] = []
-    @State private var total = 0
+    @State private var filter: TMDBSearchFilter = .all
+    @State private var results: [TrendingTitle] = []
+    @State private var availability: [String: TrendingAvailability] = [:]
     @State private var isSearching = false
-    @State private var isLoadingMore = false
     @State private var searchError: String?
+    @State private var isOffline = false
+    @State private var recentSearches = SearchRecents.load()
+    @Environment(PlaybackCoordinator.self) private var playback
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("kyro.search.recent") private var recentSearchData = ""
+    private let client = TMDBTrendingClient()
+
+    private var normalizedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var searchKey: String { "\(filter.rawValue)|\(normalizedQuery)" }
+    /// With no query, Discover's body is the trending lists instead of search results.
+    private var showsTrending: Bool {
+        normalizedQuery.isEmpty && !(trending.movies.isEmpty && trending.shows.isEmpty)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                LibraryHeading(title: "Search", count: query.isEmpty ? nil : total)
-                HStack(spacing: 12) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(KyroTheme.highlight)
-                    TextField("Search movies and shows", text: $query)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    if !query.isEmpty {
-                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .accessibilityLabel("Clear search")
+                searchControls.padding(.horizontal, 20)
+                if showsTrending {
+                    VStack(alignment: .leading, spacing: 38) {
+                        TopTenRow(kind: .movie, titles: trending.movies, onSelect: select)
+                        TopTenRow(kind: .tv, titles: trending.shows, onSelect: select)
                     }
-                }
-                .padding(16).background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 16))
-                if isSearching && results.isEmpty {
-                    ProgressView("Searching your library…").frame(maxWidth: .infinity, minHeight: 220)
-                } else if results.isEmpty {
-                    EmptyState(title: query.isEmpty ? "Find your next watch" : "No matches",
-                               message: searchError ?? (query.isEmpty ? "Search your movies and TV shows." : "Try a different title."),
-                               icon: "magnifyingglass")
+                    .padding(.top, 8)
                 } else {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 24) {
-                        ForEach(Array(results.enumerated()), id: \.element.id) { index, item in
-                            MediaCard(item: item, service: model.libraryService)
-                                .onAppear {
-                                    ArtworkPrefetch.prefetch(
-                                        items: results, around: index, service: model.libraryService,
-                                        wide: false, targetPixelWidth: 480)
-                                    if item.id == results.last?.id && results.count < total {
-                                        Task { await loadMore() }
-                                    }
-                                }
-                        }
-                    }
-                    if isLoadingMore { ProgressView().frame(maxWidth: .infinity) }
+                    searchResults.padding(.horizontal, 20)
                 }
-            }.padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 30)
+            }.padding(.top, 12).padding(.bottom, 30)
         }
         .background(AppPalette.background)
         .scrollIndicators(.hidden)
         .toolbar(.hidden, for: .navigationBar)
-        .task(id: query) {
-            results = []; total = 0; searchError = nil
-            let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !term.isEmpty else { isSearching = false; return }
+        .navigationDestination(for: HomeSelection.self) { selected in
+            let service = model.libraryService
+            switch selected {
+            case .library(let item): MediaDetailView(item: item, service: service)
+            case .confirmedSeries(let item, let scope):
+                MediaDetailView(item: item, service: service, requiredSessionScope: scope)
+            case .trending(let title):
+                TrendingRouteDestination(title: title, service: service, path: $path)
+            case .ranking(let kind):
+                // The lists Discover already holds; opening the ranking never refetches them.
+                RankedTitleListView(heading: kind.heading,
+                                    titles: kind == .movie ? trending.movies : trending.shows,
+                                    isLoading: trending.phase == .loading || trending.phase == .idle,
+                                    isConfigured: trending.phase != .notConfigured) { title in
+                    select(.trending(title), base: [.ranking(kind)])
+                }
+            }
+        }
+        // Trending is global, so it loads once per foreground; the model refreshes only when its
+        // cached lists are older than six hours. This contacts TMDB only: availability is checked
+        // per title when its details open, never for a whole trending shelf.
+        .task(id: "\(model.libraryService.isAuthenticated)|\(scenePhase == .active)") {
+            guard model.libraryService.isAuthenticated, scenePhase == .active else { return }
+            await trending.load()
+            for title in trending.movies + trending.shows { TMDBArtworkCatalog.shared.seed(title) }
+        }
+        .task(id: searchKey) {
+            results = []; availability = [:]; searchError = nil; isOffline = false
+            guard !normalizedQuery.isEmpty else { isSearching = false; return }
             isSearching = true
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
             do {
-                let page = try await model.libraryService.search(query: term)
+                let titles = try await client.search(query: normalizedQuery, filter: filter)
                 guard !Task.isCancelled else { return }
-                results = page.items; total = page.totalCount
+                results = titles
+                for title in titles { TMDBArtworkCatalog.shared.seed(title) }
             } catch {
-                if !Task.isCancelled { searchError = error.localizedDescription }
+                guard !Task.isCancelled else { return }
+                searchError = searchMessage(for: error)
+                if case TMDBError.network = error { isOffline = true }
             }
             isSearching = false
         }
+        .task(id: results.map(\.id).joined(separator: ",")) {
+            guard !results.isEmpty else { return }
+            let scope = model.libraryService.artworkScope
+            await model.libraryService.warmTrendingAvailability(for: results)
+            guard !Task.isCancelled, scope == model.libraryService.artworkScope else { return }
+            availability = Dictionary(uniqueKeysWithValues: results.compactMap { title in
+                model.libraryService.knownTrendingAvailability(for: title).map { (title.id, $0) }
+            })
+        }
+        .onChange(of: recentSearchData) { _, value in recentSearches = SearchRecents.decode(value) }
     }
 
-    private func loadMore() async {
-        guard !isLoadingMore, results.count < total, !query.isEmpty else { return }
-        isLoadingMore = true
-        defer { isLoadingMore = false }
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let start = results.count
+    private var searchControls: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            LibraryHeading(title: "Discover", count: normalizedQuery.isEmpty ? nil : results.count,
+                           eyebrow: "MOVIES & TV")
+            HStack(spacing: 12) {
+                Image(systemName: "magnifyingglass").foregroundStyle(KyroTheme.highlight)
+                TextField("Search movies and shows", text: $query)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .onSubmit { remember(normalizedQuery) }
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(16).background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 16))
+            Picker("Search filter", selection: $filter) {
+                ForEach(TMDBSearchFilter.allCases) { option in Text(option.rawValue).tag(option) }
+            }
+            .pickerStyle(.segmented)
+
+            if normalizedQuery.isEmpty, !recentSearches.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("Recent Searches").font(.headline)
+                        Spacer()
+                        Button("Clear") {
+                            recentSearches = []
+                            recentSearchData = "[]"
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(KyroTheme.highlight)
+                        .accessibilityLabel("Clear recent searches")
+                    }
+                    ForEach(recentSearches, id: \.self) { term in
+                        Button {
+                            query = term
+                            remember(term)
+                        } label: {
+                            Label(term, systemImage: "clock")
+                                .foregroundStyle(KyroTheme.textPrimary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 5)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var searchResults: some View {
+        if isSearching && results.isEmpty {
+            ProgressView("Searching TMDB…").frame(maxWidth: .infinity, minHeight: 220)
+        } else if results.isEmpty {
+            if let searchError {
+                EmptyState(title: isOffline ? "You're offline" : "Search unavailable",
+                           message: searchError, icon: isOffline ? "wifi.slash" : "exclamationmark.magnifyingglass")
+            } else {
+                EmptyState(title: normalizedQuery.isEmpty ? "Find your next watch" : "No matches",
+                           message: normalizedQuery.isEmpty ? "Search movies and TV shows from TMDB." : "Try another title or change the filter.",
+                           icon: "magnifyingglass")
+            }
+        } else {
+            LazyVStack(spacing: 12) {
+                ForEach(results) { title in
+                    SearchResultRow(title: title, availability: availability[title.id],
+                                    service: model.libraryService,
+                                    onOpen: { open(title) },
+                                    onPlay: { confirmed in Task { await play(confirmed) } })
+                }
+            }
+        }
+    }
+
+    private func remember(_ term: String) {
+        guard !term.isEmpty else { return }
+        recentSearches = SearchRecents.add(term, to: recentSearches)
+        recentSearchData = SearchRecents.encode(recentSearches)
+    }
+
+    private func select(_ new: HomeSelection) { select(new, base: []) }
+
+    /// Opens a title from Discover's root (`base` empty) or from a ranking list (`base == [.ranking]`).
+    private func select(_ new: HomeSelection, base: [HomeSelection]) {
+        let service = model.libraryService
+        var known: TrendingAvailability?
+        if case .trending(let title) = new { known = service.knownTrendingAvailability(for: title) }
+        guard let next = DiscoverNavigation.select(new, on: path, base: base, known: known,
+                                                   currentScope: service.artworkScope) else { return }
+        if case .confirmedSeries(let item, _) = next { ArtworkPrefetch.warmHero(for: item, service: service) }
+        path.append(next)
+    }
+
+    private func open(_ title: TrendingTitle) {
+        guard let next = DiscoverNavigation.select(.trending(title), on: path, base: [],
+                                                   known: availability[title.id],
+                                                   currentScope: model.libraryService.artworkScope) else { return }
+        remember(normalizedQuery)
+        path.append(next)
+    }
+
+    @MainActor private func play(_ confirmed: ConfirmedLibraryTitle) async {
+        guard confirmed.item.kind == .movie,
+              confirmed.scope == model.libraryService.artworkScope else { return }
+        if playback.isCurrent(itemID: confirmed.item.id) { playback.expand(); return }
         do {
-            let page = try await model.libraryService.search(query: term, startIndex: start)
-            guard term == query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-            results += page.items; total = page.totalCount
-        } catch { searchError = error.localizedDescription }
+            let source = try await model.libraryService.playbackSource(for: confirmed.item)
+            guard confirmed.scope == model.libraryService.artworkScope else { return }
+            playback.start(source: source, itemID: confirmed.item.id, title: confirmed.item.title,
+                           item: confirmed.item)
+        } catch {
+            searchError = error.localizedDescription
+        }
+    }
+
+    private func searchMessage(for error: Error) -> String {
+        if case TMDBError.notConfigured = error { return "TMDB search isn't configured in this build." }
+        if case TMDBError.unauthorized = error { return "TMDB rejected this search. Check the TMDB access configuration." }
+        if case TMDBError.network = error { return "Connect to the internet and try again." }
+        if case TMDBError.rateLimited = error { return "TMDB is receiving too many requests. Try again shortly." }
+        return "TMDB couldn't complete the search. Try again."
+    }
+}
+
+private struct SearchResultRow: View {
+    let title: TrendingTitle
+    let availability: TrendingAvailability?
+    let service: LibraryService
+    let onOpen: () -> Void
+    let onPlay: (ConfirmedLibraryTitle) -> Void
+
+    private var mediaItem: MediaItem {
+        MediaItem(id: title.id, title: title.title, subtitle: title.year.map(String.init) ?? "",
+                  kind: title.kind == .movie ? .movie : .series, imageURL: nil,
+                  accent: title.kind == .movie ? "purple" : "orange", overview: title.overview,
+                  year: title.year, tmdbID: title.tmdbID)
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Button(action: onOpen) {
+                HStack(spacing: 14) {
+                    TMDBMediaArtworkView(item: mediaItem, service: service, wide: false, cornerRadius: 10)
+                        .frame(width: 76, height: 112)
+                        .clipped()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(title.title).font(.subheadline.weight(.semibold)).lineLimit(3)
+                        Text([title.kind == .movie ? "Movie" : "TV Show", title.year.map(String.init)]
+                            .compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                        if case .available(let confirmed) = availability,
+                           confirmed.scope == service.artworkScope,
+                           confirmed.item.kind == title.kind.libraryKind {
+                            Label("In your library", systemImage: "checkmark.circle.fill")
+                                .font(.caption.weight(.semibold)).foregroundStyle(KyroTheme.highlight)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if case .available(let confirmed) = availability,
+               confirmed.scope == service.artworkScope,
+               title.kind == .movie, confirmed.item.kind == .movie {
+                Button { onPlay(confirmed) } label: {
+                    Image(systemName: "play.fill")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(KyroTheme.textPrimary)
+                        .frame(width: 46, height: 46)
+                        .background(KyroTheme.accent, in: Circle())
+                }
+                .accessibilityLabel("Play \(title.title)")
+                .accessibilityHint("Plays the confirmed movie from your library")
+            }
+        }
+        .padding(10)
+        .background(AppPalette.surface.opacity(0.62), in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+enum SearchRecents {
+    static func decode(_ value: String) -> [String] {
+        guard let data = value.data(using: .utf8),
+              let terms = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+        return Array(terms.prefix(8))
+    }
+
+    static func encode(_ terms: [String]) -> String {
+        guard let data = try? JSONEncoder().encode(Array(terms.prefix(8))) else { return "[]" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func load(defaults: UserDefaults = .standard) -> [String] {
+        decode(defaults.string(forKey: "kyro.search.recent") ?? "[]")
+    }
+
+    static func add(_ term: String, to existing: [String]) -> [String] {
+        let normalized = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return existing }
+        return Array(([normalized] + existing.filter { $0.caseInsensitiveCompare(normalized) != .orderedSame }).prefix(8))
     }
 }
 
@@ -424,10 +672,14 @@ struct SettingsView: View {
     @Bindable var model: AppViewModel
     @Environment(PlaybackCoordinator.self) private var playback
     @State private var simkl = SimklSettings()
+    @AppStorage(AutoplayPreferences.nextEpisodeKey) private var autoplayNextEpisode = true
+    @AppStorage(AutoplayPreferences.recommendedMoviesKey) private var autoplayRecommendedMovies = true
+    @AppStorage(AutoplayPreferences.countdownSecondsKey) private var autoplayCountdownSeconds = AutoplayPreferences.defaultCountdownSeconds
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 LibraryHeading(title: "Settings", count: nil)
+                appearanceSection
             VStack(alignment: .leading, spacing: 14) {
                     Label("CONNECTED TO SILO", systemImage: "checkmark.circle.fill")
                         .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
@@ -456,7 +708,9 @@ struct SettingsView: View {
                 }
                 .padding(20).frame(maxWidth: .infinity, alignment: .leading)
                 .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+                autoplaySection
                 simklSection
+                availabilityDiagnosticsSection
                 aboutSection
 #if DEBUG || ARTWORK_DIAGNOSTICS
                 NavigationLink {
@@ -486,6 +740,77 @@ struct SettingsView: View {
         .background(AppPalette.background)
         .scrollIndicators(.hidden)
         .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private var autoplaySection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("AUTOPLAY", systemImage: "forward.end.fill")
+                .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
+            Toggle("Autoplay Next TV Episode", isOn: $autoplayNextEpisode)
+            Toggle("Autoplay Recommended Movies", isOn: $autoplayRecommendedMovies)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Countdown").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text("\(autoplayCountdownSeconds) seconds")
+                        .font(.subheadline.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
+                }
+                Slider(value: Binding(get: { Double(autoplayCountdownSeconds) },
+                                      set: { autoplayCountdownSeconds = Int($0.rounded()) }),
+                       in: 5...20, step: 1)
+                    .tint(KyroTheme.highlight)
+            }
+            .disabled(!autoplayNextEpisode && !autoplayRecommendedMovies)
+        }
+        .tint(KyroTheme.highlight)
+        .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+    }
+}
+
+extension SettingsView {
+    fileprivate var appearanceSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("APPEARANCE", systemImage: "paintpalette.fill")
+                .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
+            Text("App Theme").font(.headline).foregroundStyle(KyroTheme.textPrimary)
+            Text("Choose Kyro’s color identity. Your selection stays on this device.")
+                .font(.subheadline).foregroundStyle(KyroTheme.textSecondary)
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                ForEach(KyroThemeID.allCases) { theme in
+                    let palette = KyroThemePalette.forTheme(theme)
+                    let selected = KyroThemeSelection.shared.selectedTheme == theme
+                    Button {
+                        withAnimation(KyroTheme.Motion.selection) {
+                            KyroThemeSelection.shared.selectedTheme = theme
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 6) {
+                                ForEach([palette.background, palette.surface, palette.accent, palette.highlight], id: \.self) { hex in
+                                    Circle().fill(KyroTheme.color(hex)).frame(height: 22)
+                                }
+                                Spacer(minLength: 0)
+                                if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(KyroTheme.color(palette.progress)) }
+                            }
+                            Text(theme.title).font(.subheadline.weight(.semibold))
+                                .foregroundStyle(KyroTheme.color(palette.textPrimary)).lineLimit(1)
+                            RoundedRectangle(cornerRadius: 3).fill(KyroTheme.color(palette.progress))
+                                .frame(width: 42, height: 4)
+                        }
+                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(KyroTheme.color(palette.surface), in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(
+                            KyroTheme.color(palette.border).opacity(selected ? 0.9 : 0.28), lineWidth: selected ? 2 : 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(theme.title) theme\(selected ? ", selected" : "")")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+        .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
     }
 }
 
@@ -517,6 +842,29 @@ extension SettingsView {
         }
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
         .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+    }
+}
+
+extension SettingsView {
+    /// Read-only on-device timings for discovery titles stuck on "Checking your library…".
+    fileprivate var availabilityDiagnosticsSection: some View {
+        NavigationLink {
+            AvailabilityDiagnosticsView()
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("DIAGNOSTICS", systemImage: "stopwatch")
+                    .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
+                Text("Library availability timings")
+                    .font(.headline).foregroundStyle(KyroTheme.textPrimary)
+                Text("Last 20 discovery checks with exact, control, and catalog fallback timings. Stays on this device.")
+                    .font(.subheadline).foregroundStyle(KyroTheme.textSecondary)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+            .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("settings.availabilityDiagnostics")
     }
 }
 
@@ -591,17 +939,18 @@ struct ConnectionView: View {
 }
 
 enum AppPalette {
-    static let background = KyroTheme.background
-    static let surface = KyroTheme.surface
-    static let accent = KyroTheme.accent
+    static var background: Color { KyroTheme.background }
+    static var surface: Color { KyroTheme.surface }
+    static var accent: Color { KyroTheme.accent }
 }
 
 private struct LibraryHeading: View {
     let title: String
     let count: Int?
+    var eyebrow = "YOUR LIBRARY"
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("YOUR LIBRARY").font(KyroTheme.TypeScale.eyebrow).tracking(2).foregroundStyle(KyroTheme.highlight)
+            Text(eyebrow).font(KyroTheme.TypeScale.eyebrow).tracking(2).foregroundStyle(KyroTheme.highlight)
             HStack(alignment: .firstTextBaseline) {
                 Text(title).font(.largeTitle.bold())
                 Spacer()
@@ -629,7 +978,7 @@ private struct DiscoveryContentRow: View {
     let onSelect: (HomeSelection) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 22) {
             HStack {
                 Text(row.kind.rawValue).font(.title2.bold())
                 Spacer()
@@ -719,162 +1068,12 @@ struct MediaCard: View {
 struct ArtworkView: View {
     let item: MediaItem
     let service: LibraryService
-    /// Wide surfaces prefer genuine wide art (backdrop/thumb); portrait cards
-    /// use the poster. Low-resolution art is never stretched: decode is
-    /// size-bounded and `scaledToFill` crops rather than stretches.
     var wide: Bool = false
     var targetPixelWidth: CGFloat = 480
-    @State private var artwork: UIImage?
-    @State private var loadedIdentity: DisplayIdentity?
-    @State private var failedIdentity: DisplayIdentity?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private struct DisplayIdentity: Hashable {
-        let itemID: String
-        let requests: [ArtworkRequestKey]
-    }
 
     var body: some View {
-        let sources = wide ? ArtworkPriority.wideURLs(item) : ArtworkPriority.portraitURLs(item)
-        let requests = sources.compactMap {
-            ArtworkDecoding.requestKey(
-                at: $0, service: service,
-                targetPixelWidth: ArtworkPriority.sourcePixelWidth(for: $0, in: item, wide: wide, target: targetPixelWidth))
-        }.reduce(into: [ArtworkRequestKey]()) { unique, key in
-            if !unique.contains(key) { unique.append(key) }
-        }
-        let identity = DisplayIdentity(itemID: item.id, requests: requests)
-        // Prefer decoded cache synchronously so Lazy stack recreation does not
-        // flash a placeholder when the image is already warm. A new cell's
-        // @State is empty, so a cache miss takes the placeholder branch.
-        let cachedArtwork = requests.compactMap { ArtworkDecoding.cachedImage(for: $0) }.first
-        let stateHit = loadedIdentity == identity && artwork != nil
-        let visibleArtwork = cachedArtwork ?? (stateHit ? artwork : nil)
-        let branch = ArtworkPaint.branch(
-            cacheHit: cachedArtwork != nil,
-            stateHit: stateHit,
-            requestsEmpty: requests.isEmpty,
-            failed: failedIdentity == identity)
-#if DEBUG || ARTWORK_DIAGNOSTICS
-        let paintToken = "\(branch.rawValue)|\(requests.map { "\(ArtworkDiagnostics.asset($0.url)):\($0.pixelWidth)" }.joined(separator: ","))"
-#endif
-        // The placeholder stays under the image and sets the size, so a fade
-        // never changes layout. Only the task below animates the insertion.
-        Group {
-            if branch == .fallback { fallbackGradient } else { placeholderGradient }
-        }
-        .overlay {
-            if branch == .image, let visibleArtwork {
-                Image(uiImage: visibleArtwork).resizable().scaledToFill().transition(.opacity)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        // A prefetch can store the bitmap after `body` read the cache and
-        // before the task below starts. Adopt it now so that gap does not
-        // paint a placeholder frame.
-        .onAppear {
-            guard cachedArtwork == nil, !stateHit,
-                  let hit = requests.lazy.compactMap({ key in
-                      ArtworkDecoding.cachedImage(for: key).map { (key, $0) }
-                  }).first else { return }
-            artwork = hit.1
-            loadedIdentity = identity
-            failedIdentity = nil
-        }
-#if DEBUG || ARTWORK_DIAGNOSTICS
-        .onAppear {
-            ArtworkCacheMonitor.logPaint(
-                event: "paint-appear", surface: wide ? "card-wide" : "card-poster",
-                mediaID: item.id, requestedWidth: Int(targetPixelWidth.rounded(.up)),
-                requests: requests, branch: branch, stateHit: stateHit, cacheHit: cachedArtwork != nil,
-                liveCacheHit: requests.contains { ArtworkDecoding.hasDecodedImage(for: $0) },
-                raw: rawAvailability(requests), decoding: requests.contains { ArtworkDecoding.isDecoding($0) })
-        }
-        .onChange(of: paintToken) { _, _ in
-            ArtworkCacheMonitor.logPaint(
-                event: "paint-branch", surface: wide ? "card-wide" : "card-poster",
-                mediaID: item.id, requestedWidth: Int(targetPixelWidth.rounded(.up)),
-                requests: requests, branch: branch, stateHit: stateHit, cacheHit: cachedArtwork != nil,
-                liveCacheHit: requests.contains { ArtworkDecoding.hasDecodedImage(for: $0) },
-                raw: rawAvailability(requests), decoding: requests.contains { ArtworkDecoding.isDecoding($0) })
-        }
-#endif
-        .task(id: identity) {
-            if let hit = requests.lazy.compactMap({ key -> (ArtworkRequestKey, UIImage)? in
-                guard let image = ArtworkDecoding.cachedImage(for: key) else { return nil }
-                return (key, image)
-            }).first {
-#if DEBUG || ARTWORK_DIAGNOSTICS
-                ArtworkDiagnostics.record("display-hit media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) asset=\(ArtworkDiagnostics.asset(hit.0.url)) art=\(ArtworkDiagnostics.kind(hit.0.url)) width=\(hit.0.pixelWidth) wide=\(wide)")
-#endif
-                artwork = hit.1
-                loadedIdentity = identity
-                failedIdentity = nil
-                return
-            }
-            guard !requests.isEmpty else {
-#if DEBUG || ARTWORK_DIAGNOSTICS
-                ArtworkDiagnostics.record("display-missing media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) wide=\(wide) has=\(ArtworkDiagnostics.availableArt(primary: item.imageURL != nil, thumb: item.thumbURL != nil, backdrop: item.backdropURL != nil))")
-#endif
-                failedIdentity = identity
-                return
-            }
-            for request in requests {
-#if DEBUG || ARTWORK_DIAGNOSTICS
-                ArtworkDiagnostics.record("display-wait media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) asset=\(ArtworkDiagnostics.asset(request.url)) art=\(ArtworkDiagnostics.kind(request.url)) width=\(request.pixelWidth) wide=\(wide)")
-#endif
-                let image = await ArtworkDecoding.image(for: request, service: service)
-                guard !Task.isCancelled else {
-#if DEBUG || ARTWORK_DIAGNOSTICS
-                    ArtworkDiagnostics.record("display-cancelled media=\(ArtworkDiagnostics.media(item.id)) asset=\(ArtworkDiagnostics.asset(request.url)) art=\(ArtworkDiagnostics.kind(request.url)) decoded=\(ArtworkDecoding.hasDecodedImage(for: request)) raw=\(service.artworkAvailability(for: request.url))")
-#endif
-                    return
-                }
-                if let image {
-#if DEBUG || ARTWORK_DIAGNOSTICS
-                    ArtworkDiagnostics.record("display-success media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) asset=\(ArtworkDiagnostics.asset(request.url)) art=\(ArtworkDiagnostics.kind(request.url)) wide=\(wide)")
-#endif
-                    let fade = ArtworkReveal.fades(isNewDownload: true, reduceMotion: reduceMotion)
-                    withAnimation(fade ? KyroTheme.Motion.artworkFade : nil) {
-                        artwork = image
-                        loadedIdentity = identity
-                        failedIdentity = nil
-                    }
-                    return
-                }
-            }
-            if loadedIdentity != identity {
-#if DEBUG || ARTWORK_DIAGNOSTICS
-                ArtworkDiagnostics.record("display-fallback media=\(ArtworkDiagnostics.media(item.id)) kind=\(item.kind.rawValue) attempts=\(requests.count) wide=\(wide)")
-#endif
-                failedIdentity = identity
-            }
-        }
-    }
-
-#if DEBUG || ARTWORK_DIAGNOSTICS
-    private func rawAvailability(_ requests: [ArtworkRequestKey]) -> String {
-        guard let url = requests.first?.url else { return "none" }
-        return service.artworkAvailability(for: url)
-    }
-#endif
-
-    /// Quiet Black Orchid placeholder while decoding. Avoids bright indigo
-    /// flashes when Lazy stacks recreate cards before a cache hit lands.
-    private var placeholderGradient: some View {
-        LinearGradient(colors: [KyroTheme.surface.opacity(0.92), KyroTheme.background],
-                       startPoint: .top, endPoint: .bottom)
-    }
-
-    /// Quiet "no artwork available" fallback after a genuine server-side miss.
-    private var fallbackGradient: some View {
-        LinearGradient(colors: [KyroTheme.surface.opacity(0.92), KyroTheme.background],
-                       startPoint: .top, endPoint: .bottom)
-            .overlay {
-                Image(systemName: item.kind.icon)
-                    .font(.title2)
-                    .foregroundStyle(KyroTheme.textSecondary.opacity(0.35))
-            }
+        TMDBMediaArtworkView(item: item, service: service, wide: wide, targetPixelWidth: targetPixelWidth)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 }
 
@@ -883,13 +1082,15 @@ struct FullScreenPlaybackView: View {
     let playback: PlaybackCoordinator
     let service: LibraryService?
     @Environment(\.scenePhase) private var scenePhase
+#if DEBUG
+    @State private var controls = PlayerControlState(delay: KyroFixtureMode.isEnabled ? .seconds(30) : .seconds(3))
+#else
     @State private var controls = PlayerControlState()
+#endif
     @State private var selectedSettingsCategory: PlaybackSettingsCategory = .info
     @State private var showSettings = false
     @State private var isScrubbing = false
     @State private var scrubPosition: Double = 0
-    @State private var seekFeedback: Int?
-    @State private var feedbackTask: Task<Void, Never>?
     @State private var indicatorSide: AdjustmentSide?
     @State private var indicatorTask: Task<Void, Never>?
     @State private var adjustmentSide: AdjustmentSide?
@@ -898,12 +1099,66 @@ struct FullScreenPlaybackView: View {
     @State private var brightnessSession = BrightnessSession()
     @State private var brightnessLevel = 1.0
     @State private var nextEpisodeItem: MediaItem?
+    @State private var nextEpisodeLookupFailed = false
+    @State private var nextEpisodeTriggerRetryUsed = false
+    @State private var nextEpisodeLookupInFlight = false
     @State private var isPreparingNextEpisode = false
     @State private var nextEpisodeError: String?
     @State private var showEpisodePicker = false
     @State private var isPreparingEpisodeSelection = false
     @State private var toolbarExpanded = false
+    @State private var mediaSegments: [MediaSegment] = []
+    @State private var dismissedSegmentIDs = Set<String>()
+    @State private var segmentLoadCompletedKey: String?
+    @State private var segmentDismissalSessionKey: String?
+    @State private var segmentLoad: MediaSegmentLoad?
+    @State private var nextUpDiagnostic = "Waiting"
 
+    private var activeSkipAction: MediaSegmentPlaybackPolicy.SkipAction? {
+        guard segmentLoadCompletedKey == segmentLoadKey else { return nil }
+        return MediaSegmentPlaybackPolicy.visibleSkipAction(
+            segments: mediaSegments, position: model.diagnostics.currentTime,
+            duration: model.diagnostics.duration, isPlaying: model.diagnostics.state == .playing,
+            isScrubbing: isScrubbing, isActive: scenePhase == .active && !showSettings && !controls.isLocked,
+            dismissedIDs: dismissedSegmentIDs)
+    }
+
+    private var activeValidatedCreditsMarker: MediaSegment? {
+        guard let credits = mediaSegments.first(where: { $0.kind == .credits }) else { return nil }
+        return credits.validated(duration: model.diagnostics.duration)
+    }
+
+    /// Markers are requested once per item and session, after the engine reports a duration.
+    /// The duration value itself is not part of the key: engines refine it during playback, and
+    /// restarting the load on every refinement kept markers from ever settling. Markers are
+    /// validated against the current duration whenever they are used.
+    private var segmentLoadKey: String {
+        "\(service?.artworkScope ?? "none")|\(currentPlayerItem?.id ?? "none")|\(model.diagnostics.duration > 0)"
+    }
+
+    @AppStorage(AutoplayPreferences.nextEpisodeKey) private var autoplayNextEpisode = true
+    @AppStorage(AutoplayPreferences.recommendedMoviesKey) private var autoplayRecommendedMovies = true
+    @AppStorage(AutoplayPreferences.countdownSecondsKey) private var autoplayCountdownSeconds = AutoplayPreferences.defaultCountdownSeconds
+    @State private var upNextItem: MediaItem?
+    @State private var preparedMovieRecommendation: (item: MediaItem, tmdbID: Int?)?
+    @State private var upNextTMDBID: Int?
+    @State private var upNextSeconds = AutoplayPreferences.defaultCountdownSeconds
+    @State private var upNextCardWidth: CGFloat = 0
+    @State private var upNextCardHeight: CGFloat = 0
+    @State private var bottomControlsLowerHeight: CGFloat = 0
+    @State private var upNextDismissed = Set<String>()
+    @State private var upNextTriggered = Set<String>()
+    @State private var movieRecommendationTask: Task<Void, Never>?
+    @State private var movieRecommendationRequestedFor = Set<String>()
+    @State private var movieRecommendationInFlight = false
+    @State private var movieRecommendationEOFRetried = Set<String>()
+    @State private var upNextTask: Task<Void, Never>?
+    @State private var upNextTransitionTask: Task<Void, Never>?
+    @State private var upNextTransitionGeneration = 0
+    @State private var isTransitioningUpNext = false
+    @State private var seekSuppressionUntil = ContinuousClock.now
+    @State private var lastObservedPlaybackTime: Double?
+    @State private var upNextCountdownGeneration = 0
     init(model: PlaybackViewModel, playback: PlaybackCoordinator, service: LibraryService? = nil) {
         _model = State(initialValue: model)
         self.playback = playback
@@ -917,6 +1172,7 @@ struct FullScreenPlaybackView: View {
                 if playback.mountsVideo(.fullscreen) {
                     model.engine?.surface.ignoresSafeArea()
                 }
+                fixturePlaybackStateProbe
                 videoGestureSurface(size: geometry.size)
 
                 // Dimmer and Controls
@@ -957,6 +1213,56 @@ struct FullScreenPlaybackView: View {
                 }
 
                 cinematicLoadingSurface
+                if let action = activeSkipAction {
+                    HStack(spacing: 8) {
+                        Button {
+                            action.segments.forEach { dismissedSegmentIDs.insert($0.id) }
+                            Task { await model.seek(to: action.target) }
+                        } label: {
+                            Label(action.label, systemImage: "forward.end.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 16).padding(.vertical, 11)
+                                .background(KyroTheme.surface.opacity(0.94), in: Capsule())
+                                .overlay(Capsule().stroke(KyroTheme.highlight.opacity(0.8), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(action.label)
+                        Button {
+                            action.segments.forEach { dismissedSegmentIDs.insert($0.id) }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption.weight(.bold)).foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(KyroTheme.surface.opacity(0.94), in: Circle())
+                                .overlay(Circle().stroke(.white.opacity(0.2), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Dismiss \(action.label)")
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(.trailing, 16)
+                    .padding(.bottom, skipBottomPadding)
+                    .animation(.easeOut(duration: 0.22), value: skipBottomPadding)
+                    .zIndex(4)
+                }
+                if let upNextItem, !showSettings {
+                    // The container already respects the safe area. With controls showing, the
+                    // card sits just above the scrubber, beside the (shortened) title.
+                    UpNextOverlay(item: upNextItem, service: service, seconds: upNextSeconds,
+                                  totalSeconds: upNextCountdownTotal,
+                                  automatic: upNextAutomaticEnabled,
+                                  onPlayNow: { playNowUpNext() },
+                                  onKeepWatching: { dismissUpNext() })
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { upNextCardWidth = $0 }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { upNextCardHeight = $0 }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .padding(.trailing, 16)
+                        .padding(.bottom, controlsShowingBesideUpNext ? bottomControlsLowerHeight + 10 : 16)
+                        .animation(.easeOut(duration: 0.22), value: controlsShowingBesideUpNext)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .zIndex(5)
+                }
                 if model.loadingPresentation == .splash && !controls.isLocked {
                     VStack(spacing: 0) { minimalTopBar; Spacer() }
                 }
@@ -971,24 +1277,6 @@ struct FullScreenPlaybackView: View {
                     .padding(24)
                     .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 16))
                     .padding(.horizontal, 28)
-                }
-
-                // Seek feedback
-                if let seekFeedback {
-                    HStack(spacing: 8) {
-                        Image(systemName: seekFeedback < 0 ? "gobackward.10" : "goforward.10")
-                            .font(.headline.weight(.bold))
-                        Text(seekFeedback < 0 ? "10 seconds" : "10 seconds")
-                            .font(.headline.weight(.semibold))
-                    }
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 12)
-                    .background(Color.black.opacity(0.78), in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1))
-                    .foregroundStyle(.white)
-                    .position(x: geometry.size.width * (seekFeedback < 0 ? 0.28 : 0.72), y: geometry.size.height / 2)
-                    .allowsHitTesting(false)
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
 
                 // Brightness indicator. The system shows its own volume indicator.
@@ -1015,7 +1303,13 @@ struct FullScreenPlaybackView: View {
                         PlaybackSettingsPanel(
                             model: model,
                             playback: playback,
-                            selectedCategory: $selectedSettingsCategory
+                            selectedCategory: $selectedSettingsCategory,
+                            autoplayNextEpisode: $autoplayNextEpisode,
+                            autoplayRecommendedMovies: $autoplayRecommendedMovies,
+                            autoplayCountdownSeconds: $autoplayCountdownSeconds,
+                            markerSummary: MediaSegmentPlaybackPolicy.summary(
+                                load: segmentLoad, duration: model.diagnostics.duration),
+                            nextUpSummary: nextUpSummary
                         ) {
                             showSettings = false
                             controls.setSettingsOpen(false)
@@ -1028,12 +1322,16 @@ struct FullScreenPlaybackView: View {
                 }
             }
             .animation(.easeOut(duration: 0.22), value: controls.isVisible)
-            .animation(.easeOut(duration: 0.18), value: seekFeedback)
             .animation(.easeOut(duration: 0.2), value: indicatorSide)
             .animation(.easeInOut(duration: 0.25), value: showSettings)
         }
         .onChange(of: model.diagnostics.currentTime) { _, newValue in
             if !isScrubbing { scrubPosition = newValue }
+            if let previous = lastObservedPlaybackTime, abs(newValue - previous) > 4 {
+                seekSuppressionUntil = .now.advanced(by: .seconds(30))
+            }
+            lastObservedPlaybackTime = newValue
+            evaluateUpNext()
         }
         .onChange(of: model.isPlaying) { _, playing in
             controls.setPaused(!playing)
@@ -1052,12 +1350,49 @@ struct FullScreenPlaybackView: View {
             default:
                 break
             }
+            if state == .stopped { handleNaturalEnd() }
+            updateUpNextCountdown()
         }
         .onChange(of: model.errorMessage) { _, error in
             if error != nil { controls.setPaused(true) }
         }
+        .onChange(of: playback.currentItem?.id) { _, _ in
+            upNextTransitionGeneration += 1
+            upNextCountdownGeneration += 1
+            upNextTask?.cancel(); upNextTask = nil; movieRecommendationTask?.cancel()
+            upNextTransitionTask?.cancel()
+            upNextItem = nil; upNextTMDBID = nil; isTransitioningUpNext = false
+            upNextTransitionTask = nil
+            isPreparingNextEpisode = false
+            upNextTriggered.removeAll(); upNextDismissed.removeAll()
+            movieRecommendationRequestedFor.removeAll()
+            movieRecommendationEOFRetried.removeAll(); movieRecommendationInFlight = false
+            nextUpDiagnostic = "Waiting"
+            seekSuppressionUntil = .now
+            nextEpisodeItem = nil; nextEpisodeLookupFailed = false
+            nextEpisodeTriggerRetryUsed = false; nextEpisodeLookupInFlight = false
+            Task { await checkNextEpisode() }
+        }
+        .onChange(of: service?.artworkScope) { _, _ in
+            upNextTransitionGeneration += 1
+            upNextCountdownGeneration += 1
+            upNextTask?.cancel(); upNextTask = nil; movieRecommendationTask?.cancel()
+            upNextItem = nil; upNextTMDBID = nil; upNextTriggered.removeAll(); upNextDismissed.removeAll()
+            movieRecommendationRequestedFor.removeAll()
+            movieRecommendationEOFRetried.removeAll(); movieRecommendationInFlight = false
+            nextEpisodeItem = nil
+            nextEpisodeLookupFailed = false; nextEpisodeTriggerRetryUsed = false
+            upNextTransitionTask?.cancel(); upNextTransitionTask = nil; isTransitioningUpNext = false
+            Task { await checkNextEpisode() }
+        }
+        .onChange(of: autoplayNextEpisode) { _, _ in updateUpNextCountdown() }
+        .onChange(of: autoplayRecommendedMovies) { _, _ in updateUpNextCountdown() }
+        .onChange(of: autoplayCountdownSeconds) { _, value in
+            if upNextSeconds > 0 { upNextSeconds = min(30, max(1, value)) }
+        }
         .onChange(of: isScrubbing) { _, scrubbing in
             controls.setScrubbing(scrubbing)
+            if scrubbing { seekSuppressionUntil = .now.advanced(by: .seconds(30)) }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -1067,6 +1402,7 @@ struct FullScreenPlaybackView: View {
             } else if let original = brightnessSession.end() {
                 UIScreen.main.brightness = CGFloat(original)
             }
+            updateUpNextCountdown()
         }
         .task {
             controls.activity()
@@ -1075,10 +1411,44 @@ struct FullScreenPlaybackView: View {
             playback.refreshPictureInPicture()
             playback.fullscreenDidAppear()
             await checkNextEpisode()
+            evaluateUpNext()
+        }
+        .task(id: segmentLoadKey) {
+            let requestKey = segmentLoadKey
+            mediaSegments = []
+            segmentLoad = nil
+            let dismissalKey = "\(service?.artworkScope ?? "none")|\(currentPlayerItem?.id ?? "none")"
+            if segmentDismissalSessionKey != dismissalKey {
+                dismissedSegmentIDs = []
+                segmentDismissalSessionKey = dismissalKey
+            }
+            segmentLoadCompletedKey = nil
+            guard let service, let item = currentPlayerItem, model.diagnostics.duration > 0 else {
+                segmentLoadCompletedKey = requestKey
+                evaluateUpNext()
+                return
+            }
+            let scope = service.artworkScope
+            var loaded = await service.mediaSegments(item: item, duration: model.diagnostics.duration)
+            for (attempt, delay) in MediaSegmentPlaybackPolicy.emptyResponseRetryDelays.enumerated()
+            where MediaSegmentPlaybackPolicy.shouldRetryEmptyResponse(
+                attempt: attempt, hasSegments: !loaded.segments.isEmpty, isCancelled: Task.isCancelled) {
+                // The first answer settles marker loading so the near-end fallback is never held
+                // back by retries; a later non-empty answer still replaces it.
+                if attempt == 0 { applySegmentLoad(loaded, requestKey: requestKey, scope: scope, itemID: item.id) }
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, service.artworkScope == scope,
+                      currentPlayerItem?.id == item.id, segmentLoadKey == requestKey else { return }
+                loaded = await service.mediaSegments(item: item, duration: model.diagnostics.duration, refreshEmpty: true)
+            }
+            applySegmentLoad(loaded, requestKey: requestKey, scope: scope, itemID: item.id)
         }
         .onDisappear {
+            upNextTransitionGeneration += 1
+            upNextTask?.cancel()
+            movieRecommendationTask?.cancel()
+            upNextTransitionTask?.cancel()
             controls.cancelTimer()
-            feedbackTask?.cancel()
             indicatorTask?.cancel()
             if let original = brightnessSession.end() {
                 UIScreen.main.brightness = CGFloat(original)
@@ -1187,7 +1557,6 @@ struct FullScreenPlaybackView: View {
                 controls.activity()
                 if model.source.isLive { playback.previousLiveChannel() }
                 else {
-                    showSeekFeedback(-1)
                     Task { await model.skip(by: -10) }
                 }
             } label: { playerIcon(model.source.isLive ? "backward.end.fill" : "gobackward.10", size: 28).frame(width: 64, height: 64) }
@@ -1204,12 +1573,26 @@ struct FullScreenPlaybackView: View {
                 controls.activity()
                 if model.source.isLive { playback.nextLiveChannel() }
                 else {
-                    showSeekFeedback(1)
                     Task { await model.skip(by: 10) }
                 }
             } label: { playerIcon(model.source.isLive ? "forward.end.fill" : "goforward.10", size: 28).frame(width: 64, height: 64) }
             .accessibilityLabel(model.source.isLive ? "Next channel" : "Forward 10 seconds")
         }
+    }
+
+    @ViewBuilder
+    private var fixturePlaybackStateProbe: some View {
+#if DEBUG
+        if KyroFixtureMode.isEnabled, let item = currentPlayerItem {
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Fixture playback item")
+                .accessibilityValue(item.title)
+                .accessibilityIdentifier("fixture.player.item")
+                .allowsHitTesting(false)
+        }
+#endif
     }
 
     private var cinematicBottomControls: some View {
@@ -1224,7 +1607,7 @@ struct FullScreenPlaybackView: View {
                     .background(Color.red.opacity(0.85), in: RoundedRectangle(cornerRadius: 12))
             }
             if let error = nextEpisodeError {
-                Text("Next episode unavailable: \(error)")
+                Text(error)
                     .font(.caption)
                     .padding(8)
                     .background(Color.red.opacity(0.7), in: RoundedRectangle(cornerRadius: 8))
@@ -1256,40 +1639,47 @@ struct FullScreenPlaybackView: View {
                 }
             }
             .shadow(color: .black.opacity(0.4), radius: 3)
+            // Keeps a long title clear of the NEXT UP card beside it.
+            .padding(.trailing, controlsShowingBesideUpNext ? upNextCardWidth : 0)
 
-            // Thin full-width scrubber below the metadata.
-            if !model.source.isLive {
-                if model.diagnostics.duration > 0 {
-                    PlayerScrubberView(
-                        currentTime: model.diagnostics.currentTime,
-                        duration: model.diagnostics.duration,
-                        bufferedDuration: model.diagnostics.bufferedDuration,
-                        isScrubbing: $isScrubbing,
-                        scrubPosition: $scrubPosition
-                    ) { target in
-                        controls.setScrubbing(false)
-                        controls.activity()
-                        Task { await model.seek(to: target) }
-                    }
-                } else {
-                    Capsule().fill(.white.opacity(0.18)).frame(height: 5).frame(height: 30)
-                }
-            }
-
-            // Toolbar on the left, elapsed / total on the right of the same row.
-            HStack(alignment: .center, spacing: 12) {
-                bottomToolbar
+            // Scrubber and toolbar are measured so NEXT UP can sit directly above them.
+            VStack(alignment: .leading, spacing: 2) {
+                // Thin full-width scrubber below the metadata.
                 if !model.source.isLive {
-                    Text(PlayerTimeFormatter.formatPosition(
-                        current: isScrubbing ? scrubPosition : model.diagnostics.currentTime,
-                        duration: model.diagnostics.duration))
-                        .font(.body.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.9))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .shadow(color: .black.opacity(0.4), radius: 3)
+                    if model.diagnostics.duration > 0 {
+                        PlayerScrubberView(
+                            currentTime: model.diagnostics.currentTime,
+                            duration: model.diagnostics.duration,
+                            bufferedDuration: model.diagnostics.bufferedDuration,
+                            isScrubbing: $isScrubbing,
+                            scrubPosition: $scrubPosition
+                        ) { target in
+                            controls.setScrubbing(false)
+                            controls.activity()
+                            Task { await model.seek(to: target) }
+                        }
+                    } else {
+                        Capsule().fill(.white.opacity(0.18)).frame(height: 5).frame(height: 30)
+                    }
+                }
+
+                // Toolbar on the left, elapsed / total on the right of the same row.
+                HStack(alignment: .center, spacing: 12) {
+                    bottomToolbar
+                    if !model.source.isLive {
+                        Text(PlayerTimeFormatter.formatPosition(
+                            current: isScrubbing ? scrubPosition : model.diagnostics.currentTime,
+                            duration: model.diagnostics.duration))
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.9))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .shadow(color: .black.opacity(0.4), radius: 3)
+                            .accessibilityIdentifier("player.position")
+                    }
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomControlsLowerHeight = $0 + 4 }
         }
         .padding(.horizontal, 28)
         .padding(.bottom, 4)
@@ -1376,29 +1766,386 @@ struct FullScreenPlaybackView: View {
     }
 
     private func checkNextEpisode() async {
+        let scope = service?.artworkScope
         guard let service,
               let item = model.mediaItem ?? playback.currentItem,
               item.kind == .episode else {
             nextEpisodeItem = nil
+            nextEpisodeLookupFailed = true
             return
         }
-        if let next = await service.nextEpisode(after: item) {
+        guard !nextEpisodeLookupInFlight else { return }
+        nextEpisodeLookupInFlight = true
+        defer { nextEpisodeLookupInFlight = false }
+        let result = await service.nextEpisode(after: item)
+        guard scope == service.artworkScope else { return }
+        switch result {
+        case .found(let next):
             nextEpisodeItem = next
+            nextEpisodeLookupFailed = false
+        case .absent:
+            nextEpisodeItem = nil
+            nextEpisodeLookupFailed = false
+        case .failed:
+            nextEpisodeItem = nil
+            nextEpisodeLookupFailed = true
+        }
+        evaluateUpNext()
+    }
+
+    private func applySegmentLoad(_ load: MediaSegmentLoad, requestKey: String, scope: String, itemID: String) {
+        guard let service, service.artworkScope == scope,
+              MediaSegmentPlaybackPolicy.acceptsResponse(requestedScope: scope,
+                  activeScope: service.artworkScope, requestedItemID: itemID,
+                  activeItemID: currentPlayerItem?.id ?? "", isCancelled: Task.isCancelled),
+              segmentLoadKey == requestKey else { return }
+        mediaSegments = load.segments
+        segmentLoad = load
+        segmentLoadCompletedKey = requestKey
+        evaluateUpNext()
+    }
+
+    /// The planned Next Up trigger, then the latest outcome once one exists.
+    private var nextUpSummary: String {
+        guard let item = currentPlayerItem, item.kind == .episode || item.kind == .movie else { return "" }
+        let plan = UpNextTriggerPolicy.triggerDescription(
+            duration: model.diagnostics.duration, runtimeMinutes: item.runtimeMinutes,
+            credits: mediaSegments.first { $0.kind == .credits }, isMovie: item.kind == .movie)
+        return nextUpDiagnostic == "Waiting" ? plan : "\(plan) · \(nextUpDiagnostic)"
+    }
+
+    /// The configured countdown length, clamped the same way the countdown itself is.
+    private var upNextCountdownTotal: Int { min(30, max(1, autoplayCountdownSeconds)) }
+
+    private var controlsShowingBesideUpNext: Bool {
+        upNextItem != nil && controls.isVisible && !controls.isLocked && !showSettings
+    }
+
+    /// Bottom-right, clear of the scrubber and toolbar, and stacked above NEXT UP when both
+    /// surfaces are on screen. 16 pt matches the NEXT UP trailing and resting bottom margin.
+    private var skipBottomPadding: CGFloat {
+        let clearOfControls = controlsShowingBesideUpNext ? bottomControlsLowerHeight + 10 : 16
+        guard upNextItem != nil, !showSettings else { return clearOfControls }
+        return clearOfControls + max(upNextCardHeight, 72) + 12
+    }
+
+    private var upNextAutomaticEnabled: Bool {
+        guard let item = currentPlayerItem else { return false }
+        return item.kind == .episode ? autoplayNextEpisode : item.kind == .movie && autoplayRecommendedMovies
+    }
+
+    /// A verified provider credits marker wins; the conservative final-window policy is used only
+    /// after marker loading settles without a usable marker.
+    private func evaluateUpNext() {
+        let isStalled = model.diagnostics.streamPhase == .stalledReconnecting ||
+            model.diagnostics.streamPhase == .stalledReconnectExhausted
+        let canEvaluate = UpNextTriggerPolicy.mayEvaluate(isPlaying: model.isPlaying,
+            isBuffering: model.diagnostics.isBuffering, isStalled: isStalled)
+        guard scenePhase == .active, !isScrubbing, canEvaluate,
+              ContinuousClock.now >= seekSuppressionUntil,
+              let item = currentPlayerItem, item.kind == .episode || item.kind == .movie,
+              segmentLoadCompletedKey == segmentLoadKey,
+              model.diagnostics.duration.isFinite, model.diagnostics.duration > 0,
+              !upNextDismissed.contains(item.id) else { return }
+        if item.kind == .movie, model.diagnostics.currentTime / model.diagnostics.duration >= 0.72,
+           !movieRecommendationRequestedFor.contains(item.id) {
+            requestMovieRecommendation(for: item)
+        }
+        guard !upNextTriggered.contains(item.id) else { return }
+        let credits = mediaSegments.first(where: { $0.kind == .credits })?
+            .validated(duration: model.diagnostics.duration)
+        let reachedTrigger = UpNextTriggerPolicy.shouldTrigger(
+            position: model.diagnostics.currentTime, duration: model.diagnostics.duration,
+            runtimeMinutes: item.runtimeMinutes, credits: credits, markersLoaded: true,
+            isMovie: item.kind == .movie)
+        guard reachedTrigger else { return }
+        if item.kind == .episode, nextEpisodeItem == nil {
+            if nextEpisodeLookupFailed, !nextEpisodeTriggerRetryUsed, !nextEpisodeLookupInFlight {
+                nextEpisodeTriggerRetryUsed = true
+                nextUpDiagnostic = "Retrying next episode lookup"
+                Task { await checkNextEpisode(); evaluateUpNext() }
+            } else if !nextEpisodeLookupFailed {
+                nextUpDiagnostic = "No next episode in this library"
+            }
+            return
+        }
+        upNextTriggered.insert(item.id)
+        if item.kind == .episode {
+            guard let next = nextEpisodeItem else { return }
+            presentUpNext(next)
+        } else {
+            if let preparedMovieRecommendation {
+                presentUpNext(preparedMovieRecommendation.item, tmdbID: preparedMovieRecommendation.tmdbID)
+                return
+            }
+            requestMovieRecommendation(for: item)
         }
     }
 
-    private func startNextEpisode(_ next: MediaItem) {
-        guard let service, !isPreparingNextEpisode else { return }
-        isPreparingNextEpisode = true
-        Task {
-            defer { isPreparingNextEpisode = false }
-            do {
-                let source = try await service.playbackSource(for: next)
-                playback.start(source: source, itemID: next.id, title: next.title, item: next)
-            } catch {
-                nextEpisodeError = error.localizedDescription
+    private func requestMovieRecommendation(for item: MediaItem) {
+        guard movieRecommendationRequestedFor.insert(item.id).inserted else { return }
+        movieRecommendationInFlight = true
+        nextUpDiagnostic = "Finding a recommended movie"
+        movieRecommendationTask = Task {
+            await loadMovieRecommendation(for: item)
+            guard !Task.isCancelled, currentPlayerItem?.id == item.id else { return }
+            movieRecommendationInFlight = false
+            // EOF that arrived while this attempt was running gets its one retry now.
+            if model.diagnostics.state == .stopped { handleNaturalEnd() }
+        }
+    }
+
+    /// A late answer for a movie that is no longer playing must not label the current one.
+    private func reportMovieRecommendation(for item: MediaItem, _ outcome: String) {
+        guard !Task.isCancelled, currentPlayerItem?.id == item.id else { return }
+        nextUpDiagnostic = outcome
+    }
+
+    @MainActor private func loadMovieRecommendation(for item: MediaItem) async {
+        guard let service else {
+            movieAutoplayLog.info("recommendation skipped reason=library_service_unavailable")
+            return
+        }
+        let scope = service.artworkScope
+        guard let sourceID = await service.tmdbID(for: item), scope == service.artworkScope else {
+            movieAutoplayLog.info("recommendation skipped reason=exact_source_tmdb_id_unavailable")
+            reportMovieRecommendation(for: item, "No recommendation: this movie has no TMDB ID")
+            return
+        }
+#if DEBUG
+        if KyroFixtureMode.isEnabled {
+            let candidates = KyroFixtureMode.scenario == "movieUnavailable" ? [] : [90003]
+            switch await service.freshConfirmedMovie(candidates: candidates, excluding: item.id, expectedScope: scope) {
+            case .available(let tmdbID, let title): presentUpNext(title.item, tmdbID: tmdbID)
+            case .available, .unavailable: reportMovieRecommendation(for: item, "No recommendation: fixture candidate unavailable")
+            }
+            return
+        }
+#endif
+        let client = TMDBTrendingClient()
+        async let franchiseResult = try? await client.movieCollection(tmdbID: sourceID)
+        async let recommendationsResult = try? await client.relatedMovies(tmdbID: sourceID, route: "recommendations")
+        async let similarResult = try? await client.relatedMovies(tmdbID: sourceID, route: "similar")
+        let (franchise, recommendations, similar) = await (franchiseResult, recommendationsResult, similarResult)
+        guard franchise != nil || recommendations != nil || similar != nil else {
+            movieAutoplayLog.info("recommendation unavailable reason=tmdb_requests_failed")
+            reportMovieRecommendation(for: item, "No recommendation: TMDB requests failed")
+            return
+        }
+        let franchiseTitles = franchise ?? []
+        let recommendedTitles = recommendations ?? []
+        let similarTitles = similar ?? []
+        guard scope == service.artworkScope, currentPlayerItem?.id == item.id else { return }
+        let candidates = MovieRecommendationOrder.candidates(currentTMDBID: sourceID,
+                                                              franchise: franchiseTitles,
+                                                              recommendations: recommendedTitles,
+                                                              similar: similarTitles)
+        guard !Task.isCancelled else { return }
+        guard !candidates.isEmpty else {
+            movieAutoplayLog.info("recommendation unavailable reason=no_tmdb_candidates")
+            reportMovieRecommendation(for: item, "No recommendation: TMDB returned no related movies")
+            return
+        }
+        guard !Task.isCancelled else { return }
+        switch await service.freshConfirmedMovie(candidates: candidates.map(\.tmdbID),
+                                                 excluding: item.id, expectedScope: scope) {
+        case .available(let tmdbID, let title) where scope == service.artworkScope:
+            guard !Task.isCancelled, currentPlayerItem?.id == item.id else { return }
+            presentUpNext(title.item, tmdbID: tmdbID)
+        case .available:
+            return
+        case .unavailable(let reason):
+            movieAutoplayLog.info("recommendation unavailable reason=\(reason.rawValue, privacy: .public) candidate_count=\(candidates.count, privacy: .public)")
+            reportMovieRecommendation(for: item, "No recommendation: \(reason.rawValue) (\(candidates.count) TMDB candidates)")
+        }
+    }
+
+    private func presentUpNext(_ item: MediaItem, tmdbID: Int? = nil) {
+        let movieTriggerReached: Bool = {
+            guard let currentPlayerItem, currentPlayerItem.kind == .movie else { return true }
+            if let credits = activeValidatedCreditsMarker {
+                return model.diagnostics.currentTime >= credits.startSeconds + (credits.endSeconds - credits.startSeconds) / 2
+            }
+            return UpNextTriggerPolicy.shouldPresent(position: model.diagnostics.currentTime,
+                                                     duration: model.diagnostics.duration,
+                                                     runtimeMinutes: currentPlayerItem.runtimeMinutes)
+        }()
+        if currentPlayerItem?.kind == .movie, model.diagnostics.state != .stopped, !movieTriggerReached {
+            preparedMovieRecommendation = (item, tmdbID)
+            return
+        }
+        guard UpNextTransitionPolicy.mayPresent(itemID: currentPlayerItem?.id ?? "",
+                                                dismissedItemIDs: upNextDismissed,
+                                                hasCurrentSuggestion: upNextItem != nil) else { return }
+        withAnimation(.easeOut(duration: 0.24)) {
+            upNextItem = item
+            upNextTMDBID = tmdbID
+            upNextSeconds = upNextCountdownTotal
+        }
+        nextUpDiagnostic = "Presented \(item.title)"
+        updateUpNextCountdown()
+    }
+
+    private func dismissUpNext() {
+        if let id = currentPlayerItem?.id { upNextDismissed.insert(id) }
+        upNextCountdownGeneration += 1
+        upNextTask?.cancel(); upNextTask = nil
+        withAnimation(.easeIn(duration: 0.18)) { upNextItem = nil; upNextTMDBID = nil }
+    }
+
+    private func updateUpNextCountdown() {
+        guard upNextItem != nil, upNextAutomaticEnabled else {
+            upNextCountdownGeneration += 1
+            upNextTask?.cancel(); upNextTask = nil
+            return
+        }
+        guard upNextTask == nil else { return }
+        upNextCountdownGeneration += 1
+        let generation = upNextCountdownGeneration
+        upNextTask = Task { @MainActor in
+            defer { if generation == upNextCountdownGeneration { upNextTask = nil } }
+            while !Task.isCancelled, generation == upNextCountdownGeneration, upNextItem != nil {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, generation == upNextCountdownGeneration, upNextItem != nil else { break }
+                let playing = model.isPlaying && !model.diagnostics.isBuffering && scenePhase == .active
+                let movieHasEnded = currentPlayerItem?.kind == .movie && model.diagnostics.state == .stopped
+                guard UpNextCountdownPolicy.mayTick(isPlaying: playing,
+                                                    isMovieEnded: movieHasEnded,
+                                                    isForeground: scenePhase == .active,
+                                                    isBuffering: model.diagnostics.isBuffering) else { continue }
+                upNextSeconds = max(0, upNextSeconds - 1)
+                if upNextSeconds == 0 {
+                    if currentPlayerItem?.kind == .episode {
+                        requestUpNextTransition()
+                        break
+                    }
+                    if currentPlayerItem?.kind == .movie,
+                       UpNextTransitionPolicy.mayAutoTransitionMovie(
+                           hasValidatedCreditsMarker: activeValidatedCreditsMarker != nil,
+                           movieHasEnded: movieHasEnded) {
+                        requestUpNextTransition()
+                        break
+                    }
+                    if currentPlayerItem?.kind == .movie && !movieHasEnded {
+                        // A markerless near-end card waits at zero for natural EOF.
+                        break
+                    }
+                }
             }
         }
+    }
+
+    private func handleNaturalEnd() {
+        guard let item = currentPlayerItem else { return }
+        if item.kind == .episode, let nextEpisodeItem,
+           !upNextDismissed.contains(item.id), upNextItem == nil {
+            // EOF can arrive before the conservative credits window on short/edited files.
+            presentUpNext(nextEpisodeItem)
+        } else if item.kind == .movie, !upNextDismissed.contains(item.id), upNextItem == nil,
+                  let preparedMovieRecommendation {
+            presentUpNext(preparedMovieRecommendation.item, tmdbID: preparedMovieRecommendation.tmdbID)
+        } else if item.kind == .movie, !upNextDismissed.contains(item.id),
+                  upNextItem == nil, !movieRecommendationInFlight,
+                  movieRecommendationEOFRetried.insert(item.id).inserted {
+            // While an attempt is in flight, its completion calls back here once it settles.
+            // Resolve a recommendation at EOF when no near-end card exists, including once more
+            // when the near-end attempt found nothing (a library or TMDB read may have failed).
+            upNextTriggered.insert(item.id)
+            movieRecommendationRequestedFor.remove(item.id)
+            requestMovieRecommendation(for: item)
+        }
+    }
+
+    private func playNowUpNext() {
+        // Play Now is explicit consent to leave the current title, including mid-credits.
+        requestUpNextTransition()
+    }
+
+    private func requestUpNextTransition() {
+        guard UpNextTransitionPolicy.mayBegin(isTransitioning: isTransitioningUpNext),
+              let next = upNextItem, let service,
+              let current = currentPlayerItem else { return }
+        isTransitioningUpNext = true
+        upNextTransitionGeneration += 1
+        let generation = upNextTransitionGeneration
+        upNextCountdownGeneration += 1
+        upNextTask?.cancel(); upNextTask = nil
+        let scope = service.artworkScope
+        upNextTransitionTask = Task { @MainActor in
+            defer { if generation == upNextTransitionGeneration { upNextTransitionTask = nil } }
+            await prepareAndTransition(next, current: current, service: service,
+                                       scope: scope, generation: generation)
+        }
+    }
+
+    @MainActor private func prepareAndTransition(_ next: MediaItem, current: MediaItem,
+                                                 service: LibraryService, scope: String,
+                                                 generation: Int) async {
+        // Re-read identity and source from the active authenticated Silo session immediately
+        // before switching. The session scope check rejects server/profile changes in flight.
+        let fresh: MediaItem?
+        if let expectedTMDBID = upNextTMDBID {
+            let verified = await service.freshConfirmedMovie(tmdbID: expectedTMDBID, expectedScope: scope)
+            guard !Task.isCancelled, generation == upNextTransitionGeneration,
+                  playback.isCurrent(itemID: current.id) else { return }
+            fresh = verified?.item
+        } else {
+            fresh = await service.libraryItem(id: next.id)
+        }
+        guard !Task.isCancelled, generation == upNextTransitionGeneration,
+              playback.isCurrent(itemID: current.id),
+              let fresh, scope == service.artworkScope,
+              fresh.id == next.id, fresh.kind == next.kind,
+              fresh.kind == .episode || fresh.kind == .movie,
+              currentPlayerItem?.id == current.id else {
+            if generation == upNextTransitionGeneration {
+                if upNextTMDBID != nil {
+                    movieAutoplayLog.info("transition failed reason=library_reconfirmation_failed")
+                    nextUpDiagnostic = "Next movie could not be reconfirmed in the library"
+                }
+                isTransitioningUpNext = false
+                isPreparingNextEpisode = false
+                upNextItem = nil
+                upNextTMDBID = nil
+            }
+            return
+        }
+        let source: PlaybackSource
+        do { source = try await service.playbackSource(for: fresh) }
+        catch {
+            if generation == upNextTransitionGeneration {
+                if upNextTMDBID != nil {
+                    movieAutoplayLog.error("transition failed reason=playback_source_unavailable")
+                    nextUpDiagnostic = "Next movie is no longer playable"
+                }
+                isTransitioningUpNext = false
+                isPreparingNextEpisode = false
+                upNextItem = nil
+                upNextTMDBID = nil
+                nextEpisodeError = "Next title could not be prepared."
+            }
+            return
+        }
+        guard !Task.isCancelled, generation == upNextTransitionGeneration,
+              playback.isCurrent(itemID: current.id),
+              scope == service.artworkScope, currentPlayerItem?.id == current.id else {
+            if generation == upNextTransitionGeneration {
+                isTransitioningUpNext = false; isPreparingNextEpisode = false
+                upNextItem = nil; upNextTMDBID = nil
+            }
+            return
+        }
+        playback.checkpointProgress()
+        playback.start(source: source, itemID: fresh.id, title: fresh.title, item: fresh)
+        upNextItem = nil
+        upNextTMDBID = nil
+    }
+
+    private func startNextEpisode(_ next: MediaItem) {
+        guard !isPreparingNextEpisode, !isTransitioningUpNext else { return }
+        isPreparingNextEpisode = true
+        upNextItem = next
+        requestUpNextTransition()
     }
 
     /// Switches episodes from the picker using the exact same path as
@@ -1428,7 +2175,6 @@ struct FullScreenPlaybackView: View {
                     guard !model.source.isLive else { controls.toggle(); return }
                     let direction = value.location.x < size.width / 2 ? -1 : 1
                     controls.activity()
-                    showSeekFeedback(direction)
                     Task { await model.skip(by: Double(direction * 10)) }
                 }
                 .exclusively(before: SpatialTapGesture().onEnded { _ in
@@ -1502,15 +2248,6 @@ struct FullScreenPlaybackView: View {
         .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 16))
     }
 
-    private func showSeekFeedback(_ direction: Int) {
-        feedbackTask?.cancel()
-        seekFeedback = direction
-        feedbackTask = Task {
-            try? await Task.sleep(for: .milliseconds(850))
-            guard !Task.isCancelled else { return }
-            seekFeedback = nil
-        }
-    }
 }
 
 struct PlayerScrubberView: View {
@@ -1541,13 +2278,13 @@ struct PlayerScrubberView: View {
 
                 // Progress track
                 Capsule()
-                    .fill(Color.white)
+                    .fill(KyroTheme.color(KyroTheme.palette.playerControl))
                     .frame(width: max(0, width * CGFloat(progress)), height: isScrubbing ? 8 : 5)
 
                 // Thumb appears only while dragging, as in the reference.
                 if isScrubbing {
                     Circle()
-                        .fill(Color.white)
+                        .fill(KyroTheme.color(KyroTheme.palette.playerControl))
                         .frame(width: 16, height: 16)
                         .shadow(color: Color.black.opacity(0.5), radius: 3)
                         .offset(x: max(0, min(width - 16, width * CGFloat(progress) - 8)))
@@ -1577,12 +2314,107 @@ struct PlayerScrubberView: View {
     }
 }
 
+/// A compact single-row card: artwork, title, a short countdown, Play, and a dismiss control.
+/// A 2 pt bar along the bottom edge shows the share of the configured countdown remaining.
+private struct UpNextOverlay: View {
+    let item: MediaItem
+    let service: LibraryService?
+    let seconds: Int
+    let totalSeconds: Int
+    let automatic: Bool
+    let onPlayNow: () -> Void
+    let onKeepWatching: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let service {
+                ArtworkView(item: item, service: service, wide: true, targetPixelWidth: 200)
+                    .frame(width: 72, height: 40)
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text("NEXT UP").font(.caption2.weight(.bold)).tracking(1)
+                        .foregroundStyle(KyroTheme.highlight)
+                    if automatic {
+                        Text("\(seconds)s").font(.caption2.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .accessibilityLabel("Autoplay in \(seconds) seconds")
+                    }
+                }
+                Text(item.title).font(.subheadline.weight(.semibold))
+                    .lineLimit(1).truncationMode(.tail)
+                Text(metadata).font(.caption2).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+            }
+            // Bounded so the whole row stays within 380 pt: 10 + 72 + 10 + 128 + 10 + Play + 10 + 44 + 8.
+            .frame(width: 128, alignment: .leading)
+            Button(action: onPlayNow) {
+                Label("Play", systemImage: "play.fill")
+                    .font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
+                    .padding(.horizontal, 12).frame(minHeight: 44)
+                    .background(KyroTheme.highlight, in: Capsule())
+                    .foregroundStyle(KyroTheme.background)
+                    .contentShape(Capsule())
+            }
+            .accessibilityLabel("Play Now")
+            Button(action: onKeepWatching) {
+                Image(systemName: "xmark").font(.footnote.weight(.bold))
+                    .frame(width: 44, height: 44)
+                    .background(.white.opacity(0.12), in: Circle())
+                    .contentShape(Circle())
+            }
+            .accessibilityLabel("Keep Watching")
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 10).padding(.trailing, 8).padding(.vertical, 10)
+        .background(.black.opacity(0.52), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(alignment: .bottom) {
+            if automatic {
+                GeometryReader { proxy in
+                    Capsule().fill(KyroTheme.highlight)
+                        .frame(width: proxy.size.width * UpNextCountdownPolicy.remainingFraction(seconds: seconds,
+                                                                                              total: totalSeconds))
+                        .animation(reduceMotion ? nil : .linear(duration: 1), value: seconds)
+                }
+                .frame(height: 2)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 3)
+                .accessibilityHidden(true)
+            }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.12), lineWidth: 0.6))
+        .foregroundStyle(.white)
+#if DEBUG
+        // The card's own layout frame for fixture UI tests; a cropped poster thumbnail would
+        // otherwise widen the container's accessibility frame beyond what is drawn.
+        .overlay {
+            if KyroFixtureMode.isEnabled {
+                Color.clear.accessibilityElement().accessibilityLabel("Next up card")
+                    .accessibilityIdentifier("player.upNext.frame")
+            }
+        }
+#endif
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("player.upNext")
+    }
+
+    private var metadata: String {
+        if item.kind == .episode {
+            return "S\(item.seasonNumber ?? 0) · E\(item.episodeNumber ?? 0)"
+        }
+        return [item.year.map(String.init), item.genres.first].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
 enum PlaybackSettingsCategory: String, CaseIterable, Identifiable {
     case info = "Info"
     case stats = "Stats"
     case video = "Video"
     case audio = "Audio"
     case subtitles = "Subtitles"
+    case autoplay = "Autoplay"
 
     var id: String { rawValue }
     var icon: String {
@@ -1592,6 +2424,7 @@ enum PlaybackSettingsCategory: String, CaseIterable, Identifiable {
         case .video: "tv"
         case .audio: "speaker.wave.2"
         case .subtitles: "captions.bubble"
+        case .autoplay: "forward.end"
         }
     }
 }
@@ -1600,9 +2433,12 @@ struct PlaybackSettingsPanel: View {
     @Bindable var model: PlaybackViewModel
     let playback: PlaybackCoordinator
     @Binding var selectedCategory: PlaybackSettingsCategory
+    @Binding var autoplayNextEpisode: Bool
+    @Binding var autoplayRecommendedMovies: Bool
+    @Binding var autoplayCountdownSeconds: Int
+    var markerSummary = ""
+    var nextUpSummary = ""
     let onDismiss: () -> Void
-
-    @State private var subtitleSize: String = "Standard"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1639,11 +2475,11 @@ struct PlaybackSettingsPanel: View {
                             .padding(.vertical, 8)
                             .background(
                                 selectedCategory == cat
-                                    ? AnyShapeStyle(Color.white)
+                                    ? AnyShapeStyle(KyroTheme.color(KyroTheme.palette.playerControl))
                                     : AnyShapeStyle(Color.white.opacity(0.14)),
                                 in: Capsule()
                             )
-                            .foregroundStyle(selectedCategory == cat ? Color.black : Color.white)
+                            .foregroundStyle(selectedCategory == cat ? KyroTheme.background : Color.white)
                         }
                     }
                 }
@@ -1667,6 +2503,8 @@ struct PlaybackSettingsPanel: View {
                         audioSection
                     case .subtitles:
                         subtitlesSection
+                    case .autoplay:
+                        autoplaySection
                     }
                 }
                 .padding(20)
@@ -1681,6 +2519,30 @@ struct PlaybackSettingsPanel: View {
                         .stroke(Color.white.opacity(0.14), lineWidth: 1)
                 )
         )
+    }
+
+    private var autoplaySection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            sectionHeader("AUTOPLAY")
+            Toggle("Autoplay Next TV Episode", isOn: $autoplayNextEpisode)
+            Toggle("Autoplay Recommended Movies", isOn: $autoplayRecommendedMovies)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Countdown")
+                    Spacer()
+                    Text("\(autoplayCountdownSeconds) seconds")
+                        .foregroundStyle(.white.opacity(0.7)).monospacedDigit()
+                }
+                Slider(value: Binding(get: { Double(autoplayCountdownSeconds) },
+                                      set: { autoplayCountdownSeconds = Int($0.rounded()) }),
+                       in: 5...20, step: 1)
+                    .tint(KyroTheme.accent)
+            }
+            .disabled(!autoplayNextEpisode && !autoplayRecommendedMovies)
+            Text("You can always choose Play Now or Keep Watching when a title is suggested.")
+                .font(.caption).foregroundStyle(.white.opacity(0.65))
+        }
+        .tint(KyroTheme.accent)
     }
 
     private var infoSection: some View {
@@ -1714,14 +2576,25 @@ struct PlaybackSettingsPanel: View {
         VStack(alignment: .leading, spacing: 14) {
             sectionHeader("REAL-TIME PLAYBACK METRICS")
             infoRow("Playback State", model.diagnostics.state.label)
+            if model.diagnostics.streamPhase != .normal { infoRow("Stream Phase", model.diagnostics.streamPhase.label) }
             infoRow("Current Position", PlayerTimeFormatter.formatElapsed(model.diagnostics.currentTime))
             infoRow("Duration", PlayerTimeFormatter.formatElapsed(model.diagnostics.duration))
             infoRow("Buffered", String(format: "%.1f seconds", model.diagnostics.bufferedDuration))
-            infoRow("Buffer Health", model.diagnostics.isLikelyToKeepUp ? "Optimal" : "Buffering")
+            if let buffering = PlaybackReadout.bufferingText(isBuffering: model.diagnostics.isBuffering) {
+                infoRow("Buffering", buffering)
+            }
             infoRow("Stall Count", "\(model.diagnostics.stallCount)")
-            infoRow("Bitrate", (model.engine?.streamBitrate ?? 0) > 0 ? "\((model.engine?.streamBitrate ?? 0) / 1000) kbps" : "Dynamic / VBR")
-            infoRow("Decoder", model.engine?.decoderInfo ?? "AetherEngine")
-            infoRow("Dropped Frames", model.engine?.droppedFrames.map(String.init) ?? "0 (Hardware VideoToolbox)")
+            if !markerSummary.isEmpty { infoRow("Media Markers", markerSummary) }
+            if !nextUpSummary.isEmpty { infoRow("Next Up", nextUpSummary) }
+            if (model.engine?.streamBitrate ?? 0) > 0 {
+                infoRow("Bitrate", "\((model.engine?.streamBitrate ?? 0) / 1000) kbps")
+            }
+            if let decoder = PlaybackReadout.decoderText(model.engine?.decoderInfo) {
+                infoRow("Decoder", decoder)
+            }
+            if let dropped = PlaybackReadout.droppedFramesText(model.engine?.droppedFrames) {
+                infoRow("Dropped Frames", dropped)
+            }
             if let error = model.diagnostics.lastError {
                 infoRow("Last Notice", error)
             }
@@ -1747,7 +2620,9 @@ struct PlaybackSettingsPanel: View {
             infoRow("Codec", model.source.videoCodec.uppercased())
             infoRow("Resolution", model.source.resolution)
             infoRow("Engine", model.engine?.name ?? "AetherEngine")
-            infoRow("Decoder Pipeline", model.engine?.decoderInfo ?? "Hardware")
+            if let decoder = PlaybackReadout.decoderText(model.engine?.decoderInfo) {
+                infoRow("Decoder Pipeline", decoder)
+            }
         }
     }
 
@@ -1761,11 +2636,11 @@ struct PlaybackSettingsPanel: View {
                 .padding(.vertical, 12)
                 .background(
                     model.currentGravity == gravity
-                        ? AnyShapeStyle(Color.white)
+                        ? AnyShapeStyle(KyroTheme.color(KyroTheme.palette.playerControl))
                         : AnyShapeStyle(Color.white.opacity(0.12)),
                     in: RoundedRectangle(cornerRadius: 12)
                 )
-                .foregroundStyle(model.currentGravity == gravity ? Color.black : Color.white)
+                .foregroundStyle(model.currentGravity == gravity ? KyroTheme.background : Color.white)
         }
     }
 
@@ -1780,11 +2655,11 @@ struct PlaybackSettingsPanel: View {
                 .padding(.vertical, 10)
                 .background(
                     isSelected
-                        ? AnyShapeStyle(Color.white)
+                        ? AnyShapeStyle(KyroTheme.color(KyroTheme.palette.playerControl))
                         : AnyShapeStyle(Color.white.opacity(0.12)),
                     in: RoundedRectangle(cornerRadius: 10)
                 )
-                .foregroundStyle(isSelected ? Color.black : Color.white)
+                .foregroundStyle(isSelected ? KyroTheme.background : Color.white)
         }
     }
 
@@ -1822,13 +2697,13 @@ struct PlaybackSettingsPanel: View {
                             if isSelected {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.headline)
-                                    .foregroundStyle(.cyan)
+                                    .foregroundStyle(KyroTheme.color(KyroTheme.palette.playerControl))
                             }
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
-                            isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.06),
+                        isSelected ? KyroTheme.color(KyroTheme.palette.playerControl).opacity(0.20) : Color.white.opacity(0.06),
                             in: RoundedRectangle(cornerRadius: 14)
                         )
                     }
@@ -1859,13 +2734,13 @@ struct PlaybackSettingsPanel: View {
                     if isOff {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.headline)
-                            .foregroundStyle(.cyan)
+                        .foregroundStyle(KyroTheme.color(KyroTheme.palette.playerControl))
                     }
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    isOff ? Color.white.opacity(0.14) : Color.white.opacity(0.06),
+                    isOff ? KyroTheme.color(KyroTheme.palette.playerControl).opacity(0.20) : Color.white.opacity(0.06),
                     in: RoundedRectangle(cornerRadius: 14)
                 )
             }
@@ -1895,40 +2770,19 @@ struct PlaybackSettingsPanel: View {
                             if isSelected {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.headline)
-                                    .foregroundStyle(.cyan)
+                                    .foregroundStyle(KyroTheme.color(KyroTheme.palette.playerControl))
                             }
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
-                            isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.06),
+                            isSelected ? KyroTheme.color(KyroTheme.palette.playerControl).opacity(0.20) : Color.white.opacity(0.06),
                             in: RoundedRectangle(cornerRadius: 14)
                         )
                     }
                     .buttonStyle(.plain)
                 }
             }
-
-            sectionHeader("APPEARANCE")
-            HStack(spacing: 8) {
-                ForEach(["Standard", "Large", "Extra Large"], id: \.self) { size in
-                    Button {
-                        subtitleSize = size
-                    } label: {
-                        Text(size)
-                            .font(.caption.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .background(
-                                subtitleSize == size ? Color.white : Color.white.opacity(0.12),
-                                in: RoundedRectangle(cornerRadius: 10)
-                            )
-                            .foregroundStyle(subtitleSize == size ? Color.black : Color.white)
-                    }
-                }
-            }
-
-            infoRow("Subtitle Sync", "0.0s (Embedded Stream Alignment)")
         }
     }
 
@@ -1936,7 +2790,7 @@ struct PlaybackSettingsPanel: View {
         Text(title)
             .font(.caption2.weight(.bold))
             .tracking(1.2)
-            .foregroundStyle(.cyan)
+            .foregroundStyle(KyroTheme.color(KyroTheme.palette.playerControl))
     }
 
     private func infoRow(_ title: String, _ value: String) -> some View {
@@ -1969,6 +2823,7 @@ final class PlaybackViewModel: MediaCommandTarget {
     private var wantsToPlay = true
     private var isTerminated = false
     private var didStartTransport = false
+    private var didTraceFirstPlaying = false
     private var playbackGeneration = 0
     private var pendingUserSeek: Double?
     private let reportQueue: PlaybackReportQueue
@@ -2071,6 +2926,7 @@ final class PlaybackViewModel: MediaCommandTarget {
         guard engine == nil, !isTerminated else { return }
         let generation = playbackGeneration
         diagnostics.state = .loading
+        PlaybackStartupTrace.event("aether_init_start")
         let resumeSeconds = mediaItem.flatMap {
             PlaybackResumePolicy.seconds(ticks: $0.resumePositionTicks,
                                          runtimeMinutes: $0.runtimeMinutes, isPlayed: $0.isPlayed)
@@ -2078,6 +2934,7 @@ final class PlaybackViewModel: MediaCommandTarget {
         var selectedEngine: (any StreamPlaybackEngine)?
         do {
             let selected = try AetherPlaybackEngine()
+            PlaybackStartupTrace.event("aether_init_complete")
             selectedEngine = selected
             engine = selected
             selected.volume = Float(volumeLevel)
@@ -2087,7 +2944,9 @@ final class PlaybackViewModel: MediaCommandTarget {
                 guard let self, !self.isTerminated, self.engine === selected else { return }
                 self.apply(updated, audioOnly: selected.isAudioOnlyBackend)
             }
+            PlaybackStartupTrace.event("aether_load_start")
             try await selected.load(source, startPosition: resumeSeconds)
+            PlaybackStartupTrace.event("aether_load_complete")
             guard !isTerminated, !Task.isCancelled, generation == playbackGeneration,
                   engine === selected else { selected.stop(); return }
             beginProgressReporting(resumeSeconds: pendingUserSeek ?? resumeSeconds)
@@ -2214,6 +3073,10 @@ final class PlaybackViewModel: MediaCommandTarget {
 
     private func apply(_ updated: PlayerDiagnostics, audioOnly: Bool) {
         diagnostics = updated
+        if case .playing = updated.state, !didTraceFirstPlaying {
+            didTraceFirstPlaying = true
+            PlaybackStartupTrace.event("first_playing_state")
+        }
         switch updated.state {
         case .playing, .paused:
             progressSession?.observe(positionSeconds: updated.currentTime,

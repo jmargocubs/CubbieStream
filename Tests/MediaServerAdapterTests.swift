@@ -106,7 +106,7 @@ private final class AdapterProtocol: URLProtocol {
     private static let movie = """
     {"Id":"m1","Name":"Film","Type":"Movie","PremiereDate":"2026-01-01T00:00:00Z",
     "RunTimeTicks":72000000000,"CommunityRating":8.4,"Genres":["Drama"],
-    "ImageTags":{"Primary":"poster-tag"},"BackdropImageTags":["backdrop-tag"],
+    "ImageTags":{"Primary":"poster-tag"},"BackdropImageTags":["backdrop-tag"],"ProviderIds":{"Tmdb":"550"},
     "UserData":{"Played":false,"IsFavorite":true,"PlaybackPositionTicks":120000000}}
     """
 }
@@ -114,6 +114,21 @@ private final class AdapterProtocol: URLProtocol {
 @main
 struct MediaServerAdapterTests {
     static func main() async throws {
+        let markerJSON = #"{"Items":[{"Id":"seg-1","ItemId":"ep-1","Type":"Outro","StartTicks":100000000,"EndTicks":500000000},{"Id":"seg-2","ItemId":"ep-1","Type":"Recap","StartTicks":20000000,"EndTicks":30000000},{"Id":"seg-3","ItemId":"other","Type":"Intro","StartTicks":0,"EndTicks":10000000}]}"#
+        let markerResponse = try JSONDecoder().decode(JellyfinMediaSegmentsResponse.self, from: Data(markerJSON.utf8))
+        precondition(markerResponse.items.count == 3)
+        let credits = markerResponse.items[0].mediaSegment
+        precondition(credits?.kind == .credits && credits?.startSeconds == 10 && credits?.endSeconds == 50,
+                     "Outro ticks normalize to credits seconds")
+        precondition(markerResponse.items[1].mediaSegment?.kind == .recap)
+        precondition(markerResponse.items[2].itemID != "ep-1", "Adapter rejects cross-item markers")
+        let invalid = MediaSegment(kind: .intro, startSeconds: -.infinity, endSeconds: 10)
+        precondition(invalid.validated(duration: 100) == nil)
+
+        precondition(SiloMediaServerAdapter.verifiedTMDBID(["tmdb": "123"]) == 123)
+        precondition(SiloMediaServerAdapter.verifiedTMDBID(["Tmdb": "0"]) == nil)
+        precondition(SiloMediaServerAdapter.verifiedTMDBID(["Tmdb": "not-an-id"]) == nil)
+        precondition(SiloMediaServerAdapter.verifiedTMDBID(["Imdb": "tt123"]) == nil)
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [AdapterProtocol.self]
         let adapter: any MediaServerAdapter = SiloMediaServerAdapter(session: URLSession(configuration: config))
@@ -139,6 +154,7 @@ struct MediaServerAdapterTests {
         precondition(movie.title == "Film" && movie.kind == .movie && movie.year == 2026)
         precondition(movie.runtimeMinutes == 120 && movie.isFavorite && !movie.isPlayed)
         precondition(movie.resumePositionTicks == 120_000_000)
+        precondition(movie.tmdbID == 550, "Artwork identity comes from Silo's explicit TMDB provider ID")
         precondition(movie.imageURL?.path == "/Items/m1/Images/Primary")
         let pageRequest = AdapterProtocol.snapshot().last { $0.url?.path == "/Users/u1/Items" }!
         let query = URLComponents(url: pageRequest.url!, resolvingAgainstBaseURL: false)!.queryItems!
@@ -160,6 +176,12 @@ struct MediaServerAdapterTests {
         precondition(nextUp.items.first?.id == "episode-1")
         let ids = try await adapter.providerIDPage(session: session, kind: .movie, startIndex: 0, limit: 500)
         precondition(ids.items.first?.ids?["Imdb"] == "tt1")
+        _ = try await adapter.exactProviderIDPage(session: session, kind: .movie, tmdbID: 603)
+        let exactRequest = AdapterProtocol.snapshot().last { $0.url?.path == "/Users/u1/Items" }!
+        let exactQuery = URLComponents(url: exactRequest.url!, resolvingAgainstBaseURL: false)!.queryItems!
+        precondition(exactQuery.first(where: { $0.name == "AnyProviderIdEquals" })?.value == "Tmdb.603")
+        precondition(exactQuery.first(where: { $0.name == "Limit" })?.value == "2",
+                     "Exact provider lookups remain bounded")
         let artwork = try await adapter.artworkData(session: session, at: movie.imageURL!)
         precondition(artwork.count == 3)
         // The Silo token must never reach another host: foreign artwork URLs are refused outright.

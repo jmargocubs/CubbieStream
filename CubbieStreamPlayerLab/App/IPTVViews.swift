@@ -5,13 +5,13 @@ import OSLog
 private let iptvSearchSignposter = OSSignposter(subsystem: "com.cubbiestream.app", category: "IPTVSearch")
 
 private enum IPTVPalette {
-    static let background = KyroTheme.background
-    static let surface = KyroTheme.surface
-    static let accent = KyroTheme.accent
-    static let highlight = KyroTheme.highlight
-    static let textPrimary = KyroTheme.textPrimary
-    static let textSecondary = KyroTheme.textSecondary
-    static let burgundy = KyroTheme.burgundy
+    static var background: Color { KyroTheme.background }
+    static var surface: Color { KyroTheme.surface }
+    static var accent: Color { KyroTheme.accent }
+    static var highlight: Color { KyroTheme.highlight }
+    static var textPrimary: Color { KyroTheme.textPrimary }
+    static var textSecondary: Color { KyroTheme.textSecondary }
+    static var burgundy: Color { KyroTheme.burgundy }
 }
 
 struct LiveTVView: View {
@@ -343,12 +343,7 @@ private struct IPTVChannelLogo: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 13).fill(IPTVPalette.surface)
-            if let url = channel.logoURL {
-                AsyncImage(url: url) { image in image.resizable().scaledToFit().padding(9) }
-                    placeholder: { ProgressView().controlSize(.small) }
-            } else {
-                Image(systemName: "tv.fill").font(.title2).foregroundStyle(IPTVPalette.highlight)
-            }
+            Image(systemName: "tv.fill").font(.title2).foregroundStyle(IPTVPalette.highlight)
         }.clipShape(RoundedRectangle(cornerRadius: 13))
     }
 }
@@ -640,7 +635,7 @@ private struct IPTVProviderManagerView: View {
                                 Label("Refresh", systemImage: "arrow.clockwise")
                             }
                             .buttonStyle(.borderless)
-                            .tint(.accentColor)
+                            .tint(KyroTheme.highlight)
                             Button(role: .destructive) { removal.request(provider) } label: {
                                 Label("Remove", systemImage: "trash")
                             }

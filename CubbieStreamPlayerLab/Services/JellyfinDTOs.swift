@@ -1,5 +1,76 @@
 import Foundation
 
+struct JellyfinMediaSegmentsResponse: Decodable {
+    let items: [JellyfinMediaSegmentDTO]
+    enum CodingKeys: String, CodingKey { case items = "Items" }
+
+    /// One malformed marker must not discard the item's other markers.
+    private struct Lossy: Decodable {
+        let value: JellyfinMediaSegmentDTO?
+        init(from decoder: Decoder) throws { value = try? JellyfinMediaSegmentDTO(from: decoder) }
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        items = (try values.decodeIfPresent([Lossy].self, forKey: .items) ?? []).compactMap(\.value)
+    }
+}
+
+struct JellyfinMediaSegmentDTO: Decodable {
+    let id: String?
+    let itemID: String?
+    let type: String
+    let startTicks: Int64
+    let endTicks: Int64
+    enum CodingKeys: String, CodingKey {
+        case id = "Id", itemID = "ItemId", type = "Type", startTicks = "StartTicks", endTicks = "EndTicks"
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try? values.decodeIfPresent(String.self, forKey: .id)
+        itemID = try? values.decodeIfPresent(String.self, forKey: .itemID)
+        type = try values.decode(String.self, forKey: .type)
+        startTicks = try Self.ticks(values, .startTicks)
+        endTicks = try Self.ticks(values, .endTicks)
+    }
+
+    /// Jellyfin sends integer ticks; a server that serializes them as floating-point numbers is
+    /// still read exactly enough for second-level markers.
+    private static func ticks(_ values: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) throws -> Int64 {
+        if let ticks = try? values.decode(Int64.self, forKey: key) { return ticks }
+        let raw = try values.decode(Double.self, forKey: key)
+        guard raw.isFinite, abs(raw) < 9e18 else {
+            throw DecodingError.dataCorruptedError(forKey: key, in: values, debugDescription: "Invalid ticks")
+        }
+        return Int64(raw)
+    }
+
+    /// Jellyfin writes GUIDs without dashes; other compatible servers may use dashed or upper-case
+    /// forms of the same identifier. This compares identity, not a fuzzy match.
+    func belongs(to requestedItemID: String) -> Bool {
+        guard let itemID else { return true }
+        return Self.normalizedID(itemID) == Self.normalizedID(requestedItemID)
+    }
+
+    static func normalizedID(_ id: String) -> String {
+        id.replacingOccurrences(of: "-", with: "").lowercased()
+    }
+
+    var mediaSegment: MediaSegment? {
+        let kind: MediaSegmentKind
+        switch type.lowercased() {
+        case "intro": kind = .intro
+        case "recap": kind = .recap
+        case "outro", "credits": kind = .credits
+        case "preview": kind = .preview
+        default: return nil
+        }
+        return MediaSegment(kind: kind, startSeconds: Double(startTicks) / 10_000_000,
+                            endSeconds: Double(endTicks) / 10_000_000)
+    }
+}
+
 struct JellyfinServerInfo: Codable, Equatable {
     let serverName: String?
     let version: String?

@@ -10,6 +10,11 @@ private final class MemoryIPTVStore: SessionStorage {
 @main
 struct IPTVTests {
     @MainActor static func main() async throws {
+        let boundedRequest = IPTVRequestPolicy.request(for: URL(string: "https://playlist.example.test/list.m3u")!)
+        precondition(boundedRequest.timeoutInterval == IPTVRequestPolicy.timeoutInterval)
+        precondition(IPTVRequestPolicy.timeoutInterval <= 30,
+                     "Playlist, Xtream, and guide requests must have a finite timeout")
+
         let providerID = UUID()
         let m3u = """
         #EXTM3U url-tvg="https://guide.example.test/guide.xml"

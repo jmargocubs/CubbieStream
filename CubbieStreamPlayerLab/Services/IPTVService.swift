@@ -604,7 +604,8 @@ final class IPTVService {
     }
 
     private func boundedData(from url: URL, maxBytes: Int) async throws -> Data {
-        let (bytes, response) = try await session.bytes(from: url)
+        let request = IPTVRequestPolicy.request(for: url)
+        let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw IPTVError.invalidSource }
         guard (200..<300).contains(http.statusCode) else { throw IPTVError.requestFailed(http.statusCode) }
         if response.expectedContentLength > Int64(maxBytes) { throw IPTVError.sourceTooLarge }

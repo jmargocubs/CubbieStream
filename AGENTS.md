@@ -8,6 +8,9 @@ instructions replace the earlier CubbieStream/Kyro delegation and auto-push rule
 
 - One lead model does the work in the main thread. Do not delegate to subagents, child tasks,
   other providers or extra threads unless the user explicitly asks in the current request.
+- When parallel work is explicitly authorized in the current request, the lead may coordinate
+  isolated agent worktrees. Keep workstreams on exclusive file ownership, use the shared contracts
+  in `docs/parallel-workstreams-contract.md`, and integrate only after review and focused tests.
 - Do not push, open pull requests or publish anything (IPAs, releases, source) without explicit
   approval for that specific action. Local commits on this branch are allowed.
 - Never change production branches or worktrees: the original CubbieStream `main` checkout,

@@ -1,5 +1,15 @@
 import Foundation
 
+enum IPTVRequestPolicy {
+    static let timeoutInterval: TimeInterval = 30
+
+    static func request(for url: URL) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = timeoutInterval
+        return request
+    }
+}
+
 enum IPTVProviderKind: String, Codable, CaseIterable, Identifiable {
     case m3uURL = "M3U URL"
     case m3uFile = "Local M3U"

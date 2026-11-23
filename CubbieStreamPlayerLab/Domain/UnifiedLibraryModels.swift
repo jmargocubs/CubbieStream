@@ -96,12 +96,32 @@ enum UnifiedLibraryIdentity {
         return "\(kind.rawValue):provider:\(fallback)"
     }
 
-    /// Matches exact external IDs first. Name matching is allowed only when both sides have a
-    /// year and each normalized (kind,title,year) bucket has exactly one member.
+    /// Matches exact external IDs first, but refuses a transitive merge when any two records
+    /// in the resulting cluster report conflicting IDs. Name matching is used only when every
+    /// provider contributes exactly one non-conflicting candidate for that title/year/kind.
     static func reconcile(_ records: [UnifiedLibraryItem]) -> [UnifiedLibraryItem] {
         var parent = Array(records.indices)
         func root(_ i: Int) -> Int { var n = i; while parent[n] != n { n = parent[n] }; return n }
-        func join(_ a: Int, _ b: Int) { let ra = root(a), rb = root(b); if ra != rb { parent[rb] = ra } }
+        var members = Dictionary(uniqueKeysWithValues: records.indices.map { ($0, [$0]) })
+        func compatible(_ a: UnifiedLibraryItem, _ b: UnifiedLibraryItem) -> Bool {
+            guard a.kind == b.kind else { return false }
+            if a.kind == .episode { return a.episode != nil && a.episode == b.episode }
+            func disagrees(_ lhs: String?, _ rhs: String?) -> Bool {
+                guard let lhs, let rhs else { return false }
+                return lhs.caseInsensitiveCompare(rhs) != .orderedSame
+            }
+            return !disagrees(a.externalIDs.tmdb, b.externalIDs.tmdb) &&
+                   !disagrees(a.externalIDs.tvdb, b.externalIDs.tvdb) &&
+                   !disagrees(a.externalIDs.imdb, b.externalIDs.imdb)
+        }
+        func joinSafely(_ a: Int, _ b: Int) {
+            let ra = root(a), rb = root(b)
+            guard ra != rb, let lhs = members[ra], let rhs = members[rb],
+                  lhs.allSatisfy({ left in rhs.allSatisfy { right in compatible(records[left], records[right]) } }) else { return }
+            parent[rb] = ra
+            members[ra] = lhs + rhs
+            members[rb] = nil
+        }
         var exactBuckets: [String: [Int]] = [:]
         for (i, item) in records.enumerated() {
             if item.kind == .episode, let episode = item.episode {
@@ -111,18 +131,26 @@ enum UnifiedLibraryIdentity {
                 for key in item.externalIDs.identifiers(for: item.kind) { exactBuckets[key, default: []].append(i) }
             }
         }
-        for ids in exactBuckets.values where ids.count > 1 { for i in ids.dropFirst() { join(ids[0], i) } }
+        for ids in exactBuckets.values where ids.count > 1 { for i in ids.dropFirst() { joinSafely(ids[0], i) } }
         var titleBuckets: [String: [Int]] = [:]
         for (i, item) in records.enumerated() where item.kind != .episode && item.year != nil && !item.normalizedTitle.isEmpty {
             titleBuckets["\(item.kind.rawValue)|\(item.normalizedTitle)|\(item.year!)", default: []].append(i)
         }
-        for ids in titleBuckets.values where ids.count == 2 {
-            // Do not use weak title matching to override conflicting exact identifiers.
-            let a = records[ids[0]].externalIDs.identifiers(for: records[ids[0]].kind)
-            let b = records[ids[1]].externalIDs.identifiers(for: records[ids[1]].kind)
-            let providersA = Set(records[ids[0]].availability.map(\.providerID))
-            let providersB = Set(records[ids[1]].availability.map(\.providerID))
-            if providersA.isDisjoint(with: providersB) && Set(a).isDisjoint(with: b) { join(ids[0], ids[1]) }
+        for ids in titleBuckets.values where ids.count > 1 {
+            // Weak matching never crosses conflicting IDs or multiple candidates from one provider.
+            guard Set(ids.map(root)).count == ids.count else { continue }
+            let providers = ids.map { Set(records[$0].availability.map(\.providerID)) }
+            let identifiers = ids.map { Set(records[$0].externalIDs.identifiers(for: records[$0].kind)) }
+            let allUnique = ids.indices.allSatisfy { left in
+                ids.indices.allSatisfy { right in
+                    left == right || (providers[left].isDisjoint(with: providers[right]) &&
+                                      identifiers[left].isDisjoint(with: identifiers[right]) &&
+                                      compatible(records[ids[left]], records[ids[right]]))
+                }
+            }
+            if allUnique {
+                for candidate in ids.dropFirst() { joinSafely(ids[0], candidate) }
+            }
         }
         var groups: [Int: [UnifiedLibraryItem]] = [:]
         for i in records.indices { groups[root(i), default: []].append(records[i]) }
@@ -139,6 +167,10 @@ enum UnifiedLibraryIdentity {
                 merged.id = group.flatMap { $0.externalIDs.identifiers(for: $0.kind) }.sorted().first ?? "\(merged.kind.rawValue):title:\(merged.normalizedTitle):\(merged.year ?? 0)"
             }
             return merged
-        }.sorted { $0.id < $1.id }
+        }.sorted {
+            let lhs = ($0.normalizedTitle, $0.year ?? 0, $0.kind.rawValue, $0.id)
+            let rhs = ($1.normalizedTitle, $1.year ?? 0, $1.kind.rawValue, $1.id)
+            return lhs < rhs
+        }
     }
 }

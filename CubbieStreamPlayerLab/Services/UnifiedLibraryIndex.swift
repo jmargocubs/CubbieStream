@@ -2,7 +2,9 @@ import Foundation
 
 protocol UnifiedLibraryProviderSource: Sendable {
     var providerID: UnifiedProviderID { get }
-    /// Page requests are independent of UI tab lifecycle. Offsets and limits are provider-native.
+    /// Pages are returned in stable `(normalized title, year, kind, provider item ID)` order.
+    /// Queries can then merge bounded prefixes from multiple disk snapshots without a whole-
+    /// catalog in-memory sort. Page requests are provider-native and independent of tab lifecycle.
     func page(kind: UnifiedMediaKind, offset: Int, limit: Int) async throws -> UnifiedLibraryPage
 }
 
@@ -72,45 +74,60 @@ actor UnifiedLibraryIndex {
         let selectedSources = sources.keys.sorted { $0.rawValue < $1.rawValue }.filter { query.providerID == nil || query.providerID == $0 }
         let kind = query.kind
         let search = query.searchText.map(UnifiedLibraryIdentity.normalize).flatMap { $0.isEmpty ? nil : $0 }
-        let window = query.offset > Int.max - query.limit - 50 ? Int.max : query.offset + query.limit + 50
-        var candidates: [UnifiedLibraryItem] = []
-        for providerID in selectedSources {
-            let kinds = kind.map { [$0] } ?? [.movie, .series, .episode]
-            for mediaKind in kinds {
-                let url = fileURL(providerID: providerID, kind: mediaKind)
-                guard FileManager.default.fileExists(atPath: url.path) else { continue }
-                let records = try readWindow(url, count: window, search: search)
-                candidates.append(contentsOf: records)
+        let target = query.offset > Int.max - query.limit ? Int.max : query.offset + query.limit
+        var window = max(1, target)
+        var merged: [UnifiedLibraryItem] = []
+        while true {
+            var candidates: [UnifiedLibraryItem] = []
+            var anySourceHasMore = false
+            for providerID in selectedSources {
+                let kinds = kind.map { [$0] } ?? [.movie, .series, .episode]
+                for mediaKind in kinds {
+                    let url = fileURL(providerID: providerID, kind: mediaKind)
+                    guard FileManager.default.fileExists(atPath: url.path) else { continue }
+                    let page = try readWindow(url, count: window, search: search)
+                    candidates.append(contentsOf: page.items)
+                    anySourceHasMore = anySourceHasMore || page.hasMore
+                }
             }
+            merged = UnifiedLibraryIdentity.reconcile(candidates)
+            // Multiple providers may have identical leading catalog windows. Expand only until
+            // the requested canonical page has a look-ahead item or every source is exhausted.
+            guard merged.count <= target, anySourceHasMore, window < Int.max / 2 else { break }
+            window *= 2
         }
-        let merged = UnifiedLibraryIdentity.reconcile(candidates)
         let items = Array(merged.dropFirst(query.offset).prefix(query.limit))
         let hasMore = query.offset < merged.count && merged.count - query.offset > items.count
         let next = hasMore ? query.offset + items.count : nil
         return UnifiedLibraryPage(items: items, totalCount: nil, nextOffset: next)
     }
 
-    private func readWindow(_ url: URL, count: Int, search: String?) throws -> [UnifiedLibraryItem] {
+    private func readWindow(_ url: URL, count: Int, search: String?) throws -> (items: [UnifiedLibraryItem], hasMore: Bool) {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var results: [UnifiedLibraryItem] = []
+        var hasMore = false
         var line = Data()
         let decoder = JSONDecoder()
         // Stream records so even a large provider catalog does not become a second in-memory array.
-        while results.count < count, let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
+        func accept(_ line: Data) -> Bool {
+            guard let item = try? decoder.decode(UnifiedLibraryItem.self, from: line),
+                  search == nil || item.normalizedTitle.contains(search!) else { return false }
+            if results.count < count { results.append(item) }
+            else { hasMore = true; return true }
+            return false
+        }
+        while let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
             for byte in chunk {
                 if byte == 0x0a {
-                    if let item = try? decoder.decode(UnifiedLibraryItem.self, from: line),
-                       search == nil || item.normalizedTitle.contains(search!) { results.append(item) }
+                    let reachedLookahead = accept(line)
                     line.removeAll(keepingCapacity: true)
-                    if results.count >= count { break }
+                    if reachedLookahead { return (results, hasMore) }
                 } else { line.append(byte) }
             }
         }
-        if results.count < count, !line.isEmpty,
-           let item = try? decoder.decode(UnifiedLibraryItem.self, from: line),
-           search == nil || item.normalizedTitle.contains(search!) { results.append(item) }
-        return results
+        if !line.isEmpty { _ = accept(line) }
+        return (results, hasMore)
     }
 
     private func fileURL(providerID: UnifiedProviderID, kind: UnifiedMediaKind) -> URL {

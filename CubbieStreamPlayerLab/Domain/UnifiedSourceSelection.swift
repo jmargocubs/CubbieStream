@@ -4,6 +4,16 @@ import Observation
 enum UnifiedSourceMode: String, Codable, CaseIterable, Sendable { case ask, preferred, smartAuto }
 enum UnifiedSourcePriority: String, Codable, CaseIterable, Sendable { case quality, compatibility, dataSaving }
 
+extension UnifiedSourceMode {
+    var title: String {
+        switch self {
+        case .ask: "Ask Every Time"
+        case .preferred: "Preferred Source"
+        case .smartAuto: "Smart Auto"
+        }
+    }
+}
+
 struct UnifiedSourceReliability: Codable, Hashable, Sendable {
     var successfulStarts: Int = 0
     var failedStarts: Int = 0
@@ -15,6 +25,7 @@ struct UnifiedSourcePreferences: Codable, Equatable, Sendable {
     var priority: UnifiedSourcePriority = .quality
     var preferredProviderID: UnifiedProviderID?
     var fallbackProviderID: UnifiedProviderID?
+    var allowsFallback = true
     var reliabilityByProvider: [UnifiedProviderID: UnifiedSourceReliability] = [:]
 }
 
@@ -43,6 +54,7 @@ struct UnifiedSourceScore: Equatable, Sendable { let providerID: UnifiedProvider
 enum UnifiedSourceDecision: Equatable, Sendable {
     case ask([UnifiedSourceScore])
     case selected(UnifiedSourceScore, alternatives: [UnifiedSourceScore])
+    case preferredUnavailable(UnifiedProviderID, manualAlternatives: [UnifiedSourceScore])
 }
 
 enum UnifiedSourceSelectionPolicy {
@@ -87,8 +99,13 @@ enum UnifiedSourceSelectionPolicy {
         case .ask: return .ask(scores)
         case .preferred:
             if let preferred = scores.first(where: { $0.providerID == preferences.preferredProviderID }) { return .selected(preferred, alternatives: scores.filter { $0 != preferred }) }
-            if let fallback = scores.first(where: { $0.providerID == preferences.fallbackProviderID }) { return .selected(fallback, alternatives: scores.filter { $0 != fallback }) }
-            return .ask(scores)
+            guard let preferredID = preferences.preferredProviderID else { return .ask(scores) }
+            if preferences.allowsFallback {
+                if let fallback = scores.first(where: { $0.providerID == preferences.fallbackProviderID }) ?? scores.first {
+                    return .selected(fallback, alternatives: scores.filter { $0 != fallback })
+                }
+            }
+            return .preferredUnavailable(preferredID, manualAlternatives: scores)
         case .smartAuto:
             guard let best = scores.first else { return nil }
             return .selected(best, alternatives: scores.dropFirst().map { $0 })
@@ -97,6 +114,7 @@ enum UnifiedSourceSelectionPolicy {
 
     /// Called by the integration layer after a failed attempt; it never changes a running source.
     static func fallback(afterFailedProvider failed: UnifiedProviderID, among candidates: [UnifiedAvailability], preferences: UnifiedSourcePreferences) -> UnifiedAvailability? {
+        guard preferences.allowsFallback else { return nil }
         if let fallbackID = preferences.fallbackProviderID,
            fallbackID != failed,
            let fallback = candidates.first(where: { $0.providerID == fallbackID && $0.isPlayable }) { return fallback }

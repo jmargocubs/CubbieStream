@@ -308,7 +308,10 @@ struct IPTVVODDetailView: View {
         isPreparingPlayback = true; playbackError = nil
         defer { isPreparingPlayback = false }
         do {
-            let source = try await browse.playbackSource(for: playable)
+            let source = try await playback.prepareSource(for: playable) {
+                try await browse.playbackSource(for: playable)
+            }
+            defer { playback.cancelSourcePreparation(itemID: playable.id) }
             guard !Task.isCancelled else { return }
             playback.start(source: source, itemID: playable.id, title: playable.title, item: playable)
         } catch { playbackError = error.localizedDescription }

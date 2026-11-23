@@ -9,6 +9,10 @@ final class PlaybackCoordinator {
     private(set) var session: PlaybackViewModel?
     private(set) var title: String?
     private(set) var currentItem: MediaItem?
+    /// Item whose provider source is still being resolved. The app shell paints the same
+    /// cinematic splash used during engine startup, then `start` transfers presentation to
+    /// the player without an artificial delay.
+    private(set) var preparingItem: MediaItem?
     private(set) var currentLiveChannel: IPTVChannel?
     private(set) var liveChannels: [IPTVChannel] = []
     private(set) var isPictureInPictureAvailable = false
@@ -70,6 +74,7 @@ final class PlaybackCoordinator {
     }
 
     func start(source: PlaybackSource, itemID: String, title: String, item: MediaItem? = nil) {
+        preparingItem = nil
         currentLiveChannel = nil
         liveChannels = []
         startSession(source: source, itemID: itemID, title: title, item: item, presentation: .fullscreen)
@@ -77,6 +82,7 @@ final class PlaybackCoordinator {
     }
 
     func startLive(channel: IPTVChannel, channels: [IPTVChannel], inline: Bool = true) {
+        preparingItem = nil
         guard let url = channel.streamURL else {
             pictureInPictureMessage = "This channel has no playable stream."
             return
@@ -85,6 +91,28 @@ final class PlaybackCoordinator {
         liveChannels = channels.filter { $0.streamURL != nil }
         startSession(source: .live(url: url), itemID: channel.id, title: channel.name,
                      item: nil, presentation: inline ? .inline : .fullscreen)
+    }
+
+    func beginSourcePreparation(for item: MediaItem) {
+        preparingItem = item
+    }
+
+    /// Exposes source resolution through the app-wide cinematic overlay. The overlay is removed
+    /// on a failed/cancelled lookup; on success it stays until `start` transfers to the player.
+    func prepareSource(for item: MediaItem,
+                       resolve: @MainActor () async throws -> PlaybackSource) async throws -> PlaybackSource {
+        beginSourcePreparation(for: item)
+        do {
+            return try await resolve()
+        } catch {
+            cancelSourcePreparation(itemID: item.id)
+            throw error
+        }
+    }
+
+    func cancelSourcePreparation(itemID: String) {
+        guard preparingItem?.id == itemID else { return }
+        preparingItem = nil
     }
 
     private func startSession(source: PlaybackSource, itemID: String, title: String,
@@ -196,6 +224,7 @@ final class PlaybackCoordinator {
     }
 
     func close() {
+        preparingItem = nil
         pictureInPictureManager.reset()
         pictureInPictureMessage = nil
         changePresentation { $0.close() }

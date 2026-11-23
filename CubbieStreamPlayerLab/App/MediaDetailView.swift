@@ -451,9 +451,14 @@ struct MediaDetailView: View {
         }
         isPreparingPlayback = true
         detailError = nil
-        defer { isPreparingPlayback = false }
+        defer {
+            isPreparingPlayback = false
+            playback.cancelSourcePreparation(itemID: playableItem.id)
+        }
         do {
-            let source = try await service.playbackSource(for: playableItem)
+            let source = try await playback.prepareSource(for: playableItem) {
+                try await service.playbackSource(for: playableItem)
+            }
             guard service.artworkScope == sessionScope,
                   requiredSessionScope == nil || requiredSessionScope == sessionScope else { return }
             // "Start Over" sends the same item with no saved position through the same path.

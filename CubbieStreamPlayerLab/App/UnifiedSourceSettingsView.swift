@@ -15,6 +15,7 @@ struct UnifiedSourceSettingsView: View {
                 }
                 if model.preferences.mode == .preferred {
                     providerPicker("Preferred", selection: $model.preferences.preferredProviderID)
+                    Toggle("Automatically use a fallback source", isOn: $model.preferences.allowsFallback)
                 }
                 providerPicker("Fallback", selection: $model.preferences.fallbackProviderID)
             }

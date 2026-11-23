@@ -213,7 +213,10 @@ struct TrendingDetailView: View {
         isPreparing = true
         defer { isPreparing = false }
         do {
-            let source = try await service.playbackSource(for: confirmed.item)
+            let source = try await playback.prepareSource(for: confirmed.item) {
+                try await service.playbackSource(for: confirmed.item)
+            }
+            defer { playback.cancelSourcePreparation(itemID: confirmed.item.id) }
             guard confirmed.scope == service.artworkScope else { attempt += 1; return }
             playback.start(source: source, itemID: confirmed.item.id, title: confirmed.item.title,
                            item: confirmed.item)

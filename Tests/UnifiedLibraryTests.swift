@@ -27,6 +27,19 @@ private struct FixtureUnifiedSource: UnifiedLibraryProviderSource {
         try expect(Set(merged[0].availability.map(\.providerItemID)) == ["server/movie/42", "vod/movie/9"], "provider item IDs must remain exact")
         try expect(Set(merged[0].availability.compactMap { $0.progress?.positionSeconds }) == [12], "provider progress must stay attached to availability")
         try expect(UnifiedLibraryIdentity.reconcile([collisionA, collisionB, collisionC]).count == 3, "ambiguous title collision must remain distinct")
+        let sameTVDBA = item("Conflict", provider: one, key: "conflict-a", tmdb: "tmdb-a", year: 2022)
+        let sameTVDBB = item("Conflict", provider: two, key: "conflict-b", tmdb: "tmdb-b", year: 2022)
+        var recordA = sameTVDBA
+        var recordB = sameTVDBB
+        recordA.externalIDs.tvdb = "shared-tvdb"
+        recordB.externalIDs.tvdb = "shared-tvdb"
+        try expect(UnifiedLibraryIdentity.reconcile([recordA, recordB]).count == 2,
+                   "a shared ID must not override conflicting IDs from the same namespace")
+        let titleOnlyA = item("No ID Title", provider: one, key: "title-a", tmdb: nil, year: 2021)
+        let titleOnlyB = item("No ID Title", provider: two, key: "title-b", tmdb: nil, year: 2021)
+        let titleOnlyC = item("No ID Title", provider: UnifiedProviderID("third"), key: "title-c", tmdb: nil, year: 2021)
+        try expect(UnifiedLibraryIdentity.reconcile([titleOnlyA, titleOnlyB, titleOnlyC]).count == 1,
+                   "unambiguous title/year matches should merge across all distinct providers")
 
         let epMissing = item("Pilot", provider: one, key: "e1", tmdb: nil, year: nil, kind: .episode)
         let epComplete = item("Pilot", provider: one, key: "e2", tmdb: nil, year: nil, kind: .episode,
@@ -74,6 +87,16 @@ private struct FixtureUnifiedSource: UnifiedLibraryProviderSource {
         try expect(options.count == 2, "Ask mode should expose all playable sources")
         try expect(UnifiedSourceSelectionPolicy.manualOverride(providerID: one, among: [playableA, playableB])?.providerID == one, "manual override should resolve only the requested attempt")
         try expect(UnifiedSourceSelectionPolicy.fallback(afterFailedProvider: one, among: [playableA, playableB], preferences: preferences)?.providerID == two, "persisted fallback choice should be honored after a failed attempt")
+        var noFallback = preferences
+        noFallback.mode = .preferred
+        noFallback.preferredProviderID = UnifiedProviderID("missing-provider")
+        noFallback.allowsFallback = false
+        if case let .preferredUnavailable(providerID, manualChoices)? = UnifiedSourceSelectionPolicy.decide(among: [playableA, playableB], preferences: noFallback) {
+            try expect(providerID == noFallback.preferredProviderID && manualChoices.count == 2,
+                       "disabled fallback must explain unavailability and preserve manual choices")
+        } else { throw TestFailure("disabled preferred fallback should not silently select another source") }
+        try expect(UnifiedSourceSelectionPolicy.fallback(afterFailedProvider: one, among: [playableA, playableB], preferences: noFallback) == nil,
+                   "disabled fallback must not retry another provider")
         try expect(UnifiedSourceSelectionPolicy.decide(among: [UnifiedAvailability(providerID: one, providerItemID: "x", isPlayable: false, progress: nil)], preferences: smart) == nil, "unplayable source must never be selected")
         print("Unified library identity, paging, persistence and source selection passed")
     }

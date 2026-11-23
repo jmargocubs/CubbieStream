@@ -86,6 +86,12 @@ struct CubbieStreamRootView: View {
                     .accessibilityHidden(true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+            if let preparingItem = playback.preparingItem {
+                CinematicLoadingOverlay(style: .splash, item: preparingItem)
+                    .ignoresSafeArea()
+                    .zIndex(2)
+                    .accessibilityLabel("Preparing \(preparingItem.title) for playback")
+            }
         }
         }
         .sheet(isPresented: $model.isPresentingSourcePicker) { ProviderSelectionView(model: model) }
@@ -149,7 +155,7 @@ struct CubbieStreamRootView: View {
         case .shows: MediaCatalogSourceView(title: "TV Shows", kind: .series, model: model, iptv: iptv)
         case .live: LiveTVView(service: iptv)
         case .discover: DiscoverView(model: model, path: $discoverPath)
-        case .settings: SettingsView(model: model)
+        case .settings: SettingsView(model: model, iptv: iptv)
         }
     }
 }
@@ -560,7 +566,10 @@ struct DiscoverView: View {
               confirmed.scope == model.libraryService.artworkScope else { return }
         if playback.isCurrent(itemID: confirmed.item.id) { playback.expand(); return }
         do {
-            let source = try await model.libraryService.playbackSource(for: confirmed.item)
+            let source = try await playback.prepareSource(for: confirmed.item) {
+                try await model.libraryService.playbackSource(for: confirmed.item)
+            }
+            defer { playback.cancelSourcePreparation(itemID: confirmed.item.id) }
             guard confirmed.scope == model.libraryService.artworkScope else { return }
             playback.start(source: source, itemID: confirmed.item.id, title: confirmed.item.title,
                            item: confirmed.item)
@@ -660,8 +669,10 @@ enum SearchRecents {
 
 struct SettingsView: View {
     @Bindable var model: AppViewModel
+    let iptv: IPTVService
     @Environment(PlaybackCoordinator.self) private var playback
     @State private var simkl = SimklSettings()
+    @State private var sourceSettings = UnifiedSourceSettingsModel()
     @AppStorage(AutoplayPreferences.nextEpisodeKey) private var autoplayNextEpisode = true
     @AppStorage(AutoplayPreferences.recommendedMoviesKey) private var autoplayRecommendedMovies = true
     @AppStorage(AutoplayPreferences.countdownSecondsKey) private var autoplayCountdownSeconds = AutoplayPreferences.defaultCountdownSeconds
@@ -671,6 +682,7 @@ struct SettingsView: View {
                 LibraryHeading(title: "Settings", count: nil)
                 ProfileSettingsSection()
                 MediaSourcesSettingsSection(model: model)
+                unifiedPlaybackSourcesSection
                 appearanceSection
                 if model.libraryService.isAuthenticated {
             VStack(alignment: .leading, spacing: 14) {
@@ -736,6 +748,34 @@ struct SettingsView: View {
         .background(AppPalette.background)
         .scrollIndicators(.hidden)
         .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private var unifiedPlaybackSourcesSection: some View {
+        NavigationLink {
+            UnifiedSourceSettingsView(model: sourceSettings, providers: availablePlaybackProviders)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("PLAYBACK SOURCE SELECTION", systemImage: "arrow.left.arrow.right")
+                    .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
+                Text("Choose how Kyro selects among connected sources.")
+                    .font(.subheadline).foregroundStyle(.white.opacity(0.65))
+                Text("Current mode: \(sourceSettings.preferences.mode.title)")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+            }
+            .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+            .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var availablePlaybackProviders: [(id: UnifiedProviderID, name: String)] {
+        let servers = model.connections.filter(model.isSignedIn).map {
+            (id: UnifiedProviderID("server:\($0.id)"), name: $0.displayName)
+        }
+        let vod = iptv.providers.filter { $0.kind == .xtream }.map {
+            (id: UnifiedProviderID("iptv:\($0.id.uuidString)"), name: $0.name)
+        }
+        return servers + vod
     }
 
     private var autoplaySection: some View {
@@ -1955,7 +1995,11 @@ struct FullScreenPlaybackView: View {
             return
         }
         let source: PlaybackSource
-        do { source = try await service.playbackSource(for: fresh) }
+        do {
+            source = try await playback.prepareSource(for: fresh) {
+                try await service.playbackSource(for: fresh)
+            }
+        }
         catch {
             if generation == upNextTransitionGeneration {
                 if upNextTMDBID != nil {
@@ -1970,6 +2014,7 @@ struct FullScreenPlaybackView: View {
             }
             return
         }
+        defer { playback.cancelSourcePreparation(itemID: fresh.id) }
         guard !Task.isCancelled, generation == upNextTransitionGeneration,
               playback.isCurrent(itemID: current.id),
               scope == service.artworkScope, currentPlayerItem?.id == current.id else {
@@ -2002,7 +2047,10 @@ struct FullScreenPlaybackView: View {
         Task {
             defer { isPreparingEpisodeSelection = false }
             do {
-                let source = try await service.playbackSource(for: episode)
+                let source = try await playback.prepareSource(for: episode) {
+                    try await service.playbackSource(for: episode)
+                }
+                defer { playback.cancelSourcePreparation(itemID: episode.id) }
                 playback.start(source: source, itemID: episode.id, title: episode.title, item: episode)
                 await checkNextEpisode()
             } catch {

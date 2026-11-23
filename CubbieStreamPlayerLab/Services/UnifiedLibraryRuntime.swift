@@ -6,6 +6,13 @@ struct UnifiedProviderOption: Identifiable, Hashable, Sendable {
     let name: String
 }
 
+struct UnifiedHomeData: Sendable {
+    var continueWatching: [UnifiedLibraryItem] = []
+    var nextUp: [UnifiedLibraryItem] = []
+    var movies: [UnifiedLibraryItem] = []
+    var series: [UnifiedLibraryItem] = []
+}
+
 /// Adapts one saved media-server session to the disk index without exposing its credential.
 @MainActor
 private final class UnifiedMediaServerSource: UnifiedLibraryProviderSource {
@@ -65,17 +72,32 @@ final class UnifiedLibraryRuntime {
     private(set) var isPreparing = false
     private(set) var preparationError: String?
     private(set) var providers: [UnifiedProviderOption] = []
+    private(set) var catalogGeneration = 0
     @ObservationIgnored private let connectionStore: ConnectionStore?
     @ObservationIgnored private let index: UnifiedLibraryIndex
     @ObservationIgnored private var serverSessions: [UnifiedProviderID: (any MediaServerAdapter, MediaServerSession)] = [:]
     @ObservationIgnored private var iptvService: IPTVService?
     private var needsPrepareAgain = false
 
-    init(connectionStore: ConnectionStore?) {
+    init(connectionStore: ConnectionStore?, directory: URL? = nil) {
         self.connectionStore = connectionStore
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        let root = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        index = UnifiedLibraryIndex(directory: support.appendingPathComponent("KyroUnifiedLibrary", isDirectory: true))
+        index = UnifiedLibraryIndex(directory: directory ?? root.appendingPathComponent("KyroUnifiedLibrary", isDirectory: true))
+    }
+
+    func registerSession(providerID: UnifiedProviderID, adapter: any MediaServerAdapter, session: MediaServerSession, name: String? = nil) async {
+        serverSessions[providerID] = (adapter, session)
+        await index.register(UnifiedMediaServerSource(providerID: providerID, adapter: adapter, session: session))
+        if !providers.contains(where: { $0.id == providerID }) {
+            providers.append(UnifiedProviderOption(id: providerID, name: name ?? providerID.rawValue))
+        }
+    }
+
+    func unregisterSession(providerID: UnifiedProviderID) async {
+        serverSessions[providerID] = nil
+        await index.unregister(providerID: providerID)
+        providers.removeAll { $0.id == providerID }
     }
 
     func prepare(iptv: IPTVService) async {
@@ -131,18 +153,90 @@ final class UnifiedLibraryRuntime {
         try await index.query(query)
     }
 
-    func mediaItem(_ item: UnifiedLibraryItem) -> MediaItem {
+    /// Bounded Home surfaces: provider-reported Continue Watching / Next Up are fetched from every
+    /// saved authenticated server; the main movie and series shelves are unified index pages.
+    func homeData() async -> UnifiedHomeData {
+        var value = UnifiedHomeData()
+        for (providerID, (adapter, session)) in serverSessions {
+            if let page = try? await adapter.discoveryPage(session: session, kind: .continueWatching, startIndex: 0) {
+                value.continueWatching += await mapHomeItems(page.items, providerID: providerID, adapter: adapter, session: session)
+            }
+            if let page = try? await adapter.nextUpPage(session: session, seriesID: nil, limit: 30) {
+                value.nextUp += await mapHomeItems(page.items, providerID: providerID, adapter: adapter, session: session)
+            }
+        }
+        value.continueWatching = UnifiedLibraryIdentity.reconcile(value.continueWatching)
+        value.nextUp = UnifiedLibraryIdentity.reconcile(value.nextUp)
+        value.movies = (try? await index.query(UnifiedLibraryQuery(kind: .movie, limit: 24)).items) ?? []
+        value.series = (try? await index.query(UnifiedLibraryQuery(kind: .series, limit: 24)).items) ?? []
+        return value
+    }
+
+    private func mapHomeItems(_ items: [MediaItem], providerID: UnifiedProviderID,
+                              adapter: any MediaServerAdapter, session: MediaServerSession) async -> [UnifiedLibraryItem] {
+        var mapped: [UnifiedLibraryItem] = []
+        for item in items.prefix(50) {
+            guard var unified = UnifiedProviderMapping.item(item, providerID: providerID) else { continue }
+            if item.kind == .episode, let seriesID = item.seriesID {
+                let canonicalParent: String
+                if let parent = try? await adapter.item(session: session, id: seriesID),
+                   let mappedParent = UnifiedProviderMapping.item(parent, providerID: providerID) {
+                    canonicalParent = mappedParent.id
+                } else { canonicalParent = "\(providerID.rawValue):\(seriesID)" }
+                guard let identity = UnifiedEpisodeIdentity(parentSeriesID: canonicalParent,
+                                                            seasonNumber: item.seasonNumber,
+                                                            episodeNumber: item.episodeNumber) else { continue }
+                unified.episode = identity
+                unified.id = UnifiedLibraryIdentity.stableID(kind: .episode, externalIDs: unified.externalIDs,
+                                                              title: item.title, year: item.year, episode: identity,
+                                                              fallback: item.id)
+            }
+            mapped.append(unified)
+        }
+        return mapped
+    }
+
+    /// Explicit user refresh: update the provider catalog if needed, then atomically replace its
+    /// unified snapshot. No credential-bearing URLs are written into the index.
+    func refresh(providerID: UnifiedProviderID) async throws {
+        if providerID.rawValue.hasPrefix("xtream:"), let iptvService,
+           let uuid = UUID(uuidString: String(providerID.rawValue.dropFirst("xtream:".count))) {
+            try await iptvService.refreshVODCatalog(providerID: uuid, kind: .movie)
+            try await iptvService.refreshVODCatalog(providerID: uuid, kind: .series)
+            await index.register(UnifiedXtreamSource(uuid: uuid, service: iptvService))
+        } else if let (adapter, session) = serverSessions[providerID] {
+            await index.register(UnifiedMediaServerSource(providerID: providerID, adapter: adapter, session: session))
+        } else {
+            throw MediaServerError.unauthorized
+        }
+        for kind in [UnifiedMediaKind.movie, .series] {
+            _ = try await index.refresh(providerID: providerID, kind: kind, force: true)
+        }
+        catalogGeneration &+= 1
+    }
+
+    func refreshAll() async {
+        for provider in providers { try? await refresh(providerID: provider.id) }
+    }
+
+    func mediaItem(_ item: UnifiedLibraryItem, availability chosen: UnifiedAvailability? = nil) -> MediaItem {
         let kind: MediaKind = switch item.kind { case .movie: .movie; case .series: .series; case .episode: .episode }
-        let availability = item.availability.first
+        let availability = chosen ?? displayAvailability(for: item)
         let progress = availability?.progress
         return MediaItem(id: item.id, title: item.title, subtitle: item.year.map(String.init) ?? "",
-                         kind: kind, imageURL: nil, accent: "purple",
-                         year: item.year, isPlayed: progress?.isPlayed ?? false,
+                         kind: kind, imageURL: nil, accent: "purple", overview: item.overview,
+                         year: item.year, genres: item.genres ?? [], runtimeMinutes: item.runtimeMinutes,
+                         rating: item.rating, isPlayed: progress?.isPlayed ?? false,
                          resumePositionTicks: Int64((progress?.positionSeconds ?? 0) * 10_000_000),
                          seasonNumber: item.episode?.seasonNumber,
                          episodeNumber: item.episode?.episodeNumber,
                          tmdbID: item.externalIDs.tmdb.flatMap(Int.init),
                          tvdbID: item.externalIDs.tvdb.flatMap(Int.init), imdbID: item.externalIDs.imdb)
+    }
+
+    func displayAvailability(for item: UnifiedLibraryItem) -> UnifiedAvailability? {
+        item.availability.first(where: { ($0.progress?.positionSeconds ?? 0) > 0 && $0.progress?.isPlayed != true })
+            ?? item.availability.first
     }
 
     func playbackSource(for availability: UnifiedAvailability) async throws -> PlaybackSource {

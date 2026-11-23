@@ -59,6 +59,12 @@ struct UnifiedLibraryItem: Codable, Hashable, Sendable, Identifiable {
     var externalIDs: UnifiedExternalIDs
     var episode: UnifiedEpisodeIdentity?
     var availability: [UnifiedAvailability]
+    /// Safe descriptive metadata. Artwork URLs are intentionally not persisted: providers may
+    /// return URLs containing account credentials. Cards resolve art from exact TMDB IDs instead.
+    var overview: String? = nil
+    var genres: [String]? = nil
+    var runtimeMinutes: Int? = nil
+    var rating: Double? = nil
     var normalizedTitle: String { UnifiedLibraryIdentity.normalize(title) }
 }
 
@@ -161,6 +167,10 @@ enum UnifiedLibraryIdentity {
             if merged.externalIDs.tmdb == nil { merged.externalIDs.tmdb = group.compactMap(\.externalIDs.tmdb).first }
             if merged.externalIDs.tvdb == nil { merged.externalIDs.tvdb = group.compactMap(\.externalIDs.tvdb).first }
             if merged.externalIDs.imdb == nil { merged.externalIDs.imdb = group.compactMap(\.externalIDs.imdb).first }
+            if merged.overview == nil { merged.overview = group.compactMap(\.overview).first }
+            if merged.genres?.isEmpty != false { merged.genres = group.compactMap(\.genres).first(where: { !$0.isEmpty }) }
+            if merged.runtimeMinutes == nil { merged.runtimeMinutes = group.compactMap(\.runtimeMinutes).first }
+            if merged.rating == nil { merged.rating = group.compactMap(\.rating).first }
             if merged.kind == .episode, let episode = merged.episode {
                 merged.id = stableID(kind: .episode, externalIDs: merged.externalIDs, title: merged.title, year: merged.year, episode: episode, fallback: merged.id)
             } else {

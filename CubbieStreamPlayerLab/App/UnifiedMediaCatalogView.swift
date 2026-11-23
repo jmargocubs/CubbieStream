@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// Small mixed movie/series shelf used on Home; it reads only the first bounded index page.
+/// Unified, bounded Home shelves. Continue Watching and Next Up come from provider metadata;
+/// catalog shelves come from the persistent cross-provider index.
 struct UnifiedHomeShelf: View {
     let runtime: UnifiedLibraryRuntime
+    let artworkService: LibraryService
     let onBrowse: () -> Void
-    @State private var items: [UnifiedLibraryItem] = []
+    @State private var data = UnifiedHomeData()
     @State private var selected: UnifiedLibraryItem?
 
     var body: some View {
@@ -15,36 +17,30 @@ struct UnifiedHomeShelf: View {
                 Button("Browse", action: onBrowse)
                     .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
             }
-            if items.isEmpty {
+            if data.movies.isEmpty && data.series.isEmpty && data.continueWatching.isEmpty && data.nextUp.isEmpty {
                 Text(runtime.isPreparing ? "Preparing connected catalogs…" : "Connect or import a source to see your library.")
                     .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
                     .padding(.horizontal, SiloMetrics.padding)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(items) { item in
-                            Button { selected = item } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    RoundedRectangle(cornerRadius: 9).fill(SiloColor.surfaceVariant)
-                                        .frame(width: 108, height: 148)
-                                        .overlay(Image(systemName: item.kind == .movie ? "film" : "tv")
-                                            .font(.title2).foregroundStyle(SiloColor.secondaryText))
-                                    Text(item.title).font(.siloCaption).foregroundStyle(SiloColor.onSurface).lineLimit(2)
-                                }
-                                .frame(width: 108, alignment: .leading)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, SiloMetrics.padding)
-                }
+                row("Continue Watching", items: data.continueWatching, stills: true, progress: true)
+                row("Next Up", items: data.nextUp, stills: true, progress: false)
+                row("Movies", items: data.movies, stills: false, progress: false)
+                row("TV Shows", items: data.series, stills: false, progress: false)
             }
         }
-        .task(id: runtime.providers.map { $0.id.rawValue }.joined(separator: "|")) {
-            do { items = try await runtime.query(UnifiedLibraryQuery(offset: 0, limit: 12)).items }
-            catch { items = [] }
+        .task(id: "\(runtime.providers.map { $0.id.rawValue }.joined(separator: "|"))|\(runtime.catalogGeneration)") {
+            data = await runtime.homeData()
         }
-        .sheet(item: $selected) { item in UnifiedMediaDetailView(item: item, runtime: runtime) }
+        .sheet(item: $selected) { item in UnifiedMediaDetailView(item: item, runtime: runtime, artworkService: artworkService) }
+    }
+
+    @ViewBuilder private func row(_ title: String, items: [UnifiedLibraryItem], stills: Bool, progress: Bool) -> some View {
+        if !items.isEmpty {
+            let cards = items.map { runtime.mediaItem($0, availability: runtime.displayAvailability(for: $0)) }
+            SiloFeedRow(title: title, items: cards, usesStills: stills, loader: .library(artworkService),
+                        showsProgress: progress, hasMore: false,
+                        onSelect: { card in selected = items.first { $0.id == card.id } })
+        }
     }
 }
 
@@ -54,6 +50,7 @@ struct UnifiedMediaCatalogView: View {
     let title: String
     let kind: MediaKind
     let runtime: UnifiedLibraryRuntime
+    let artworkService: LibraryService
     @State private var search = ""
     @State private var submittedSearch = ""
     @State private var providerFilter: UnifiedProviderID?
@@ -63,6 +60,9 @@ struct UnifiedMediaCatalogView: View {
     @State private var isLoading = false
     @State private var error: String?
     @State private var loadGeneration = 0
+    @State private var isRefreshing = false
+    @State private var refreshMessage: String?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var mediaKind: UnifiedMediaKind { kind == .movie ? .movie : .series }
 
@@ -80,12 +80,18 @@ struct UnifiedMediaCatalogView: View {
                 }
                 .padding(12).background(SiloColor.surfaceVariant, in: RoundedRectangle(cornerRadius: 12))
                 HStack {
-                    Text("All connected sources").font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
+                    Text(isRefreshing ? "Refreshing catalogs…" : (refreshMessage ?? "All connected sources"))
+                        .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
                     Spacer()
                     Menu {
                         Button("All connected sources") { providerFilter = nil }
+                        Button("Refresh all providers") { Task { await refreshAll() } }
+                        Divider()
                         ForEach(runtime.providers, id: \.id) { provider in
-                            Button(provider.name) { providerFilter = provider.id }
+                            Menu {
+                                Button("Browse this provider") { providerFilter = provider.id }
+                                Button("Refresh index") { Task { await refresh(provider.id) } }
+                            } label: { Text(provider.name) }
                         }
                     } label: {
                         Label(providerFilter.flatMap { id in runtime.providers.first { $0.id == id }?.name } ?? "Sources",
@@ -107,42 +113,30 @@ struct UnifiedMediaCatalogView: View {
                                        systemImage: kind == .movie ? "film" : "tv",
                                        description: Text(runtime.isPreparing ? "Preparing connected catalogs…" : "Connect a supported source or refresh its catalog."))
             } else {
-                List {
-                    ForEach(items) { item in
-                        Button { selectedItem = item } label: {
-                            HStack(spacing: 12) {
-                                RoundedRectangle(cornerRadius: 8).fill(SiloColor.surfaceVariant)
-                                    .frame(width: 58, height: 82)
-                                    .overlay(Image(systemName: kind == .movie ? "film" : "tv").foregroundStyle(SiloColor.secondaryText))
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(item.title).font(.siloBody).foregroundStyle(SiloColor.onSurface).lineLimit(2)
-                                    Text([item.year.map(String.init), "\(item.availability.count) sources"].compactMap { $0 }.joined(separator: " · "))
-                                        .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(SiloColor.secondaryText)
+                ScrollView {
+                    LazyVGrid(columns: SiloPosterGrid.columns(accessibilitySize: dynamicTypeSize.isAccessibilitySize),
+                              spacing: SiloPosterGrid.rowSpacing) {
+                        ForEach(items) { item in
+                            Button { selectedItem = item } label: {
+                                SiloGridPosterCard(item: runtime.mediaItem(item, availability: runtime.displayAvailability(for: item)),
+                                                   loader: .library(artworkService))
                             }
-                            .padding(.vertical, 4)
+                            .buttonStyle(.plain)
+                            .onAppear { if item.id == items.last?.id, nextOffset != nil { Task { await loadMore() } } }
                         }
-                        .listRowBackground(SiloColor.background)
-                        .onAppear {
-                            if item.id == items.last?.id, nextOffset != nil { Task { await loadMore() } }
-                        }
+                        if isLoading { ProgressView().frame(maxWidth: .infinity) }
                     }
-                    if isLoading { ProgressView().frame(maxWidth: .infinity).listRowBackground(SiloColor.background) }
-                    if nextOffset != nil {
-                        Button("Load more") { Task { await loadMore() } }.frame(maxWidth: .infinity)
-                            .listRowBackground(SiloColor.background)
-                    }
+                    .padding(.horizontal, SiloMetrics.padding).padding(.top, 8)
+                    .padding(.bottom, HomeFeedMetrics.bottomRunway)
                 }
-                .listStyle(.plain)
-                .refreshable { await load(reset: true) }
+                .scrollIndicators(.hidden)
+                .refreshable { await refreshAll() }
             }
         }
         .background(SiloColor.background)
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .sheet(item: $selectedItem) { item in
-            UnifiedMediaDetailView(item: item, runtime: runtime)
+            UnifiedMediaDetailView(item: item, runtime: runtime, artworkService: artworkService)
                 .presentationDetents([.medium, .large])
         }
         .task(id: "\(submittedSearch)|\(providerFilter?.rawValue ?? "all")|\(runtime.providers.count)") {
@@ -178,11 +172,23 @@ struct UnifiedMediaCatalogView: View {
     }
 
     @MainActor private func loadMore() async { await load(reset: false) }
+
+    @MainActor private func refresh(_ id: UnifiedProviderID) async {
+        isRefreshing = true; error = nil
+        defer { isRefreshing = false }
+        do { try await runtime.refresh(providerID: id); await load(reset: true) }
+        catch { refreshMessage = "Refresh failed; the previous index remains available." }
+    }
+
+    @MainActor private func refreshAll() async {
+        for provider in runtime.providers { await refresh(provider.id) }
+    }
 }
 
 struct UnifiedMediaDetailView: View {
     let item: UnifiedLibraryItem
     let runtime: UnifiedLibraryRuntime
+    let artworkService: LibraryService
     @Environment(PlaybackCoordinator.self) private var playback
     @State private var episodes: [UnifiedLibraryItem] = []
     @State private var isLoadingEpisodes = false
@@ -197,8 +203,17 @@ struct UnifiedMediaDetailView: View {
         NavigationStack {
             List {
                 Section {
+                    SiloItemArtwork(item: runtime.mediaItem(item, availability: runtime.displayAvailability(for: item)),
+                                    loader: .library(artworkService), style: .hero, targetPixelWidth: 1200)
+                        .frame(height: 210).clipShape(RoundedRectangle(cornerRadius: 12))
                     Text(item.title).font(.title2.bold())
-                    if let year = item.year { Text(String(year)).foregroundStyle(SiloColor.secondaryText) }
+                    let metadata = [item.year.map(String.init), item.rating.map { String(format: "%.1f", $0) },
+                                    item.runtimeMinutes.map { "\($0) min" }].compactMap { $0 }.joined(separator: " · ")
+                    if !metadata.isEmpty { Text(metadata).foregroundStyle(SiloColor.secondaryText) }
+                    if let overview = item.overview, !overview.isEmpty { Text(overview).font(.subheadline) }
+                    if let genres = item.genres, !genres.isEmpty {
+                        Text(genres.joined(separator: " · ")).font(.caption).foregroundStyle(SiloColor.secondaryText)
+                    }
                 }
                 Section("Available sources") {
                     ForEach(item.availability) { availability in
@@ -292,7 +307,7 @@ struct UnifiedMediaDetailView: View {
         let candidates = playable.availability
         let fallback = UnifiedSourceSelectionPolicy.fallback(afterFailedProvider: primary.providerID,
                                                                among: candidates, preferences: preferences)
-        let itemModel = runtime.mediaItem(playable)
+        let itemModel = runtime.mediaItem(playable, availability: primary)
         Task {
             var resolvedProvider = primary.providerID
             do {

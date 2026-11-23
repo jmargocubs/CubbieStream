@@ -40,6 +40,8 @@ enum UnifiedProviderMapping {
                                                       fallback: "\(providerID.rawValue):\(providerItemID)")
         return UnifiedLibraryItem(id: stable, title: item.title, year: item.year, kind: kind,
                                   externalIDs: externalIDs, episode: episode,
-                                  availability: [availability])
+                                  availability: [availability], overview: item.overview,
+                                  genres: item.genres, runtimeMinutes: item.runtimeMinutes,
+                                  rating: item.rating)
     }
 }

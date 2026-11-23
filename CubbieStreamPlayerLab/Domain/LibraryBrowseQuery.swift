@@ -22,7 +22,9 @@ struct LibraryBrowseQuery: Equatable {
     var offersGenreFilter: Bool { kind == .movie }
 
     /// Changes whenever the request changes, so the screen reloads from the first page.
-    var key: String { "\(sort.rawValue)|\(genreSelection)|\(watchFilter.rawValue)" }
+    /// Matches LibraryService's persisted request signature: the UI sentinel is never part of
+    /// the server query identity, so the default screen shares the startup `Title||All` request.
+    var key: String { "\(sort.rawValue)|\(genre ?? "")|\(watchFilter.rawValue)" }
 
     /// True for the unfiltered, title-sorted query a library first loads with.
     var isDefault: Bool { sort == .title && genre == nil && watchFilter == .all }

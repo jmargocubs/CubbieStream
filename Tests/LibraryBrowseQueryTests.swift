@@ -7,11 +7,11 @@ struct LibraryBrowseQueryTests {
     static func main() {
         let movies = LibraryBrowseQuery(kind: .movie)
 
-        // The default query is title-sorted, unfiltered, and keeps the key the screen always used.
+        // The default query matches LibraryService's in-flight startup signature.
         precondition(movies.isDefault)
         precondition(movies.genre == nil)
         precondition(movies.genreSelection == LibraryBrowseQuery.allGenres)
-        precondition(movies.key == "Title|All genres|All")
+        precondition(movies.key == "Title||All")
 
         // The "All genres" sentinel is never sent to a provider; a real genre is.
         var drama = movies

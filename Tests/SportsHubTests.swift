@@ -56,3 +56,5 @@ struct SportsHubTests {
         print("SportsHubTests passed")
     }
 }
+// host-test-extra: CubbieStreamPlayerLab/Sports/SportsHubCatalog.swift
+// host-test-extra: CubbieStreamPlayerLab/Sports/SportsHubStore.swift

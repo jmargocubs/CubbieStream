@@ -200,11 +200,13 @@ struct HomeView: View {
     /// Silo-style resume-first feed: a floating header over a clear runway, then Continue Watching
     /// and Next Up stills, then poster shelves. There is no hero.
     var body: some View {
+        let sections = HomeFeedPlanner.sections(rows: service.discoveryRows, nextUp: service.nextUpEpisodes,
+                                                configuration: rowConfiguration)
         ZStack(alignment: .top) {
             SiloColor.background.ignoresSafeArea()
             Group {
-                if model.unifiedLibrary.isPreparing || !model.unifiedLibrary.providers.isEmpty {
-                    feed()
+                if !sections.isEmpty || model.unifiedLibrary.isPreparing || !model.unifiedLibrary.providers.isEmpty {
+                    feed(sections)
                 } else if service.isLoading {
                     ScrollView { SiloPosterRowsSkeleton().padding(.top, Self.runway) }
                         .scrollDisabled(true)
@@ -246,11 +248,21 @@ struct HomeView: View {
     /// Header height plus its padding: the first row starts below it.
     private static let runway: CGFloat = SiloMetrics.topBarIconHitSize + SiloMetrics.smallPadding * 2 + 8
 
-    private func feed() -> some View {
+    private func feed(_ sections: [HomeFeedSection]) -> some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: HomeFeedMetrics.sectionSpacing) {
                 Color.clear.frame(height: Self.runway - HomeFeedMetrics.sectionSpacing)
-                UnifiedHomeShelf(runtime: model.unifiedLibrary, artworkService: service) { model.selectedTab = .movies }
+                ForEach(sections) { section in
+                    SiloFeedRow(title: section.title, icon: section.icon, items: section.items,
+                                usesStills: section.style == .still, loader: .library(service),
+                                showsProgress: section.kind == .continueWatching, hasMore: section.hasMore,
+                                onLoadMore: { Task { await service.loadMoreDiscovery(section.kind) } },
+                                onSelect: { select(.library($0)) },
+                                onPlay: section.style == .still ? { item in Task { await play(item) } } : nil)
+                }
+                if sections.isEmpty || model.unifiedLibrary.providers.count > 1 || !service.isAuthenticated {
+                    UnifiedHomeShelf(runtime: model.unifiedLibrary, artworkService: service) { model.selectedTab = .movies }
+                }
             }
             .padding(.bottom, HomeFeedMetrics.bottomRunway)
             .kyroBottomClearance(base: 0)
@@ -258,7 +270,10 @@ struct HomeView: View {
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 6 } action: { _, value in
             withAnimation(.easeOut(duration: SiloMetrics.normalDuration)) { scrolled = value }
         }
-        .refreshable { await model.unifiedLibrary.refreshAll() }
+        .refreshable {
+            await service.refreshLibraries()
+            await model.unifiedLibrary.refreshAll()
+        }
     }
 
     /// Wordmark pinned with the utilities; a glass strip appears once rows scroll underneath.

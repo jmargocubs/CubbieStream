@@ -127,7 +127,9 @@ struct SiloItemArtwork: View {
     private var tmdbKind: TrendingKind? {
         switch item.kind { case .movie: .movie; case .series: .tv; default: nil }
     }
-    private var usesTMDB: Bool { loader.service != nil && tmdbKind != nil }
+    // Xtream-only libraries have no authenticated media-server artwork service, but their
+    // catalog can still carry an exact TMDB ID. Do not depend on the active server for it.
+    private var usesTMDB: Bool { tmdbKind != nil && (item.tmdbID != nil || loader.service != nil) }
 
     var body: some View {
         Group {
@@ -143,9 +145,13 @@ struct SiloItemArtwork: View {
             }
         }
         .task(id: identity) {
-            guard usesTMDB, let service = loader.service, let tmdbKind else { return }
+            guard usesTMDB, let tmdbKind else { return }
             if settledIdentity != identity { tmdbPath = nil }
-            guard let id = await service.tmdbID(for: item) else {
+            let id: Int?
+            if let exact = item.tmdbID, exact > 0 { id = exact }
+            else if let service = loader.service { id = await service.tmdbID(for: item) }
+            else { id = nil }
+            guard let id else {
                 guard !Task.isCancelled else { return }
                 tmdbPath = nil; settledIdentity = identity; return
             }

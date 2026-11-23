@@ -6,6 +6,7 @@ private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked S
     var operations: Set<MediaServerOperation> { [] }
 
     var catalogItems: [MediaItem] = []
+    var shouldFailCatalog = false
     var lastRequestedPlaybackItemID: String?
 
     func authenticate(serverURL: URL, username: String, password: String) async throws -> MediaServerSession {
@@ -22,6 +23,7 @@ private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked S
     func libraries(session: MediaServerSession) async throws -> [MediaLibrary] { [] }
     func libraryPage(session: MediaServerSession, kind: MediaKind, startIndex: Int,
                      sort: LibrarySort, genre: String?, watchFilter: LibraryWatchFilter) async throws -> MediaServerPage {
+        if shouldFailCatalog { throw MediaServerError.unauthorized }
         let matching = catalogItems.filter { $0.kind == kind }
         let paged = Array(matching.dropFirst(startIndex).prefix(50))
         return MediaServerPage(items: paged, totalCount: matching.count)
@@ -149,6 +151,32 @@ private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked S
         let page2 = try await runtime.query(UnifiedLibraryQuery(kind: .movie, providerID: provider1, limit: 10))
         try expect(page2.items.count == 3,
                    "User refresh must reload provider catalog and replace index atomically")
+        adapter2.catalogItems = [
+            MediaItem(id: "series-9", title: "A Series", subtitle: "", kind: .series,
+                      imageURL: nil, accent: "purple", year: 2021)
+        ]
+        try await runtime.refresh(providerID: provider2)
+        let shows = try await runtime.query(UnifiedLibraryQuery(kind: .series, limit: 10))
+        try expect(shows.items.count == 1 && shows.items[0].availability[0].providerItemID == "series-9",
+                   "TV browsing must retain the exact provider series ID")
+        let home = await runtime.homeData()
+        try expect(home.movies.count == 3 && home.series.count == 1,
+                   "Home shelves must use the same indexed movies and shows as catalog tabs")
+        let searched = try await runtime.query(UnifiedLibraryQuery(kind: .movie, searchText: "Gamma", limit: 10))
+        try expect(searched.items.count == 1 && searched.items[0].title == "Gamma Movie",
+                   "unified search must match indexed browsing content")
+        adapter1.shouldFailCatalog = true
+        do {
+            try await runtime.refresh(providerID: provider1)
+            throw TestFailure("failed provider refresh should report an error")
+        } catch MediaServerError.unauthorized { }
+        let afterFailure = try await runtime.query(UnifiedLibraryQuery(kind: .movie, limit: 10))
+        try expect(afterFailure.items.count == 3,
+                   "a failed provider refresh must preserve its last good snapshot")
+        let healthyShows = try await runtime.query(UnifiedLibraryQuery(kind: .series, providerID: provider2, limit: 10))
+        try expect(healthyShows.items.count == 1,
+                   "one provider failure must not hide a healthy provider")
+        adapter1.shouldFailCatalog = false
 
         // refreshAll
         let beforeRefreshAllGen = runtime.catalogGeneration

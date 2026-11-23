@@ -84,6 +84,14 @@ private struct FixtureUnifiedSource: UnifiedLibraryProviderSource {
         try expect(filtered.items.allSatisfy { $0.availability.contains(where: { $0.providerID == two }) }, "provider filter should limit availability")
         let reused = try await index.refresh(providerID: one, kind: .movie)
         try expect(reused?.importedRecords == 0, "tab/query reuse must not repeat provider imports")
+        // A new app process must see its existing disk snapshot as soon as the restored
+        // provider is registered, without waiting for a network import.
+        let restoredIndex = UnifiedLibraryIndex(directory: root)
+        await restoredIndex.register(FixtureUnifiedSource(providerID: one, records: []))
+        let hydrated = try await restoredIndex.query(UnifiedLibraryQuery(kind: .movie, limit: 10))
+        try expect(hydrated.items.count == 2, "restored provider should hydrate its saved movie catalog")
+        let search = try await restoredIndex.query(UnifiedLibraryQuery(kind: .movie, searchText: "café", limit: 10))
+        try expect(search.items.count == 1, "search should read the same hydrated catalog as browsing")
         await index.unregister(providerID: two)
         let afterDisconnect = try await index.query(UnifiedLibraryQuery(kind: .movie, limit: 10))
         try expect(afterDisconnect.items

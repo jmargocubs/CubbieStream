@@ -92,12 +92,14 @@ final class UnifiedLibraryRuntime {
         if !providers.contains(where: { $0.id == providerID }) {
             providers.append(UnifiedProviderOption(id: providerID, name: name ?? providerID.rawValue))
         }
+        catalogGeneration &+= 1
     }
 
     func unregisterSession(providerID: UnifiedProviderID) async {
         serverSessions[providerID] = nil
         await index.unregister(providerID: providerID)
         providers.removeAll { $0.id == providerID }
+        catalogGeneration &+= 1
     }
 
     func prepare(iptv: IPTVService) async {
@@ -116,11 +118,11 @@ final class UnifiedLibraryRuntime {
             current.insert(id)
             serverSessions[id] = (adapter, session)
             await index.register(UnifiedMediaServerSource(providerID: id, adapter: adapter, session: session))
-            await refreshIfNeeded(providerID: id)
         }
         for provider in iptv.providers where provider.kind == .xtream {
             let id = UnifiedProviderMapping.iptvID(providerID: provider.id)
             current.insert(id)
+            await index.register(UnifiedXtreamSource(uuid: provider.id, service: iptv))
             if case .notImported = iptv.vodCatalogState(providerID: provider.id, kind: .movie) {
                 do { try await iptv.refreshVODCatalog(providerID: provider.id, kind: .movie) }
                 catch { preparationError = "One or more IPTV movie catalogs could not be refreshed." }
@@ -129,8 +131,6 @@ final class UnifiedLibraryRuntime {
                 do { try await iptv.refreshVODCatalog(providerID: provider.id, kind: .series) }
                 catch { preparationError = "One or more IPTV series catalogs could not be refreshed." }
             }
-            await index.register(UnifiedXtreamSource(uuid: provider.id, service: iptv))
-            await refreshIfNeeded(providerID: id)
         }
         for provider in providers where !current.contains(provider.id) {
             await index.unregister(providerID: provider.id)
@@ -142,6 +142,10 @@ final class UnifiedLibraryRuntime {
         } ?? []) + iptv.providers.filter { $0.kind == .xtream }.map {
             UnifiedProviderOption(id: UnifiedProviderMapping.iptvID(providerID: $0.id), name: $0.name)
         }
+        // Publish restored providers and their existing disk snapshots before a potentially
+        // lengthy first import. Each completed import invalidates visible catalog queries.
+        catalogGeneration &+= 1
+        for id in current { await refreshIfNeeded(providerID: id) }
         if needsPrepareAgain {
             needsPrepareAgain = false
             isPreparing = false
@@ -234,6 +238,31 @@ final class UnifiedLibraryRuntime {
                          tvdbID: item.externalIDs.tvdb.flatMap(Int.init), imdbID: item.externalIDs.imdb)
     }
 
+    /// Resolve artwork only for a visible item. Provider URLs (which may contain credentials)
+    /// never enter the persisted unified index; the exact provider ID is used at display time.
+    func displayMediaItem(_ item: UnifiedLibraryItem) async -> MediaItem {
+        guard let availability = displayAvailability(for: item) else { return mediaItem(item) }
+        let original: MediaItem?
+        if let (adapter, session) = serverSessions[availability.providerID] {
+            original = try? await adapter.item(session: session, id: availability.providerItemID)
+        } else if let iptvService {
+            original = await iptvService.vodItem(id: availability.providerItemID)
+        } else { original = nil }
+        if let original {
+            let fallback = mediaItem(item, availability: availability)
+            return MediaItem(id: item.id, title: fallback.title, subtitle: fallback.subtitle,
+                             kind: fallback.kind, imageURL: original.imageURL,
+                             backdropURL: original.backdropURL, thumbURL: original.thumbURL,
+                             logoURL: original.logoURL, accent: original.accent,
+                             overview: fallback.overview, year: fallback.year, genres: fallback.genres,
+                             runtimeMinutes: fallback.runtimeMinutes, rating: fallback.rating,
+                             isPlayed: fallback.isPlayed, resumePositionTicks: fallback.resumePositionTicks,
+                             seasonNumber: fallback.seasonNumber, episodeNumber: fallback.episodeNumber,
+                             tmdbID: fallback.tmdbID, tvdbID: fallback.tvdbID, imdbID: fallback.imdbID)
+        }
+        return mediaItem(item, availability: availability)
+    }
+
     func displayAvailability(for item: UnifiedLibraryItem) -> UnifiedAvailability? {
         item.availability.first(where: { ($0.progress?.positionSeconds ?? 0) > 0 && $0.progress?.isPlayed != true })
             ?? item.availability.first
@@ -310,7 +339,11 @@ final class UnifiedLibraryRuntime {
 
     private func refreshIfNeeded(providerID: UnifiedProviderID) async {
         for kind in [UnifiedMediaKind.movie, .series] where !(await index.hasIndex(providerID: providerID, kind: kind)) {
-            do { _ = try await index.refresh(providerID: providerID, kind: kind) }
+            do {
+                if let result = try await index.refresh(providerID: providerID, kind: kind), result.importedRecords > 0 {
+                    catalogGeneration &+= 1
+                }
+            }
             catch { preparationError = "Some connected catalogs could not be indexed." }
         }
     }

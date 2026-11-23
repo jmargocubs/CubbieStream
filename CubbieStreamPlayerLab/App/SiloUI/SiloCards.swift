@@ -210,6 +210,7 @@ struct SiloFeedRow: View {
     let items: [MediaItem]
     let usesStills: Bool
     let loader: SiloArtworkLoader
+    var loaderForItem: ((MediaItem) -> SiloArtworkLoader)? = nil
     var showsProgress = false
     var hasMore = false
     var onLoadMore: (() -> Void)? = nil
@@ -223,12 +224,13 @@ struct SiloFeedRow: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: HomeFeedMetrics.cardSpacing) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        let itemLoader = loaderForItem?(item) ?? loader
                         Group {
                             if usesStills {
-                                SiloHomeStillCard(item: item, loader: loader, onTap: { onSelect(item) },
+                                SiloHomeStillCard(item: item, loader: itemLoader, onTap: { onSelect(item) },
                                                   onPlay: onPlay.map { play in { play(item) } })
                             } else {
-                                SiloHomePosterCard(item: item, loader: loader, showsProgress: showsProgress) {
+                                SiloHomePosterCard(item: item, loader: itemLoader, showsProgress: showsProgress) {
                                     onSelect(item)
                                 }
                             }

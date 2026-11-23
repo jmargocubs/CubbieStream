@@ -8,6 +8,7 @@ struct UnifiedHomeShelf: View {
     let onBrowse: () -> Void
     @State private var data = UnifiedHomeData()
     @State private var selected: UnifiedLibraryItem?
+    @State private var artworkItems: [String: MediaItem] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -18,7 +19,8 @@ struct UnifiedHomeShelf: View {
                     .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
             }
             if data.movies.isEmpty && data.series.isEmpty && data.continueWatching.isEmpty && data.nextUp.isEmpty {
-                Text(runtime.isPreparing ? "Preparing connected catalogs…" : "Connect or import a source to see your library.")
+                Text(runtime.isPreparing ? "Preparing connected catalogs…" :
+                     (runtime.preparationError ?? "Connect or import a source to see your library."))
                     .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
                     .padding(.horizontal, SiloMetrics.padding)
             } else {
@@ -30,14 +32,27 @@ struct UnifiedHomeShelf: View {
         }
         .task(id: "\(runtime.providers.map { $0.id.rawValue }.joined(separator: "|"))|\(runtime.catalogGeneration)") {
             data = await runtime.homeData()
+            artworkItems = [:]
+            // Home and Movies/TV use the same source identities. Resolve only bounded shelf
+            // artwork after the indexed data is visible; each result updates its card in place.
+            for item in (data.continueWatching + data.nextUp + data.movies + data.series).prefix(100) {
+                guard !Task.isCancelled else { return }
+                artworkItems[item.id] = await runtime.displayMediaItem(item)
+            }
         }
         .sheet(item: $selected) { item in UnifiedMediaDetailView(item: item, runtime: runtime, artworkService: artworkService) }
     }
 
     @ViewBuilder private func row(_ title: String, items: [UnifiedLibraryItem], stills: Bool, progress: Bool) -> some View {
         if !items.isEmpty {
-            let cards = items.map { runtime.mediaItem($0, availability: runtime.displayAvailability(for: $0)) }
+            let cards = items.map { artworkItems[$0.id] ?? runtime.mediaItem($0, availability: runtime.displayAvailability(for: $0)) }
             SiloFeedRow(title: title, items: cards, usesStills: stills, loader: .library(artworkService),
+                        loaderForItem: { card in
+                            guard let source = items.first(where: { $0.id == card.id }),
+                                  runtime.displayAvailability(for: source)?.providerID.rawValue.hasPrefix("xtream:") == true
+                            else { return .library(artworkService) }
+                            return .publicURL
+                        },
                         showsProgress: progress, hasMore: false,
                         onSelect: { card in selected = items.first { $0.id == card.id } })
         }
@@ -102,24 +117,23 @@ struct UnifiedMediaCatalogView: View {
             }
             .padding(.horizontal, SiloMetrics.padding).padding(.vertical, 12)
 
-            if let error {
+            if let error, items.isEmpty {
                 ContentUnavailableView("Catalog unavailable", systemImage: "exclamationmark.triangle",
                                        description: Text(error))
                 Button("Retry") { Task { await load(reset: true) } }.buttonStyle(SiloSecondaryButtonStyle())
-            } else if items.isEmpty && isLoading {
+            } else if items.isEmpty && (isLoading || runtime.isPreparing) {
                 ProgressView().tint(SiloColor.onSurface).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if items.isEmpty {
                 ContentUnavailableView(search.isEmpty ? "No titles indexed" : "No matching titles",
                                        systemImage: kind == .movie ? "film" : "tv",
-                                       description: Text(runtime.isPreparing ? "Preparing connected catalogs…" : "Connect a supported source or refresh its catalog."))
+                                       description: Text(runtime.preparationError ?? "Connect a supported source or refresh its catalog."))
             } else {
                 ScrollView {
                     LazyVGrid(columns: SiloPosterGrid.columns(accessibilitySize: dynamicTypeSize.isAccessibilitySize),
                               spacing: SiloPosterGrid.rowSpacing) {
                         ForEach(items) { item in
                             Button { selectedItem = item } label: {
-                                SiloGridPosterCard(item: runtime.mediaItem(item, availability: runtime.displayAvailability(for: item)),
-                                                   loader: .library(artworkService))
+                                UnifiedPosterCard(item: item, runtime: runtime, artworkService: artworkService)
                             }
                             .buttonStyle(.plain)
                             .onAppear { if item.id == items.last?.id, nextOffset != nil { Task { await loadMore() } } }
@@ -139,7 +153,7 @@ struct UnifiedMediaCatalogView: View {
             UnifiedMediaDetailView(item: item, runtime: runtime, artworkService: artworkService)
                 .presentationDetents([.medium, .large])
         }
-        .task(id: "\(submittedSearch)|\(providerFilter?.rawValue ?? "all")|\(runtime.providers.count)") {
+        .task(id: "\(submittedSearch)|\(providerFilter?.rawValue ?? "all")|\(runtime.catalogGeneration)|\(runtime.isPreparing)") {
             await load(reset: true)
         }
         .task(id: search) {
@@ -167,7 +181,7 @@ struct UnifiedMediaCatalogView: View {
             nextOffset = page.nextOffset
         } catch {
             guard generation == loadGeneration else { return }
-            self.error = "Couldn’t read the saved catalog index."
+            self.error = "Couldn’t read the saved catalog index. Refresh this source to retry."
         }
     }
 
@@ -185,6 +199,28 @@ struct UnifiedMediaCatalogView: View {
     }
 }
 
+/// Resolve artwork from the exact source only for visible cards. The index deliberately keeps
+/// credential-bearing artwork URLs off disk, so a synchronous index-to-card conversion cannot
+/// supply images. Lazy grid tasks bound the number of provider detail requests in flight.
+private struct UnifiedPosterCard: View {
+    let item: UnifiedLibraryItem
+    let runtime: UnifiedLibraryRuntime
+    let artworkService: LibraryService
+    @State private var displayItem: MediaItem?
+
+    var body: some View {
+        SiloGridPosterCard(item: displayItem ?? runtime.mediaItem(item, availability: runtime.displayAvailability(for: item)),
+                           loader: loader)
+            .task(id: item.id) { displayItem = await runtime.displayMediaItem(item) }
+    }
+
+    private var loader: SiloArtworkLoader {
+        guard let providerID = runtime.displayAvailability(for: item)?.providerID,
+              providerID.rawValue.hasPrefix("xtream:") else { return .library(artworkService) }
+        return .publicURL
+    }
+}
+
 struct UnifiedMediaDetailView: View {
     let item: UnifiedLibraryItem
     let runtime: UnifiedLibraryRuntime
@@ -196,6 +232,7 @@ struct UnifiedMediaDetailView: View {
     @State private var pendingPlayable: UnifiedLibraryItem?
     @State private var error: String?
     @State private var sourceSettings = UnifiedSourceSettingsModel()
+    @State private var artworkItem: MediaItem?
 
     private var preferences: UnifiedSourcePreferences { sourceSettings.preferences }
 
@@ -203,8 +240,9 @@ struct UnifiedMediaDetailView: View {
         NavigationStack {
             List {
                 Section {
-                    SiloItemArtwork(item: runtime.mediaItem(item, availability: runtime.displayAvailability(for: item)),
-                                    loader: .library(artworkService), style: .hero, targetPixelWidth: 1200)
+                    SiloItemArtwork(item: artworkItem ?? runtime.mediaItem(item, availability: runtime.displayAvailability(for: item)),
+                                    loader: runtime.displayAvailability(for: item)?.providerID.rawValue.hasPrefix("xtream:") == true
+                                        ? .publicURL : .library(artworkService), style: .hero, targetPixelWidth: 1200)
                         .frame(height: 210).clipShape(RoundedRectangle(cornerRadius: 12))
                     Text(item.title).font(.title2.bold())
                     let metadata = [item.year.map(String.init), item.rating.map { String(format: "%.1f", $0) },
@@ -269,6 +307,7 @@ struct UnifiedMediaDetailView: View {
             .scrollContentBackground(.hidden).background(SiloColor.background)
             .navigationTitle("Details").navigationBarTitleDisplayMode(.inline)
             .task(id: item.id) { if item.kind == .series { await loadEpisodes() } }
+            .task(id: item.id) { artworkItem = await runtime.displayMediaItem(item) }
             .confirmationDialog("Choose a source", isPresented: $asksForSource, titleVisibility: .visible) {
                 ForEach(pendingPlayable?.availability ?? []) { availability in
                     Button(runtime.providers.first { $0.id == availability.providerID }?.name ?? "Source") {

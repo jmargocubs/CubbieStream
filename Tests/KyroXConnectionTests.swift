@@ -34,7 +34,8 @@ struct KyroXConnectionTests {
         precondition(!model.hasConnections && model.activeConnection == nil)
         precondition(!model.libraryService.isAuthenticated, "No server is required or assumed at launch")
         precondition(AppTab.live.needsMediaServer == false && AppTab.settings.needsMediaServer == false)
-        precondition(AppTab.home.needsMediaServer && AppTab.discover.needsMediaServer)
+        precondition(!AppTab.home.needsMediaServer && AppTab.discover.needsMediaServer,
+                     "Home remains available for connected IPTV without a media server")
         precondition(!AppTab.movies.needsMediaServer && !AppTab.shows.needsMediaServer,
                      "Movies and TV Shows can browse IPTV VOD without a media server")
         precondition(model.makeConnectService(provider: .plex) == nil, "Planned providers cannot connect")

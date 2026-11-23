@@ -24,6 +24,27 @@ struct SportsHubTests {
         precondition(events[0].channels.map(\.id) == ["one", "two"])
         precondition(events[0].away == "Boston Celtics" && events[0].home == "Los Angeles Lakers")
         precondition(events[0].league == .nba && events[0].isLive(at: now))
+        let plan = SportsWatchPlan(channel: events[0].channels[0], event: events[0], now: now)
+        precondition(plan?.inline == true && plan?.channels.map(\.id) == ["one", "two"],
+                     "event watch must enter the shared inline session with all playable choices")
+        precondition(SportsWatchPlan(channel: channel("unrelated"), event: events[0], now: now) == nil)
+        precondition(SportsWatchPlan(channel: events[0].channels[0], event: events[0],
+                                    now: now.addingTimeInterval(8_000)) == nil,
+                     "a finished guide listing is not live playback evidence")
+
+        let annotated = SportsHubCatalog.events(from: listings + [
+            SportsListing(channel: channel("three"), programs: [program("NBA: Boston Celtics at Los Angeles Lakers (Live)")])
+        ], now: now)
+        precondition(annotated.count == 1 && annotated[0].channels.count == 3,
+                     "broadcast annotations should not split one matchup")
+        let eventChannel = channel("event", name: "NBA: Boston Celtics at Los Angeles Lakers")
+        let genericChannel = channel("generic", name: "NBA Sports")
+        let matched = SportsHubCatalog.events(from: listings + [
+            SportsListing(channel: eventChannel, programs: []),
+            SportsListing(channel: genericChannel, programs: [])
+        ], now: now)
+        precondition(matched.count == 1 && matched[0].channels.map(\.id) == ["one", "two", "event"],
+                     "an exact event channel joins; a generic broadcaster does not")
 
         let otherAccount = SportsHubCatalog.events(from: listings + [
             SportsListing(channel: channel("three", provider: secondProvider), programs: [game])
@@ -38,6 +59,10 @@ struct SportsHubTests {
         precondition(college?.league == .collegeFootball && college?.away == "Sam Houston")
         precondition(SportsHubCatalog.parse("College Football: Iowa vs Northwestern (Replay)",
                                              channel: channel("college")) == nil)
+        precondition(SportsHubCatalog.parse("ATP: Sinner vs Alcaraz", channel: channel("atp", name: "Tennis HD"))?.league == .atp)
+        precondition(SportsHubCatalog.parse("WTA: Swiatek vs Gauff", channel: channel("wta", name: "Tennis HD"))?.league == .wta)
+        precondition(SportsHubCatalog.parse("Tennis: Sinner vs Alcaraz", channel: channel("generic", name: "Tennis HD")) == nil,
+                     "generic tennis cannot be assigned to an ATP or WTA league")
 
         let store = SportsHubStore()
         store.update(providerID: firstProvider, listings: listings, now: now)
@@ -46,6 +71,12 @@ struct SportsHubTests {
                      listings: [SportsListing(channel: channel("one"), programs: [])], now: now)
         precondition(store.events.count == 1 && store.isShowingCachedGuide,
                      "transient empty guide should retain an explicitly labelled snapshot")
+        store.update(providerID: firstProvider,
+                     listings: [SportsListing(channel: channel("one"), programs: [])],
+                     now: now.addingTimeInterval(3_601))
+        precondition(store.events.isEmpty && !store.isShowingCachedGuide,
+                     "stale guide fallback must expire")
+        store.update(providerID: firstProvider, listings: listings, now: now)
         store.selectedLeague = .nfl
         precondition(store.visibleEvents.isEmpty)
         store.update(providerID: secondProvider,

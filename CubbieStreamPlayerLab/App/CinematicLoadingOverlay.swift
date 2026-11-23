@@ -23,10 +23,9 @@ struct CinematicLoadingOverlay: View {
     var service: LibraryService?
 
     @State private var backdrop: UIImage?
-    @State private var logo: UIImage?
     @State private var isSlow = false
     @State private var backdropSettled = false
-    @State private var logoSettled = false
+    @State private var artworkPaths: TMDBArtworkPaths?
     @State private var deadlinePassed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -36,14 +35,7 @@ struct CinematicLoadingOverlay: View {
         self.service = service
     }
 
-    private var backdropKey: ArtworkRequestKey? {
-        ArtworkDecoding.requestKey(at: item.flatMap(ArtworkPriority.fullscreenBackdropURL),
-                                   service: service, targetPixelWidth: 1200)
-    }
-
-    private var logoKey: ArtworkRequestKey? {
-        ArtworkDecoding.requestKey(at: item?.logoURL, service: service, targetPixelWidth: 600)
-    }
+    private var backdropURL: URL? { TMDBImage.url(path: artworkPaths?.backdropPath, size: .backdrop) }
 
     var body: some View {
         Group {
@@ -67,21 +59,16 @@ struct CinematicLoadingOverlay: View {
         }
         // Artwork never gates playback: these run beside the engine and only
         // paint when a decoded image arrives. A decoded-cache hit shows at once.
-        .task(id: style == .splash ? backdropKey : nil) {
-            guard style == .splash, let key = backdropKey else { return }
-            if let cached = ArtworkDecoding.cachedImage(for: key) { backdrop = cached; backdropSettled = true; return }
-            let image = await ArtworkDecoding.image(for: key, service: service!)
+        .task(id: style == .splash ? "\(item?.kind.rawValue ?? ""):" + String(item?.tmdbID ?? 0) : nil) {
+            guard style == .splash, let item, let id = item.tmdbID else { return }
+            let kind: TrendingKind = item.kind == .movie ? .movie : .tv
+            artworkPaths = await TMDBArtworkCatalog.shared.paths(kind: kind, id: id)
+            guard let url = backdropURL else { backdropSettled = true; return }
+            if let cached = TMDBImageLoader.shared.cached(url, maxPixel: TMDBImage.Size.backdrop.maxPixel) { backdrop = cached; backdropSettled = true; return }
+            let image = await TMDBImageLoader.shared.image(for: url, maxPixel: TMDBImage.Size.backdrop.maxPixel)
             guard !Task.isCancelled else { return }
             backdrop = image
             backdropSettled = true
-        }
-        .task(id: style == .splash ? logoKey : nil) {
-            guard style == .splash, let key = logoKey else { return }
-            if let cached = ArtworkDecoding.cachedImage(for: key) { logo = cached; logoSettled = true; return }
-            let image = await ArtworkDecoding.image(for: key, service: service!)
-            guard !Task.isCancelled else { return }
-            logo = image
-            logoSettled = true
         }
     }
 
@@ -89,11 +76,12 @@ struct CinematicLoadingOverlay: View {
     /// short deadline), so the backdrop never appears alone first. Images already
     /// in the decoded cache count as settled on the first frame.
     private var composed: Bool {
-        let cachedBackdrop = backdrop != nil || ArtworkDecoding.cachedImage(for: backdropKey) != nil
-        let cachedLogo = logo != nil || ArtworkDecoding.cachedImage(for: logoKey) != nil
+        let cachedBackdrop = backdrop != nil || backdropURL.map {
+            TMDBImageLoader.shared.cached($0, maxPixel: TMDBImage.Size.backdrop.maxPixel) != nil
+        } == true
         return PlaybackLoadingPolicy.isSplashComposed(
-            hasBackdropRequest: backdropKey != nil, backdropSettled: backdropSettled || cachedBackdrop,
-            hasLogoRequest: logoKey != nil, logoSettled: logoSettled || cachedLogo,
+            hasBackdropRequest: item?.tmdbID != nil, backdropSettled: backdropSettled || cachedBackdrop,
+            hasLogoRequest: false, logoSettled: true,
             deadlinePassed: deadlinePassed)
     }
 
@@ -105,8 +93,10 @@ struct CinematicLoadingOverlay: View {
     }
 
     private var splash: some View {
-        let shownBackdrop = composed ? (backdrop ?? ArtworkDecoding.cachedImage(for: backdropKey)) : nil
-        let shownLogo = composed ? (logo ?? ArtworkDecoding.cachedImage(for: logoKey)) : nil
+        let shownBackdrop = composed ? (backdrop ?? backdropURL.flatMap {
+            TMDBImageLoader.shared.cached($0, maxPixel: TMDBImage.Size.backdrop.maxPixel)
+        }) : nil
+        let shownLogo: UIImage? = nil
         let hasArtwork = shownBackdrop != nil || shownLogo != nil
         return ZStack {
             Color.black

@@ -34,6 +34,23 @@ struct PlayerDiagnostics: Equatable {
     var isBuffering = false
     var stallCount = 0
     var lastError: String?
+    var streamPhase: StreamPlaybackDiagnosticPhase = .normal
+}
+
+enum StreamPlaybackDiagnosticPhase: Equatable {
+    case normal
+    case rebuffering
+    case stalledReconnecting
+    case stalledReconnectExhausted
+
+    var label: String {
+        switch self {
+        case .normal: "Normal"
+        case .rebuffering: "Rebuffering"
+        case .stalledReconnecting: "Stalled · reconnecting"
+        case .stalledReconnectExhausted: "Stalled · reconnect exhausted"
+        }
+    }
 }
 
 @MainActor

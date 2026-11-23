@@ -53,3 +53,35 @@
 - Ask the user only for: genuinely ambiguous product decisions, unexpected significant paid usage, destructive changes, production infrastructure changes, authentication requiring user interaction, or actions outside the mission's scope.
 - Never bypass T3's actual permission or security controls; if the platform requires approval, request it normally.
 - Preserve all existing playback, IPTV, and production safety instructions, the two-concurrent-children limit, no recursive delegation, explicit workspace paths, no overlapping edits, and parent-owned final integration and verification.
+- Stop-command gate: When the user instructs you to stop tests, builds, or retries, launch no further such command. Preserve current work and report status using existing results only; a new build or test requires fresh explicit authorization.
+
+# iPhone IPA Build & Delivery Policy
+
+1. Default delivery: Whenever an agent builds a Kyro IPA, the expected deliverable is the actual `.ipa` file attached natively to the current T3 chat conversation, accessible from T3 on the user's iPhone for installation through Feather.
+2. Never substitute a filesystem link: A Markdown link to `/Users/.../Downloads/CubbieStream.ipa`, a `file://` URL, or a plain local path is NOT a valid iPhone delivery method.
+3. Reuse the established workflow: Before building, inspect the existing project's documented artifact-delivery workflow and available T3 attachment capabilities. Reuse the known working method rather than inventing another delivery system.
+4. No unnecessary rebuilds: If an IPA has already been successfully built and validated, reuse that exact artifact when fixing attachment or delivery problems. Do not rebuild solely to attach it.
+5. Validate before delivery: Verify the Release configuration, physical iPhoneOS arm64 target, correct app identity, IPA archive integrity, bundled frameworks, and unsigned status for Feather.
+6. Safe replacement: Replace `/Users/paolazanetti/Downloads/CubbieStream.ipa` only after the new IPA passes validation. Never overwrite a valid previous IPA with a failed build.
+7. Honest attachment reporting: Explicitly report whether a native chat attachment was actually created and accessible. Never claim successful delivery merely because an IPA exists on the Mac.
+8. Attachment failure: If native attachment is unavailable, investigate the supported T3 delivery mechanism with bounded, read-only checks. Report the precise blocker and shortest supported next step. Do not invent attachment APIs, alter T3 internals, or create unapproved hosting services.
+9. Preserve development state: IPA delivery tasks must not create Git worktrees, discard uncommitted changes, commit, push, or modify production Silo/VPS services without explicit approval.
+10. Efficiency: Prefer the cheapest capable model, reuse existing validated artifacts, avoid redundant builds, and stop once delivery is verified or a genuine blocker is established.
+11. Completion gate: A Release IPA task is not complete until the native T3 attachment workflow succeeds and the uploaded file's size and SHA-256 match the built IPA. A local Downloads path is never completed delivery; if attachment fails, report the blocker explicitly instead of claiming completion.
+
+## Known working T3 attachment workflow
+
+- `t3_attachment_prepare_upload` (`type: "file"`, name, MIME type, exact `sizeBytes`) returns an `attachmentId` and a `relativeUrl`.
+- POST the exact bytes to that `relativeUrl` on the local T3 HTTP origin (`http://127.0.0.1:3773`; confirm the listening port if it changed). A `204` confirms the upload.
+- `t3_thread_send_attachments` with the returned `attachmentId` plus matching name/MIME/size creates the native chat attachment. Verify the stored copy's size and SHA-256 against the built IPA.
+- The upload URL is single-use and expires; prepare a fresh upload per delivery attempt.
+
+## Required final build report
+
+Every IPA build must report:
+
+- Build configuration and result
+- IPA location and file size
+- Validation result
+- Native T3 attachment: Delivered / Not available / Failed
+- Any remaining installation or device-testing limitations

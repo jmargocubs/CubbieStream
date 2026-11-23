@@ -7,7 +7,33 @@ enum TrendingKind: String, Codable, Hashable {
     /// The library kind whose catalog may contain this title. Movies and series are never
     /// matched against each other, even when their TMDB numbers coincide.
     var libraryKind: MediaKind { self == .movie ? .movie : .series }
-    var heading: String { self == .movie ? "Top 15 Trending Movies" : "Top 15 Trending Series" }
+    var heading: String { self == .movie ? "Top 15 Trending Movies" : "Top 15 Trending TV Shows" }
+}
+
+enum TMDBSearchFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case movies = "Movies"
+    case tvShows = "TV Shows"
+
+    var id: String { rawValue }
+}
+
+enum VerifiedTMDBIdentity {
+    static func resolve(title: String, year: Int?, kind: TrendingKind,
+                       candidates: [TrendingTitle]) -> Int? {
+        guard let year, year > 1800 else { return nil }
+        let expected = normalize(title)
+        guard !expected.isEmpty else { return nil }
+        let matches = candidates.filter {
+            $0.kind == kind && $0.year == year && normalize($0.title) == expected
+        }
+        return matches.count == 1 ? matches[0].tmdbID : nil
+    }
+
+    private static func normalize(_ value: String) -> String {
+        value.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+    }
 }
 
 /// A title in a trending row. It is TMDB's identity and metadata only: it carries no server
@@ -22,6 +48,8 @@ struct TrendingTitle: Identifiable, Hashable, Codable {
     let overview: String?
     let posterPath: String?
     let backdropPath: String?
+    /// TMDB genre IDs in TMDB's order. Optional so lists cached before genres were kept still decode.
+    var genreIDs: [Int]? = nil
 
     var id: String { "tmdb-\(kind.rawValue)-\(tmdbID)" }
     var isValid: Bool { tmdbID > 0 && !title.isEmpty }
@@ -36,17 +64,67 @@ struct TrendingTitle: Identifiable, Hashable, Codable {
     }
 }
 
+enum MovieRecommendationOrder {
+    /// Preserve TMDB priority while dropping the current title and duplicate identities.
+    static func candidates(currentTMDBID: Int, franchise: [TrendingTitle],
+                           recommendations: [TrendingTitle], similar: [TrendingTitle]) -> [TrendingTitle] {
+        var seen = Set<Int>()
+        let franchiseTail: [TrendingTitle]
+        if let current = franchise.firstIndex(where: { $0.tmdbID == currentTMDBID }) {
+            franchiseTail = Array(franchise.dropFirst(current + 1))
+        } else {
+            franchiseTail = franchise
+        }
+        return (franchiseTail + recommendations + similar).filter {
+            $0.kind == .movie && $0.tmdbID != currentTMDBID && seen.insert($0.tmdbID).inserted
+        }
+    }
+}
+
+enum RelatedTitleOrder {
+    static func kind(for mediaKind: MediaKind) -> TrendingKind? {
+        switch mediaKind {
+        case .movie: .movie
+        case .series: .tv
+        case .episode, .live: nil
+        }
+    }
+
+    /// Related rows retain TMDB's recommendation order, then broaden to similar results. Movie
+    /// collections take priority and start after the current film. Identity is always exact.
+    static func candidates(kind: TrendingKind, currentTMDBID: Int,
+                           franchise: [TrendingTitle] = [],
+                           recommendations: [TrendingTitle],
+                           similar: [TrendingTitle]) -> [TrendingTitle] {
+        var seen = Set<Int>()
+        let collectionTail: [TrendingTitle]
+        if let current = franchise.firstIndex(where: { $0.kind == .movie && $0.tmdbID == currentTMDBID }) {
+            collectionTail = Array(franchise.dropFirst(current + 1))
+        } else {
+            collectionTail = franchise
+        }
+        return (collectionTail + recommendations + similar).filter {
+            $0.kind == kind && $0.tmdbID > 0 && $0.tmdbID != currentTMDBID
+                && seen.insert($0.tmdbID).inserted
+        }
+    }
+}
+
 /// What Home can open. Library rows carry a real server item; trending rows carry TMDB identity.
 enum HomeSelection: Hashable {
     case library(MediaItem)
     /// A trending series confirmed on one exact server/account session.
     case confirmedSeries(MediaItem, scope: String)
     case trending(TrendingTitle)
+    /// The full vertical list behind one Home ranking row. It carries only the kind; the titles
+    /// come from the lists Home already loaded, so opening it never refetches.
+    case ranking(TrendingKind)
 
     var isValid: Bool {
         switch self {
         case .library(let item), .confirmedSeries(let item, _): !item.id.isEmpty && !item.title.isEmpty
         case .trending(let title): title.isValid
+        case .ranking: true
         }
     }
 }
@@ -59,11 +137,65 @@ enum HomeNavigation {
         return new.isValid ? new : nil
     }
 
+    /// Opens `new` only from the screen that offered it: Home's root (`base` empty) or a ranking
+    /// list (`base == [.ranking]`). Anything already pushed above that screen means a tap is
+    /// already being handled, so a second one is ignored.
+    static func select(_ new: HomeSelection, on path: [HomeSelection], base: [HomeSelection]) -> HomeSelection? {
+        guard path == base, base.count <= 1, base.allSatisfy(\.isRanking) else { return nil }
+        if case .ranking = new, !base.isEmpty { return nil }
+        return select(new, current: nil)
+    }
+
+    /// A confirmed series may be pushed above its trending details only while those details are
+    /// on top and were opened directly from Home or from one ranking list.
+    static func canPushConfirmedSeries(for title: TrendingTitle, on path: [HomeSelection]) -> Bool {
+        guard path.last == .trending(title) else { return false }
+        let base = path.dropLast()
+        return base.isEmpty || (base.count == 1 && base.first?.isRanking == true)
+    }
+
     static func confirmedSeries(for title: TrendingTitle, availability: TrendingAvailability,
                                 currentScope: String) -> HomeSelection? {
         guard case .library(let item) = TrendingPresentation.resolve(
             kind: title.kind, availability: availability, currentScope: currentScope) else { return nil }
         return .confirmedSeries(item, scope: currentScope)
+    }
+}
+
+extension HomeSelection {
+    var isRanking: Bool { if case .ranking = self { true } else { false } }
+
+    /// A real item on the active server, opened straight into its library detail.
+    var isLibraryBacked: Bool {
+        switch self {
+        case .library, .confirmedSeries: true
+        case .trending, .ranking: false
+        }
+    }
+}
+
+extension HomeNavigation {
+    /// Home's root opens library titles only. TMDB titles and rankings belong to Discover, so Home
+    /// never needs an availability check before opening something.
+    static func selectFromHome(_ new: HomeSelection, on path: [HomeSelection]) -> HomeSelection? {
+        guard new.isLibraryBacked else { return nil }
+        return select(new, on: path, base: [])
+    }
+}
+
+/// Opening from Discover's root (`base` empty) or one of its ranked lists. A trending series
+/// already confirmed on the current session opens its library screen directly; everything else
+/// opens TMDB details, which check availability themselves once on screen.
+enum DiscoverNavigation {
+    static func select(_ new: HomeSelection, on path: [HomeSelection], base: [HomeSelection],
+                       known: TrendingAvailability?, currentScope: String) -> HomeSelection? {
+        var destination = new
+        if case .trending(let title) = new, let known,
+           let library = HomeNavigation.confirmedSeries(for: title, availability: known,
+                                                        currentScope: currentScope) {
+            destination = library
+        }
+        return HomeNavigation.select(destination, on: path, base: base)
     }
 }
 
@@ -83,6 +215,19 @@ enum TrendingAvailability: Equatable {
 struct ConfirmedLibraryTitle: Equatable {
     let item: MediaItem
     let scope: String
+}
+
+enum MovieRecommendationFailure: String {
+    case noCandidates
+    case libraryUnavailable
+    case incompleteLibraryIndex
+    case noExactAvailableMatch
+    case sessionChanged
+}
+
+enum MovieRecommendationResolution {
+    case available(tmdbID: Int, title: ConfirmedLibraryTitle)
+    case unavailable(MovieRecommendationFailure)
 }
 
 /// What a trending details screen shows for the availability it currently holds.

@@ -38,7 +38,7 @@ struct MediaServerProviderIDPage {
 /// These are operations the current Silo integration actually implements.
 enum MediaServerOperation: Hashable {
     case passwordAuthentication, savedSession, libraries, pagination, metadata
-    case artwork, playbackSources, playbackProgressReporting, favorites, resumePositions, nextUp, providerIDs
+    case artwork, playbackSources, playbackProgressReporting, favorites, resumePositions, nextUp, providerIDs, mediaSegments
 }
 
 enum MediaServerError: LocalizedError {
@@ -55,7 +55,11 @@ enum MediaServerError: LocalizedError {
 
 /// LibraryService owns presentation state, caching, and request scheduling.
 /// An adapter owns server protocol details and returns Kyro's existing models.
-protocol MediaServerAdapter: Sendable {
+protocol MediaSegmentProvider: Sendable {
+    func mediaSegments(session: MediaServerSession, itemID: String) async throws -> [MediaSegment]
+}
+
+protocol MediaServerAdapter: MediaSegmentProvider, Sendable {
     var provider: MediaServerProvider { get }
     var operations: Set<MediaServerOperation> { get }
 
@@ -78,6 +82,25 @@ protocol MediaServerAdapter: Sendable {
     func item(session: MediaServerSession, id: String) async throws -> MediaItem
     func providerIDPage(session: MediaServerSession, kind: MediaKind,
                         startIndex: Int, limit: Int) async throws -> MediaServerProviderIDPage
+    func exactProviderIDPage(session: MediaServerSession, kind: MediaKind,
+                             tmdbID: Int) async throws -> MediaServerProviderIDPage
+    func candidateProviderIDPage(session: MediaServerSession, kind: MediaKind,
+                                 searchTerm: String, limit: Int) async throws -> MediaServerPage
     func artworkData(session: MediaServerSession, at url: URL) async throws -> Data
     func playbackSource(session: MediaServerSession, itemID: String) async throws -> PlaybackSource
+}
+
+extension MediaSegmentProvider {
+    func mediaSegments(session: MediaServerSession, itemID: String) async throws -> [MediaSegment] { [] }
+}
+
+extension MediaServerAdapter {
+    func exactProviderIDPage(session: MediaServerSession, kind: MediaKind,
+                             tmdbID: Int) async throws -> MediaServerProviderIDPage {
+        throw MediaServerError.unsupportedOperation
+    }
+    func candidateProviderIDPage(session: MediaServerSession, kind: MediaKind,
+                                 searchTerm: String, limit: Int) async throws -> MediaServerPage {
+        throw MediaServerError.unsupportedOperation
+    }
 }

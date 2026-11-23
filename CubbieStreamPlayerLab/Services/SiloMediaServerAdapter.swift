@@ -10,7 +10,7 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
     var operations: Set<MediaServerOperation> {
         [.passwordAuthentication, .savedSession, .libraries, .pagination, .metadata,
          .artwork, .playbackSources, .playbackProgressReporting, .favorites,
-         .resumePositions, .nextUp, .providerIDs]
+         .resumePositions, .nextUp, .providerIDs, .mediaSegments]
     }
 
     func authenticate(serverURL: URL, username: String, password: String) async throws -> MediaServerSession {
@@ -123,6 +123,24 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
                                          totalCount: page.totalCount)
     }
 
+    func exactProviderIDPage(session: MediaServerSession, kind: MediaKind,
+                             tmdbID: Int) async throws -> MediaServerProviderIDPage {
+        let type: String
+        switch kind { case .movie: type = "Movie"; case .series: type = "Series"; default: throw MediaServerError.unsupportedOperation }
+        let page = try await client(for: session).exactProviderIDPage(userID: session.userID, type: type, tmdbID: tmdbID)
+        return MediaServerProviderIDPage(items: page.items.map { MediaServerProviderIDRecord(itemID: $0.id, ids: $0.providerIds) }, totalCount: page.totalCount)
+    }
+
+    func candidateProviderIDPage(session: MediaServerSession, kind: MediaKind,
+                                 searchTerm: String, limit: Int) async throws -> MediaServerPage {
+        let type: String
+        switch kind { case .movie: type = "Movie"; case .series: type = "Series"; default: throw MediaServerError.unsupportedOperation }
+        let client = client(for: session)
+        let page = try await client.candidateProviderIDPage(userID: session.userID, type: type,
+                                                             searchTerm: searchTerm, limit: limit)
+        return map(page, client: client)
+    }
+
     func artworkData(session: MediaServerSession, at url: URL) async throws -> Data {
         try await client(for: session).artworkData(url: url)
     }
@@ -131,6 +149,13 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
         let client = client(for: session)
         return try SiloPlaybackSourceSelector.select(from: await client.playbackInfo(itemID: itemID, userID: session.userID),
                                                       client: client, itemID: itemID)
+    }
+
+    func mediaSegments(session: MediaServerSession, itemID: String) async throws -> [MediaSegment] {
+        try await client(for: session).mediaSegments(itemID: itemID).compactMap { dto in
+            guard dto.belongs(to: itemID) else { return nil }
+            return dto.mediaSegment
+        }
     }
 
     private func client(for session: MediaServerSession) -> JellyfinAPIClient {
@@ -171,7 +196,31 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
                          resumePositionTicks: item.userData?.playbackPositionTicks ?? 0,
                          seriesName: item.seriesName, seriesID: item.seriesID,
                          seasonNumber: item.parentIndexNumber, episodeNumber: item.indexNumber,
-                         unplayedItemCount: item.userData?.unplayedItemCount, cast: Array(cast))
+                         unplayedItemCount: item.userData?.unplayedItemCount, cast: Array(cast),
+                         tmdbID: Self.verifiedTMDBID(item.providerIds),
+                         tvdbID: Self.verifiedTVDBID(item.providerIds),
+                         imdbID: Self.verifiedIMDbID(item.providerIds))
+    }
+
+    static func verifiedTMDBID(_ providerIDs: [String: String]?) -> Int? {
+        verifiedInteger(providerIDs, key: "Tmdb")
+    }
+
+    static func verifiedTVDBID(_ providerIDs: [String: String]?) -> Int? {
+        verifiedInteger(providerIDs, key: "Tvdb")
+    }
+
+    static func verifiedIMDbID(_ providerIDs: [String: String]?) -> String? {
+        guard let pair = providerIDs?.first(where: { $0.key.caseInsensitiveCompare("Imdb") == .orderedSame }) else { return nil }
+        let value = pair.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.range(of: #"^tt[0-9]{5,10}$"#, options: .regularExpression) != nil else { return nil }
+        return value
+    }
+
+    private static func verifiedInteger(_ providerIDs: [String: String]?, key: String) -> Int? {
+        guard let pair = providerIDs?.first(where: { $0.key.caseInsensitiveCompare(key) == .orderedSame }),
+              let value = Int(pair.value), value > 0 else { return nil }
+        return value
     }
 }
 

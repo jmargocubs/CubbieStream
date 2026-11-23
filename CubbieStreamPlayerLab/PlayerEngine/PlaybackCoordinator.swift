@@ -73,6 +73,7 @@ final class PlaybackCoordinator {
         currentLiveChannel = nil
         liveChannels = []
         startSession(source: source, itemID: itemID, title: title, item: item, presentation: .fullscreen)
+        PlaybackStartupTrace.event("coordinator_start_requested")
     }
 
     func startLive(channel: IPTVChannel, channels: [IPTVChannel], inline: Bool = true) {

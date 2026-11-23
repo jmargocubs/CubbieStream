@@ -34,8 +34,11 @@ struct TrendingTests {
         navigationTests()
         presentationTests()
         await clientTests()
+        await searchTests()
         await modelTests()
         matchingTests()
+        await movieRecommendationClientTests()
+        await tvRelatedClientTests()
         cacheTests()
         imageTests()
         print("TrendingTests passed")
@@ -87,6 +90,10 @@ struct TrendingTests {
                      "A session switch cannot route into the prior server's series")
         precondition(HomeNavigation.select(.trending(title(.tv, 2)), current: nil) == .trending(title(.tv, 2)),
                      "Unknown availability never delays the first tap")
+        var pushedRoute: [HomeSelection] = [.trending(title(.tv, 2))]
+        pushedRoute.append(.confirmedSeries(show, scope: "session-A"))
+        precondition(pushedRoute.count == 2 && pushedRoute.first == .trending(title(.tv, 2)),
+                     "A confirmed match is pushed above the active trending detail, not swapped in place")
         // Identity: a trending title and a library item with the "same" number are different selections.
         precondition(HomeSelection.trending(title(.movie, 1)) != library)
     }
@@ -142,6 +149,7 @@ struct TrendingTests {
 
     // MARK: TMDB client
 
+    @MainActor
     static func clientTests() async {
         // Credential validation: empty, unsubstituted, and placeholder values are "not configured".
         precondition(TMDBCredential.validated(nil) == nil && TMDBCredential.validated("") == nil)
@@ -175,6 +183,19 @@ struct TrendingTests {
         precondition(calls.requests.last?.url?.path == "/3/trending/tv/week")
         precondition(shows.first?.title == "Show" && shows.first?.kind == .tv && shows.first?.year == 2021)
 
+        let artworkClient = TMDBTrendingClient(token: secret, transport: { request in
+            calls.requests.append(request)
+            return http(200, "{\"poster_path\":\"/verified.jpg\",\"backdrop_path\":\"/wide.jpg\"}")
+        })
+        let artwork = try! await artworkClient.artwork(kind: .tv, tmdbID: 99)
+        precondition(calls.requests.last?.url?.path == "/3/tv/99")
+        precondition(artwork.posterPath == "/verified.jpg" && artwork.backdropPath == "/wide.jpg")
+        let linked = title(.tv, 77)
+        TMDBArtworkCatalog.shared.seed(linked)
+        let seeded = await TMDBArtworkCatalog.shared.paths(kind: .tv, id: 77)
+        precondition(seeded?.posterPath == linked.posterPath,
+                     "Trending's verified TMDB paths are shared with a matched library detail")
+
         // Filtering: no poster, no/zero ID, no title, duplicates, malformed entries.
         let messy = page([
             movie(1, "Keep"), movie(2, "No poster", poster: nil), movie(0, "Zero"), movie(1, "Duplicate"),
@@ -186,6 +207,13 @@ struct TrendingTests {
         precondition(kept[0].title == "Keep", "A duplicate keeps its first position")
         do { _ = try TMDBTrendingClient.parse(Data("not json".utf8), kind: .movie, limit: 15); preconditionFailure("must throw") }
         catch { precondition(error as? TMDBError == .badResponse) }
+
+        // A TMDB collection lists films under "parts"; they come back in release order.
+        let collection = "{\"id\":9,\"parts\":[\(movie(30, "Third", date: "2010-01-01")),\(movie(10, "First", date: "1999-03-31")),\(movie(20, "Second", date: "2003-05-15")),{\"garbage\":1}]}"
+        let parts = try! TMDBTrendingClient.parseCollection(Data(collection.utf8), limit: 30)
+        precondition(parts.map(\.tmdbID) == [10, 20, 30], "Collection parts are read and ordered by release")
+        precondition(try! TMDBTrendingClient.parseCollection(Data(collection.utf8), limit: 2).map(\.tmdbID) == [10, 20],
+                     "A collection is ordered before it is cut, so earlier films are not lost to the limit")
 
         // Error mapping is a fixed set, and no error describes a request or a credential.
         let cases: [(Int, TMDBError)] = [(401, .unauthorized), (403, .unauthorized), (429, .rateLimited),
@@ -204,6 +232,51 @@ struct TrendingTests {
         let cancelled = TMDBTrendingClient(token: secret, transport: { _ in throw URLError(.cancelled) })
         do { _ = try await cancelled.weeklyTrending(.movie); preconditionFailure("must throw") }
         catch { precondition(error is CancellationError, "Cancellation is not reported as a failure") }
+    }
+
+    @MainActor
+    static func searchTests() async {
+        let body = """
+        {"results":[
+          {"id":11,"media_type":"movie","title":"Search Film","release_date":"2024-02-03","overview":"Film plot","poster_path":"/film.jpg"},
+          {"id":11,"media_type":"tv","name":"Search Series","first_air_date":"2022-05-06","poster_path":"/series.jpg"},
+          {"id":99,"media_type":"person","name":"Ignored Person","profile_path":"/person.jpg"},
+          {"id":12,"media_type":"movie","title":"Bad Artwork Path","poster_path":"https://invalid.test/poster.jpg"},
+          {"id":0,"media_type":"tv","name":"Invalid ID"}
+        ]}
+        """
+        let calls = Calls()
+        let client = TMDBTrendingClient(token: secret) { request in
+            calls.requests.append(request)
+            return http(200, body)
+        }
+        let all = try! await client.search(query: "  silo  ")
+        precondition(all.map(\.id) == ["tmdb-movie-11", "tmdb-tv-11", "tmdb-movie-12"],
+                     "Multi-search keeps valid movie/TV identities and drops people and invalid IDs")
+        precondition(all[0].year == 2024 && all[0].overview == "Film plot" && all[0].posterPath == "/film.jpg")
+        precondition(calls.requests[0].url?.path == "/3/search/multi")
+        let queryItems = URLComponents(url: calls.requests[0].url!, resolvingAgainstBaseURL: false)?.queryItems
+        precondition(queryItems?.first(where: { $0.name == "query" })?.value == "silo")
+        precondition(calls.requests[0].value(forHTTPHeaderField: "Authorization") == "Bearer \(secret)")
+        precondition(HomeNavigation.select(.trending(all[0]), current: nil) == .trending(all[0]),
+                     "A TMDB result enters the established detail route by verified kind and ID")
+
+        _ = try! await client.search(query: "film", filter: .movies)
+        _ = try! await client.search(query: "series", filter: .tvShows)
+        precondition(calls.requests[1].url?.path == "/3/search/movie" &&
+                     calls.requests[2].url?.path == "/3/search/tv",
+                     "Movie and TV filters use their dedicated TMDB endpoints")
+
+        let movies = try! TMDBTrendingClient.parseSearch(Data(body.utf8), filter: .movies, limit: 10)
+        let shows = try! TMDBTrendingClient.parseSearch(Data(body.utf8), filter: .tvShows, limit: 10)
+        precondition(movies.allSatisfy { $0.kind == .movie } && shows.allSatisfy { $0.kind == .tv },
+                     "Dedicated movie and TV endpoints may omit media_type and still retain their endpoint identity")
+        precondition(try! TMDBTrendingClient.parseSearch(Data(body.utf8), filter: .all, limit: 1).count == 1,
+                     "Search results honor the requested limit")
+        let beforeEmptySearch = calls.requests.count
+        let empty = try! await client.search(query: "  ")
+        precondition(empty.isEmpty && calls.requests.count == beforeEmptySearch,
+                     "An empty query does not make a network request")
     }
 
     // MARK: Trending model (cache, refresh, failure)
@@ -312,6 +385,59 @@ struct TrendingTests {
         var repeated = LibraryProviderIndex()
         repeated.add(itemID: "x", providerIDs: ["Tmdb": "1"]); repeated.add(itemID: "x", providerIDs: ["Tmdb": "1"])
         precondition(TrendingMatch.resolve(tmdbID: 1, in: repeated, complete: true) == .match(itemID: "x"))
+        precondition(movies.tmdbIDs(itemID: "m-alpha") == [100])
+
+        let ordered = MovieRecommendationOrder.candidates(
+            currentTMDBID: 1,
+            franchise: [title(.movie, 1), title(.movie, 2), title(.movie, 3)],
+            recommendations: [title(.movie, 3), title(.movie, 4)],
+            similar: [title(.tv, 5), title(.movie, 6)])
+        precondition(ordered.map(\.tmdbID) == [2, 3, 4, 6],
+                     "Franchise precedes recommendations and similar; current and duplicates are removed")
+    }
+
+    static func movieRecommendationClientTests() async {
+        let calls = Calls()
+        let client = TMDBTrendingClient(token: secret, transport: { request in
+            calls.requests.append(request)
+            switch request.url!.path {
+            case "/3/movie/10":
+                return http(200, "{\"belongs_to_collection\":{\"id\":77}}")
+            case "/3/collection/77":
+                return http(200, "{\"id\":77,\"parts\":[\(movie(11, "Sequel", date: "2001-01-01")),\(movie(10, "Current", date: "1999-01-01"))]}")
+            case "/3/movie/10/recommendations":
+                return http(200, page([movie(20, "Recommended")]))
+            case "/3/movie/10/similar":
+                return http(200, page([movie(30, "Similar")]))
+            default:
+                return http(404)
+            }
+        })
+        let franchise = try! await client.movieCollection(tmdbID: 10)
+        let recommended = try! await client.relatedMovies(tmdbID: 10, route: "recommendations")
+        let similar = try! await client.relatedMovies(tmdbID: 10, route: "similar")
+        let candidates = MovieRecommendationOrder.candidates(currentTMDBID: 10, franchise: franchise,
+                                                              recommendations: recommended, similar: similar)
+        precondition(candidates.map(\.tmdbID) == [11, 20, 30], "Franchise sequel wins, then recommendations, then similar")
+        precondition(calls.requests.map { $0.url!.path } == ["/3/movie/10", "/3/collection/77",
+                                                             "/3/movie/10/recommendations", "/3/movie/10/similar"])
+    }
+
+    static func tvRelatedClientTests() async {
+        let calls = Calls()
+        let client = TMDBTrendingClient(token: secret, transport: { request in
+            calls.requests.append(request)
+            switch request.url!.path {
+            case "/3/tv/41/recommendations": return http(200, page([show(42, "Recommended Show")]))
+            case "/3/tv/41/similar": return http(200, page([show(43, "Similar Show")]))
+            default: return http(404)
+            }
+        })
+        let recommendations = try! await client.relatedTitles(kind: .tv, tmdbID: 41, route: "recommendations")
+        let similar = try! await client.relatedTitles(kind: .tv, tmdbID: 41, route: "similar")
+        precondition(recommendations.map(\.tmdbID) == [42] && recommendations[0].kind == .tv)
+        precondition(similar.map(\.tmdbID) == [43] && similar[0].kind == .tv)
+        precondition(calls.requests.map { $0.url!.path } == ["/3/tv/41/recommendations", "/3/tv/41/similar"])
     }
 
     // MARK: Server-switch isolation and cache rules

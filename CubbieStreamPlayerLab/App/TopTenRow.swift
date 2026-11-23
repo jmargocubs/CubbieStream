@@ -34,15 +34,30 @@ struct TopTenRow: View {
     var body: some View {
         if !titles.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(kind.heading)
-                        .font(.title2.bold())
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.8)
-                    Text("This week · Trending on TMDB")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(KyroTheme.textSecondary)
+                // The heading opens the full ranked list; the posters below stay a horizontal row.
+                Button { onSelect(.ranking(kind)) } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(kind.heading)
+                                .font(.title2.bold())
+                                .foregroundStyle(KyroTheme.textPrimary)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.8)
+                            Image(systemName: "chevron.right")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(KyroTheme.textSecondary)
+                        }
+                        Text("This week · Trending on TMDB")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(KyroTheme.textSecondary)
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(kind.heading), this week on TMDB")
+                .accessibilityHint("Shows the full ranked list")
+                .accessibilityAddTraits(.isButton)
                 .padding(.horizontal, 20)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .bottom, spacing: 10) {

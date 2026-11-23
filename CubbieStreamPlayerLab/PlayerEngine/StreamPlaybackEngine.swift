@@ -130,15 +130,13 @@ final class AetherPlaybackEngine: StreamPlaybackEngine {
     }
 
     var decoderInfo: String {
-        switch player.playbackBackend {
-        case .native:
-            return "Hardware (VideoToolbox / AVFoundation)"
+        switch player.videoRoute {
+        case .loopback, .remoteBypass:
+            return "Native (AVPlayer)"
         case .software:
             return "Software (FFmpeg / dav1d)"
-        case .audio:
-            return "Audio Pipeline"
-        case .aether, .none:
-            return "None"
+        case .audio, .none:
+            return ""
         }
     }
 
@@ -160,15 +158,20 @@ final class AetherPlaybackEngine: StreamPlaybackEngine {
         player.$playbackPhase.sink { [weak self] phase in
             guard let self else { return }
             switch phase {
-            case .idle: self.diagnostics.state = .idle
-            case .loading: self.diagnostics.state = .loading
-            case .playing: self.diagnostics.state = .playing
-            case .paused: self.diagnostics.state = .paused
-            case .seeking, .rebuffering: self.diagnostics.state = .loading
-            case .stalled:
+            case .idle: self.diagnostics.state = .idle; self.diagnostics.streamPhase = .normal
+            case .loading: self.diagnostics.state = .loading; self.diagnostics.streamPhase = .normal
+            case .playing: self.diagnostics.state = .playing; self.diagnostics.streamPhase = .normal
+            case .paused: self.diagnostics.state = .paused; self.diagnostics.streamPhase = .normal
+            case .seeking: self.diagnostics.state = .loading; self.diagnostics.streamPhase = .normal
+            case .rebuffering:
                 self.diagnostics.state = .loading
-            case .ended: self.diagnostics.state = .stopped
+                self.diagnostics.streamPhase = .rebuffering
+            case .stalled(let reconnecting):
+                self.diagnostics.state = .loading
+                self.diagnostics.streamPhase = reconnecting ? .stalledReconnecting : .stalledReconnectExhausted
+            case .ended: self.diagnostics.state = .stopped; self.diagnostics.streamPhase = .normal
             case .error:
+                self.diagnostics.streamPhase = .normal
                 let kind = self.player.errorInfo?.kind.rawValue ?? "unknown"
                 let code = self.player.errorInfo?.underlyingCode.map { ", code \($0)" } ?? ""
                 self.diagnostics.lastError = "Playback error (\(kind)\(code))."
@@ -274,7 +277,14 @@ final class NativeStreamPlaybackEngine: StreamPlaybackEngine {
         set { engine.player.rate = newValue }
     }
 
-    var decoderInfo: String { "AVPlayer (Hardware)" }
+    var decoderInfo: String {
+        switch diagnostics.state {
+        case .idle, .failed:
+            return ""
+        case .loading, .ready, .playing, .paused, .stopped:
+            return "Native (AVPlayer)"
+        }
+    }
     var streamBitrate: Int64 { 0 }
     var droppedFrames: Int? { nil }
 

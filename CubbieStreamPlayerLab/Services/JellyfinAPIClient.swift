@@ -72,7 +72,7 @@ struct JellyfinAPIClient {
             .init(name: "Recursive", value: "true"),
             .init(name: "SortBy", value: sortBy),
             .init(name: "SortOrder", value: sortOrder),
-            .init(name: "Fields", value: "DateCreated,Genres,Overview,People"),
+            .init(name: "Fields", value: "DateCreated,Genres,Overview,People,ProviderIds"),
             .init(name: "EnableUserData", value: "true")
         ]
         if let genre { query.append(.init(name: "Genres", value: genre)) }
@@ -102,19 +102,55 @@ struct JellyfinAPIClient {
         return JellyfinItemsPage(items: response.items, totalCount: response.totalRecordCount ?? startIndex + response.items.count)
     }
 
+    /// Exact TMDB provider-ID lookup. Callers validate a known-positive control before using an
+    /// empty response as proof of absence, since proxies may silently ignore unsupported filters.
+    func exactProviderIDPage(userID: String, type: String, tmdbID: Int) async throws -> JellyfinItemsPage {
+        guard tmdbID > 0 else { throw MediaServerError.unsupportedOperation }
+        var components = URLComponents(url: serverURL.appendingPathComponent("Users/\(userID)/Items"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            .init(name: "IncludeItemTypes", value: type), .init(name: "Recursive", value: "true"),
+            .init(name: "StartIndex", value: "0"), .init(name: "Limit", value: "2"),
+            .init(name: "Fields", value: "ProviderIds"), .init(name: "EnableImages", value: "false"),
+            .init(name: "EnableUserData", value: "false"), .init(name: "AnyProviderIdEquals", value: "Tmdb.\(tmdbID)")
+        ]
+        let response: JellyfinItemsResponse = try await request(path: components.url!.absoluteString)
+        return JellyfinItemsPage(items: response.items, totalCount: response.totalRecordCount ?? response.items.count)
+    }
+
+    /// Small title-search page for availability confirmation. Unlike the general search page,
+    /// this asks Silo only for provider IDs and omits images and per-user state.
+    func candidateProviderIDPage(userID: String, type: String, searchTerm: String,
+                                 limit: Int) async throws -> JellyfinItemsPage {
+        var components = URLComponents(url: serverURL.appendingPathComponent("Users/\(userID)/Items"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            .init(name: "IncludeItemTypes", value: type), .init(name: "SearchTerm", value: searchTerm),
+            .init(name: "Recursive", value: "true"), .init(name: "StartIndex", value: "0"),
+            .init(name: "Limit", value: String(limit)), .init(name: "Fields", value: "ProviderIds"),
+            .init(name: "EnableImages", value: "false"), .init(name: "EnableUserData", value: "false")
+        ]
+        let response: JellyfinItemsResponse = try await request(path: components.url!.absoluteString,
+                                                                  timeoutInterval: 2.5)
+        return JellyfinItemsPage(items: response.items, totalCount: response.totalRecordCount ?? response.items.count)
+    }
+
     /// A single item with the detail fields the detail page uses.
     func item(userID: String, itemID: String) async throws -> JellyfinItem {
-        try await request(path: "Users/\(userID)/Items/\(itemID)")
+        try await request(path: "Users/\(userID)/Items/\(itemID)?Fields=DateCreated,Genres,Overview,People,ProviderIds")
+    }
+
+    func mediaSegments(itemID: String) async throws -> [JellyfinMediaSegmentDTO] {
+        let response: JellyfinMediaSegmentsResponse = try await request(path: "MediaSegments/\(itemID)")
+        return response.items
     }
 
     func resumeItems(userID: String, startIndex: Int = 0, limit: Int = 50) async throws -> JellyfinItemsPage {
-        let response: JellyfinItemsResponse = try await request(path: "Users/\(userID)/Items/Resume?IncludeItemTypes=Movie,Episode&StartIndex=\(startIndex)&Limit=\(limit)&Fields=Overview,Genres,People&EnableUserData=true")
+        let response: JellyfinItemsResponse = try await request(path: "Users/\(userID)/Items/Resume?IncludeItemTypes=Movie,Episode&StartIndex=\(startIndex)&Limit=\(limit)&Fields=Overview,Genres,People,ProviderIds&EnableUserData=true")
         return JellyfinItemsPage(items: response.items, totalCount: response.totalRecordCount ?? startIndex + response.items.count)
     }
 
     func nextUpItems(userID: String, seriesID: String? = nil, startIndex: Int = 0, limit: Int = 50) async throws -> JellyfinItemsPage {
         let seriesQuery = seriesID.map { "&SeriesId=\($0)" } ?? ""
-        let response: JellyfinItemsResponse = try await request(path: "Shows/NextUp?UserId=\(userID)\(seriesQuery)&StartIndex=\(startIndex)&Limit=\(limit)&Fields=Overview&EnableUserData=true")
+        let response: JellyfinItemsResponse = try await request(path: "Shows/NextUp?UserId=\(userID)\(seriesQuery)&StartIndex=\(startIndex)&Limit=\(limit)&Fields=Overview,ProviderIds&EnableUserData=true")
         return JellyfinItemsPage(items: response.items, totalCount: response.totalRecordCount ?? startIndex + response.items.count)
     }
 
@@ -311,8 +347,8 @@ struct JellyfinAPIClient {
         return components?.url
     }
 
-    private func request<T: Decodable>(path: String) async throws -> T {
-        let request = try makeRequest(path: path, method: "GET")
+    private func request<T: Decodable>(path: String, timeoutInterval: TimeInterval? = nil) async throws -> T {
+        let request = try makeRequest(path: path, method: "GET", timeoutInterval: timeoutInterval)
         let (data, response) = try await session.data(for: request)
         let endpoint = "GET /\(path.components(separatedBy: "?").first ?? path)"
         guard let http = response as? HTTPURLResponse else { throw JellyfinAPIError.decodingFailed(endpoint: endpoint, details: "Missing HTTP response.") }
@@ -329,11 +365,11 @@ struct JellyfinAPIClient {
         catch { throw JellyfinAPIError.decodingFailed(endpoint: endpoint, details: "Invalid JSON response.") }
     }
 
-    private func makeRequest(path: String, method: String) throws -> URLRequest {
+    private func makeRequest(path: String, method: String, timeoutInterval: TimeInterval? = nil) throws -> URLRequest {
         guard let url = URL(string: path, relativeTo: serverURL)?.absoluteURL else { throw JellyfinAPIError.invalidServerURL }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 20
+        request.timeoutInterval = timeoutInterval ?? 20
         request.setValue("CubbieStream/1.0", forHTTPHeaderField: "X-Application")
         if let accessToken { request.setValue("MediaBrowser Token=\(accessToken)", forHTTPHeaderField: "X-Emby-Authorization") }
         return request

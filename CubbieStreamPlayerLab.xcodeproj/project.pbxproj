@@ -10,13 +10,25 @@
 		A00000000000000000000020 /* AetherEngine in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000021 /* AetherEngine */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		A00000000000000000000037 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A00000000000000000000009 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A00000000000000000000008;
+			remoteInfo = CubbieStreamPlayerLab;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
 		A00000000000000000000001 /* CubbieStreamPlayerLab.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = CubbieStreamPlayerLab.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A00000000000000000000030 /* Config/Kyro.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/Kyro.xcconfig; sourceTree = "<group>"; };
+		A00000000000000000000031 /* CubbieStreamPlayerLabUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = CubbieStreamPlayerLabUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A00000000000000000000002 /* CubbieStreamPlayerLab */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (Legal, ); path = CubbieStreamPlayerLab; sourceTree = "<group>"; };
+		A00000000000000000000032 /* CubbieStreamPlayerLabUITests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = CubbieStreamPlayerLabUITests; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -37,6 +49,7 @@
 				A00000000000000000000002 /* CubbieStreamPlayerLab */,
 				A00000000000000000000030 /* Config/Kyro.xcconfig */,
 				A00000000000000000000004 /* Products */,
+				C6E842F43088260E00B0DDA5 /* Recovered References */,
 			);
 			sourceTree = "<group>";
 		};
@@ -44,8 +57,17 @@
 			isa = PBXGroup;
 			children = (
 				A00000000000000000000001 /* CubbieStreamPlayerLab.app */,
+				A00000000000000000000031 /* CubbieStreamPlayerLabUITests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		C6E842F43088260E00B0DDA5 /* Recovered References */ = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000032 /* CubbieStreamPlayerLabUITests */,
+			);
+			name = "Recovered References";
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -74,6 +96,26 @@
 			productReference = A00000000000000000000001 /* CubbieStreamPlayerLab.app */;
 			productType = "com.apple.product-type.application";
 		};
+		A00000000000000000000033 /* CubbieStreamPlayerLabUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A00000000000000000000036 /* Build configuration list for PBXNativeTarget "CubbieStreamPlayerLabUITests" */;
+			buildPhases = (
+				A00000000000000000000034 /* Sources */,
+				A00000000000000000000035 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A00000000000000000000038 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A00000000000000000000032 /* CubbieStreamPlayerLabUITests */,
+			);
+			name = CubbieStreamPlayerLabUITests;
+			productName = CubbieStreamPlayerLabUITests;
+			productReference = A00000000000000000000031 /* CubbieStreamPlayerLabUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -86,6 +128,10 @@
 				TargetAttributes = {
 					A00000000000000000000008 = {
 						CreatedOnToolsVersion = 27.1;
+					};
+					A00000000000000000000033 = {
+						CreatedOnToolsVersion = 27.1;
+						TestTargetID = A00000000000000000000008;
 					};
 				};
 			};
@@ -106,12 +152,20 @@
 			projectRoot = "";
 			targets = (
 				A00000000000000000000008 /* CubbieStreamPlayerLab */,
+				A00000000000000000000033 /* CubbieStreamPlayerLabUITests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		A00000000000000000000007 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A00000000000000000000035 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -128,7 +182,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A00000000000000000000034 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A00000000000000000000038 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A00000000000000000000008 /* CubbieStreamPlayerLab */;
+			targetProxy = A00000000000000000000037 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A0000000000000000000000A /* Debug */ = {
@@ -160,6 +229,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Kyro;
@@ -176,6 +246,7 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.cubbiestream.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -212,6 +283,38 @@
 			};
 			name = Release;
 		};
+		A00000000000000000000039 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = "";
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cubbiestream.app.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = CubbieStreamPlayerLab;
+			};
+			name = Debug;
+		};
+		A0000000000000000000003A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cubbiestream.app.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = CubbieStreamPlayerLab;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -229,6 +332,15 @@
 			buildConfigurations = (
 				A0000000000000000000000A /* Debug */,
 				A0000000000000000000000B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A00000000000000000000036 /* Build configuration list for PBXNativeTarget "CubbieStreamPlayerLabUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A00000000000000000000039 /* Debug */,
+				A0000000000000000000003A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

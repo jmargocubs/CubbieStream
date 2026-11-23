@@ -99,7 +99,7 @@ enum IPTVVODRecordParser {
     }
 }
 
-struct IPTVVODBuildSummary: Equatable, Sendable {
+struct IPTVVODBuildSummary: Codable, Equatable, Sendable {
     var entries = 0
     var skippedInvalid = 0
     var duplicatesDropped = 0
@@ -114,6 +114,7 @@ struct IPTVVODBuildSummary: Equatable, Sendable {
 final class IPTVVODStore: @unchecked Sendable {
     let fileURL: URL
     let categoriesURL: URL
+    let summaryURL: URL
     private let lock = NSLock()
     private var offsets: [UInt64]?
     private var categoryCache: [String: String]?
@@ -121,6 +122,7 @@ final class IPTVVODStore: @unchecked Sendable {
     init(directory: URL, providerID: UUID, kind: IPTVVODKind) {
         fileURL = directory.appendingPathComponent("vod-\(providerID.uuidString)-\(kind.rawValue).jsonl")
         categoriesURL = directory.appendingPathComponent("vod-\(providerID.uuidString)-\(kind.rawValue)-categories.json")
+        summaryURL = directory.appendingPathComponent("vod-\(providerID.uuidString)-\(kind.rawValue)-summary.json")
     }
 
     var exists: Bool { FileManager.default.fileExists(atPath: fileURL.path) }
@@ -128,6 +130,7 @@ final class IPTVVODStore: @unchecked Sendable {
     func remove() {
         try? FileManager.default.removeItem(at: fileURL)
         try? FileManager.default.removeItem(at: categoriesURL)
+        try? FileManager.default.removeItem(at: summaryURL)
         invalidate()
     }
 
@@ -186,6 +189,15 @@ final class IPTVVODStore: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: categoriesURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(names).write(to: categoriesURL, options: .atomic)
         lock.lock(); categoryCache = nil; lock.unlock()
+    }
+
+    func saveSummary(_ summary: IPTVVODBuildSummary) {
+        try? JSONEncoder().encode(summary).write(to: summaryURL, options: .atomic)
+    }
+
+    func summary() -> IPTVVODBuildSummary? {
+        guard let data = try? Data(contentsOf: summaryURL) else { return nil }
+        return try? JSONDecoder().decode(IPTVVODBuildSummary.self, from: data)
     }
 
     func categories() -> [String: String] {

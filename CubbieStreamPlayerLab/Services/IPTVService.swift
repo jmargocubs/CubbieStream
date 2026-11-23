@@ -25,6 +25,7 @@ final class IPTVService {
     private let cacheDirectory: URL
     private let retryDelays: [Duration]
     @ObservationIgnored private var vodStores: [String: IPTVVODStore] = [:]
+    private(set) var vodCatalogStates: [String: IPTVVODCatalogState] = [:]
     private var guideAliases: [String: String] = [:]
     private var channelImportTasks: [UUID: Task<Void, Never>] = [:]
     private var optionalLoadTasks: [UUID: Task<Void, Never>] = [:]
@@ -446,11 +447,33 @@ final class IPTVService {
     }
 
     private func vodStore(providerID: UUID, kind: IPTVVODKind) -> IPTVVODStore {
-        let key = "\(providerID.uuidString)-\(kind.rawValue)"
+        let key = vodKey(providerID: providerID, kind: kind)
         if let store = vodStores[key] { return store }
         let store = IPTVVODStore(directory: cacheDirectory, providerID: providerID, kind: kind)
         vodStores[key] = store
         return store
+    }
+
+    private func vodKey(providerID: UUID, kind: IPTVVODKind) -> String {
+        "\(providerID.uuidString)-\(kind.rawValue)"
+    }
+
+    func vodCatalogState(providerID: UUID, kind: IPTVVODKind) -> IPTVVODCatalogState {
+        guard providers.contains(where: { $0.id == providerID }) else { return .notImported }
+        if let state = vodCatalogStates[vodKey(providerID: providerID, kind: kind)] { return state }
+        let store = vodStore(providerID: providerID, kind: kind)
+        guard store.exists else { return .notImported }
+        if let summary = store.summary() { return Self.vodState(for: summary) }
+        return .ready
+    }
+
+    private static func vodState(for summary: IPTVVODBuildSummary) -> IPTVVODCatalogState {
+        if summary.hitEntryLimit {
+            return .partial("Showing the first \(IPTVCatalogLimits.maximumVODEntries.formatted()) entries.")
+        }
+        if !summary.sourceComplete { return .partial("The provider response was cut off; showing what was received.") }
+        if summary.oversizedSkipped > 0 { return .partial("Some oversized entries were skipped.") }
+        return .ready
     }
 
     /// Downloads the list to disk (network-side capped), then stream-scans it into the slim index.
@@ -462,6 +485,8 @@ final class IPTVService {
               let listURL = IPTVXtream.apiURL(server: server, username: username, password: password, action: kind.action)
         else { return }
         let store = vodStore(providerID: providerID, kind: kind)
+        let stateKey = vodKey(providerID: providerID, kind: kind)
+        vodCatalogStates[stateKey] = .importing
         do {
             let file = try await downloadFile(from: listURL, maxBytes: IPTVCatalogLimits.maximumCatalogListBytes, what: label)
             defer { try? FileManager.default.removeItem(at: file) }
@@ -471,14 +496,33 @@ final class IPTVService {
                let names = try? IPTVXtream.categories(from: data) { store.saveCategories(names) }
             let summary = try await Self.runDetached { try store.build(from: file, kind: kind) }
             guard providers.contains(where: { $0.id == providerID }) else { throw CancellationError() }
+            store.saveSummary(summary)
             var note: String?
             if summary.hitEntryLimit { note = "Showing the first \(IPTVCatalogLimits.maximumVODEntries.formatted()) entries." }
             else if !summary.sourceComplete { note = "The provider response was cut off; showing what was received." }
-            markStage(providerID, key: key, state: .ready, count: summary.entries, message: note)
+            let warning = note ?? (summary.oversizedSkipped > 0 ? "Some oversized entries were skipped." : nil)
+            vodCatalogStates[stateKey] = Self.vodState(for: summary)
+            markStage(providerID, key: key, state: .ready, count: summary.entries, message: warning)
         } catch is CancellationError {
+            vodCatalogStates[stateKey] = store.exists ? .partial("Refresh was cancelled; showing the saved catalog.") : .notImported
             return
         } catch {
+            vodCatalogStates[stateKey] = .failed(error.localizedDescription)
             markStage(providerID, key: key, state: .failed, count: nil, message: error.localizedDescription)
+        }
+    }
+
+    /// Explicit user refresh, independent of the initial optional import task. A failed refresh
+    /// leaves the last atomically written index browsable and exposes the failure for Retry.
+    func refreshVODCatalog(providerID: UUID, kind: IPTVVODKind) async throws {
+        guard let provider = providers.first(where: { $0.id == providerID }), provider.kind == .xtream,
+              let secret = readSecret(providerID: providerID) else { throw IPTVError.invalidSource }
+        if case .importing = vodCatalogState(providerID: providerID, kind: kind) {
+            throw IPTVVODBrowsingError.importFailed("This catalog is already importing.")
+        }
+        await loadVODCatalog(providerID: providerID, secret: secret, kind: kind)
+        if case .failed(let message) = vodCatalogState(providerID: providerID, kind: kind) {
+            throw IPTVVODBrowsingError.importFailed(message)
         }
     }
 
@@ -635,6 +679,7 @@ final class IPTVService {
         try? FileManager.default.removeItem(at: channelCacheURL(id))
         try? FileManager.default.removeItem(at: guideCacheURL(id))
         for kind in IPTVVODKind.allCases { vodStore(providerID: id, kind: kind).remove() }
+        for kind in IPTVVODKind.allCases { vodCatalogStates[vodKey(providerID: id, kind: kind)] = nil }
         if selectedProviderID == id { selectedProviderID = providers.first?.id }
         saveProviders()
         loadCachedGuides()

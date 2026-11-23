@@ -145,7 +145,7 @@ struct HomeDiscoverTests {
                           "knownTrendingAvailability"] {
             precondition(!home.contains(forbidden), "Home must not reference \(forbidden)")
         }
-        precondition(home.contains("HomeRowPlanner.rows(from: service.discoveryRows"),
+        precondition(home.contains("HomeFeedPlanner.sections(rows: service.discoveryRows"),
                      "Home's shelves come from the library rows")
         precondition(home.contains("HomeNavigation.selectFromHome"), "Home opens library titles only")
 

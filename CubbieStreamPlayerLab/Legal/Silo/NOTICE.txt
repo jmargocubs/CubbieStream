@@ -1,0 +1,21 @@
+Silo Apple client — adapted source notice
+
+Parts of Kyro X's Home feed and Movies / TV Shows browse screens adapt the screen structure and
+layout of the Silo Apple client (https://github.com/jmargocubs/Kyro @ ae62d49f8ecb7d4cd4f8ba7a76d98e15b46bf0ca,
+originating from Silo Apple, Copyright (C) 2026 Silo Media L.L.C. and contributors), which is
+licensed under the GNU Affero General Public License, version 3 or (at your option) any later
+version, with the Silo App Store / DRM additional permission. The licence text is bundled in
+this folder as LICENSE, and the additional permission as APPSTORE-EXCEPTION.md.
+
+Adapted files in Kyro X (marked in their headers):
+  CubbieStreamPlayerLab/Domain/HomeFeedModel.swift
+  CubbieStreamPlayerLab/App/HomeFeedViews.swift
+  (and the Home / Movies / TV Shows parts of CubbieStreamPlayerLab/App/AppViews.swift)
+
+Because of this, Kyro X builds that include these files are conveyed under AGPL-3.0-or-later.
+Anyone who receives a build is entitled to the complete corresponding source code of that build.
+Request it from the distributor of the build you received. Distributors must provide it; see
+docs/silo-agpl-compliance.md in the source repository.
+
+No Silo name, logo, wordmark or brand asset is used by Kyro X; those are trademarks of
+Silo Media L.L.C. and are not licensed under the AGPL.

@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // Live TV screen (Kyro X Build 3, Worker C).
-// Guide-first Live TV: an EPG grid with program detail, a searchable category picker, favorites,
+// Live TV Home, EPG grid with program detail, a searchable category picker, favorites,
 // debounced channel search, a browse shelf for favorites/recents/categories, and the importing /
 // loading / failed / empty states around them. The grid layout and browsing rules are adapted from the
 // Kyro-original Live TV donor jmargocubs/Kyro @ ae62d49f (see IPTVGuideViews.swift and
@@ -20,6 +20,7 @@ enum IPTVPalette {
 }
 
 private enum LiveTVMode: String, CaseIterable, Identifiable {
+    case home = "Home"
     case guide = "Guide"
     case channels = "Channels"
     case browse = "Browse"
@@ -41,7 +42,8 @@ struct LiveTVView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = IPTVGuideModel()
     @State private var tracker = IPTVGuideScrollTracker()
-    @State private var mode = LiveTVMode.guide
+    @State private var mode = LiveTVMode.home
+    @State private var homePosition = ScrollPosition()
     @State private var channelListPosition = ScrollPosition()
     @State private var browsePosition = ScrollPosition()
     @State private var route: IPTVChannelRoute?
@@ -96,12 +98,13 @@ struct LiveTVView: View {
             // The old provider's catalog is still built here, so its context is saved against it.
             model.saveContext(providerID: old, leadingTime: tracker.leadingTime)
             // List offsets are not meaningful in a different provider's catalog.
+            homePosition = ScrollPosition()
             channelListPosition = ScrollPosition()
             browsePosition = ScrollPosition()
         }
         .onChange(of: model.trimmedQuery) { _, value in
-            // Home's Browse rails are not search results; open the bounded channel list instead.
-            if !value.isEmpty && mode == .browse { mode = .channels }
+            // Home and Browse rails are not search results; use the bounded channel list.
+            if !value.isEmpty && (mode == .home || mode == .browse) { mode = .channels }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { saveContext() }
@@ -182,7 +185,7 @@ struct LiveTVView: View {
                 controls
                 banner
                 // The guide stays mounted while another Live TV mode is showing. Its time/row
-                // offset and the two list positions survive switching and a channel-detail push.
+                // offset and the other page positions survive switching and a channel-detail push.
                 ZStack {
                     IPTVGuideView(service: service, model: model, tracker: tracker,
                                   playingChannelID: playback.currentLiveChannel?.id,
@@ -190,7 +193,9 @@ struct LiveTVView: View {
                         .opacity(mode == .guide ? 1 : 0)
                         .allowsHitTesting(mode == .guide)
                         .accessibilityHidden(mode != .guide)
-                    if mode == .browse {
+                    if mode == .home {
+                        home.background(IPTVPalette.background)
+                    } else if mode == .browse {
                         browse.background(IPTVPalette.background)
                     } else if mode == .channels {
                         channelList.background(IPTVPalette.background)
@@ -451,12 +456,159 @@ struct LiveTVView: View {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
+    // MARK: Home
+
+    /// Donor Home's rail structure, using only provider-scoped recent/favorite previews and real
+    /// guide listings. The 40,000-channel catalog is never scanned by a Home body.
+    private var home: some View {
+        TimelineView(.everyMinute) { context in
+            let sections = IPTVHomeSections.build(providerID: service.selectedProviderID,
+                                                   recents: model.recentChannels,
+                                                   favorites: model.favoriteChannels,
+                                                   now: context.date) { service.programs(for: $0) }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 26) {
+                    quickAccess
+                    if sections.continueWatching.isEmpty && sections.favorites.isEmpty {
+                        homeWelcome
+                    }
+                    homeRail("Continue Watching", symbol: "play.circle.fill",
+                             cards: sections.continueWatching, source: .recents)
+                    homeUpNext(sections.upNext, hasFavorites: !sections.favorites.isEmpty)
+                    homeRail("Favorites", symbol: "star.fill", cards: sections.favorites, source: .favorites)
+                    homeRail("Recently Watched", symbol: "clock.fill",
+                             cards: sections.recentlyWatched, source: .recents)
+                    homeCategories
+                }
+                .padding(.vertical, 10).padding(.bottom, 32)
+            }
+            .scrollPosition($homePosition)
+            .scrollIndicators(.hidden)
+            .accessibilityIdentifier("iptv.home")
+        }
+    }
+
+    private var homeWelcome: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Your Live TV starts here").font(.title2.bold())
+            Text("Explore channels, then your recently watched and favorite channels will appear here.")
+                .font(.subheadline).foregroundStyle(IPTVPalette.textSecondary)
+            Button("Browse All Channels") {
+                model.clearFilters()
+                mode = .channels
+            }
+            .buttonStyle(.borderedProminent).tint(IPTVPalette.accent)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(20).background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 20))
+        .padding(.horizontal, 20)
+    }
+
+    @ViewBuilder private func homeRail(_ title: String, symbol: String, cards: [IPTVHomeCard],
+                                       source: IPTVChannelRoute.Source) -> some View {
+        if !cards.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Label(title, systemImage: symbol).font(.title2.bold()).padding(.horizontal, 20)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(cards) { card in
+                            Button { open(card.channel, from: source) } label: { homeCard(card) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+            }
+        }
+    }
+
+    private func homeCard(_ card: IPTVHomeCard) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            IPTVChannelArtwork(channel: card.channel).frame(width: 62, height: 46)
+            Text(card.channel.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                .foregroundStyle(IPTVPalette.textPrimary)
+            Text(card.current?.title ?? "Live TV")
+                .font(.caption).foregroundStyle(IPTVPalette.textSecondary).lineLimit(1)
+        }
+        .padding(14).frame(width: 190, alignment: .leading)
+        .background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 17))
+    }
+
+    private func homeUpNext(_ items: [IPTVHomeUpNext], hasFavorites: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Up Next", systemImage: "calendar.badge.clock")
+                .font(.title2.bold()).padding(.horizontal, 20)
+            if items.isEmpty {
+                Text(hasFavorites ? "No upcoming programs are available for your favorites."
+                                  : "Favorite channels to see what’s up next.")
+                    .font(.subheadline).foregroundStyle(IPTVPalette.textSecondary)
+                    .padding(.horizontal, 20)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(items) { item in
+                            Button { open(item.channel, from: .favorites) } label: {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    Text(item.program.startDate.formatted(date: .omitted, time: .shortened))
+                                        .font(.caption.weight(.semibold)).foregroundStyle(IPTVPalette.highlight)
+                                    Text(item.program.title).font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(IPTVPalette.textPrimary).lineLimit(2)
+                                    Text(item.channel.name).font(.caption)
+                                        .foregroundStyle(IPTVPalette.textSecondary).lineLimit(1)
+                                }
+                                .frame(width: 190, height: 90, alignment: .leading).padding(14)
+                                .background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 17))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+            }
+        }
+    }
+
+    private var homeCategories: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Live TV Categories").font(.title2.bold())
+                Spacer()
+                Button("View All") { mode = .browse }
+                    .font(.caption.weight(.semibold)).foregroundStyle(IPTVPalette.highlight)
+            }
+            .padding(.horizontal, 20)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 10) {
+                    ForEach(Array(model.catalog.categories.prefix(8))) { category in
+                        Button {
+                            model.clearFilters()
+                            model.category = category.name
+                            mode = .channels
+                        } label: {
+                            VStack(alignment: .leading, spacing: 7) {
+                                Image(systemName: "rectangle.stack.fill")
+                                    .font(.title3).foregroundStyle(IPTVPalette.highlight)
+                                Text(category.name).font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(IPTVPalette.textPrimary).lineLimit(2)
+                                Text("\(category.channelCount) channels")
+                                    .font(.caption).foregroundStyle(IPTVPalette.textSecondary)
+                            }
+                            .frame(width: 132, height: 88, alignment: .leading).padding(14)
+                            .background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 17))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+        }
+    }
+
     // MARK: Browse
 
     private var browse: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 28) {
-                quickAccess
                 channelRow(title: "Favorites", icon: "star.fill", channels: model.favoriteChannels, source: .favorites)
                 channelRow(title: "Recently Watched", icon: "clock.fill", channels: model.recentChannels, source: .recents)
                 categorySection

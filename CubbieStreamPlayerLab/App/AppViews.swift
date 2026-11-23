@@ -288,12 +288,15 @@ struct TrendingRouteDestination: View {
 struct MediaGridView: View {
     let title: String; let items: [MediaItem]; let service: LibraryService
     @State private var sort: LibrarySort = .title
-    @State private var genre = "All genres"
+    @State private var genre = LibraryBrowseQuery.allGenres
     @State private var watchFilter: LibraryWatchFilter = .all
     private var kind: MediaKind { title == "Movies" ? .movie : .series }
     private var total: Int { kind == .movie ? service.movieTotal : service.showTotal }
     private var isLoadingMore: Bool { kind == .movie ? service.isLoadingMoreMovies : service.isLoadingMoreShows }
-    private var queryKey: String { "\(sort.rawValue)|\(genre)|\(watchFilter.rawValue)" }
+    private var query: LibraryBrowseQuery {
+        LibraryBrowseQuery(kind: kind, sort: sort, genreSelection: genre, watchFilter: watchFilter)
+    }
+    private var queryKey: String { query.key }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
@@ -305,9 +308,9 @@ struct MediaGridView: View {
                                 ForEach(LibrarySort.allCases) { option in Text(option.rawValue).tag(option) }
                             }
                         } label: { FilterPill(title: sort.rawValue, icon: "arrow.up.arrow.down") }
-                        if kind == .movie {
+                        if query.offersGenreFilter {
                             Menu {
-                                Button("All genres") { genre = "All genres" }
+                                Button(LibraryBrowseQuery.allGenres) { genre = LibraryBrowseQuery.allGenres }
                                 ForEach(service.availableMovieGenres, id: \.self) { option in
                                     Button(option) { genre = option }
                                 }
@@ -348,24 +351,19 @@ struct MediaGridView: View {
         .background(AppPalette.background)
         .scrollIndicators(.hidden)
         .toolbar(.hidden, for: .navigationBar)
-        .task(id: queryKey) {
-            await service.loadLibraryPage(kind: kind, sort: sort, genre: genre == "All genres" ? nil : genre,
-                                          watchFilter: watchFilter, reset: true)
-        }
+        .task(id: queryKey) { await loadPage(reset: true) }
         .onChange(of: service.isLoading) { _, loading in
-            if !loading && queryKey != "Title|All genres|All" {
-                Task {
-                    await service.loadLibraryPage(kind: kind, sort: sort,
-                                                  genre: genre == "All genres" ? nil : genre,
-                                                  watchFilter: watchFilter, reset: true)
-                }
-            }
+            // The startup load covers the default query; only a filtered one reloads after it.
+            if !loading && !query.isDefault { Task { await loadPage(reset: true) } }
         }
     }
 
-    private func loadNext() async {
-        await service.loadLibraryPage(kind: kind, sort: sort, genre: genre == "All genres" ? nil : genre,
-                                      watchFilter: watchFilter, reset: false)
+    private func loadNext() async { await loadPage(reset: false) }
+
+    private func loadPage(reset: Bool) async {
+        let query = query
+        await service.loadLibraryPage(kind: query.kind, sort: query.sort, genre: query.genre,
+                                      watchFilter: query.watchFilter, reset: reset)
     }
 }
 

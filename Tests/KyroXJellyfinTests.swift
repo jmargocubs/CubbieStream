@@ -335,7 +335,9 @@ struct KyroXJellyfinTests {
         precondition(adapter.provider == .silo)
         JellyfinStub.reset(playbackInfo: "{}")
         _ = try await adapter.authenticate(serverURL: URL(string: "https://silo.example.test")!, username: "a", password: "b")
-        let auth = JellyfinStub.snapshot().first!
+        // Silo sign-in first probes the public native-API endpoint (no credentials), then posts
+        // to the MediaBrowser route; the wire format check applies to the sign-in request.
+        let auth = JellyfinStub.snapshot().first { $0.url.path.hasSuffix("/Users/AuthenticateByName") }!
         precondition(auth.url.absoluteString == "https://silo.example.test/Users/AuthenticateByName")
         precondition(auth.headers["Authorization"] == nil, "Silo keeps its established header set")
     }

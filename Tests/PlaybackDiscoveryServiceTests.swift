@@ -10,7 +10,10 @@ private final class DiscoveryProtocol: URLProtocol {
 
     override func startLoading() {
         guard let url = request.url else { return }
-        Self.lock.lock(); Self.requests.append(url.path); Self.lock.unlock()
+        Self.lock.lock()
+        Self.requests.append(url.path)
+        if url.path == "/Users/u1/Items" { Self.catalogQueries.append(url.query ?? "") }
+        Self.lock.unlock()
         var status = 200
         let body: String
         switch url.path {
@@ -38,6 +41,15 @@ private final class DiscoveryProtocol: URLProtocol {
     static func count(_ path: String) -> Int {
         lock.lock(); defer { lock.unlock() }
         return requests.filter { $0 == path }.count
+    }
+
+    static var catalogQueries: [String] = []
+
+    /// Full provider-index catalog page reads (500-item ProviderIds pages), as opposed to the
+    /// small title-search candidate lookup that shares the `/Users/u1/Items` path.
+    static func catalogReads() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return catalogQueries.filter { $0.contains("Limit=500") && !$0.contains("SearchTerm=") }.count
     }
 }
 
@@ -68,14 +80,14 @@ struct PlaybackDiscoveryServiceTests {
 
         let trending = TrendingTitle(kind: .movie, tmdbID: 700, title: "Absent", year: 2024,
                                      overview: nil, posterPath: "/poster.jpg", backdropPath: nil)
-        let concurrentReadsBefore = DiscoveryProtocol.count("/Users/u1/Items")
+        let concurrentReadsBefore = DiscoveryProtocol.catalogReads()
         async let firstAvailability = service.trendingAvailability(
             for: trending, origin: AvailabilityCheckOrigin.presentedTitle)
         async let secondAvailability = service.trendingAvailability(
             for: trending, origin: AvailabilityCheckOrigin.presentedTitle)
         let (firstAnswer, secondAnswer) = await (firstAvailability, secondAvailability)
         precondition(firstAnswer == .unavailable && secondAnswer == .unavailable)
-        precondition(DiscoveryProtocol.count("/Users/u1/Items") - concurrentReadsBefore == 1,
+        precondition(DiscoveryProtocol.catalogReads() - concurrentReadsBefore == 1,
                      "Concurrent availability requests share one provider-index catalog read")
 
         // Markers: GUID formatting differences match; another item's marker is dropped; the

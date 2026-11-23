@@ -1,3 +1,4 @@
+// host-test-define: ARTWORK_DIAGNOSTICS
 import Foundation
 
 #if !ARTWORK_DIAGNOSTICS && !DEBUG

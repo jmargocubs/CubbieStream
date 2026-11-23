@@ -3,6 +3,10 @@ import Foundation
 @main
 struct KyroThemeTests {
     static func main() {
+        // The shared selection reads the process's standard defaults. For this unbundled host
+        // binary that domain is named after the executable, so a stored choice from an earlier
+        // run (or another tool) must not leak into the unconfigured-default checks below.
+        UserDefaults.standard.removeObject(forKey: "kyro.appearance.theme")
         precondition(KyroTheme.Hex.background == 0x0D0A14)
         precondition(KyroTheme.Hex.surface == 0x26152F)
         precondition(KyroTheme.Hex.accent == 0x6D417F)
@@ -11,8 +15,12 @@ struct KyroThemeTests {
         precondition(KyroTheme.Hex.textPrimary == 0xF5F0FC)
         precondition(KyroTheme.Hex.textSecondary == 0xA99CB7)
 
-        let defaults = UserDefaults(suiteName: "KyroThemeTests")!
-        defaults.removePersistentDomain(forName: "KyroThemeTests")
+        // A suite distinct from the executable's own standard domain, so writes here never
+        // become the shared selection of the next run.
+        let suite = "com.cubbiestream.kyrox.tests.theme-selection"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
         let selection = KyroThemeSelection(defaults: defaults)
         precondition(selection.selectedTheme == .blackOrchid, "Unconfigured users retain Black Orchid")
         selection.selectedTheme = .oceanTeal

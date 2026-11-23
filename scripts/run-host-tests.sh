@@ -42,7 +42,11 @@ for name in "${tests[@]}"; do
   extra=()
   while IFS= read -r path; do [[ -n "$path" ]] && extra+=("$path"); done < <(
     sed -n 's|^// host-test-extra: *||p' "Tests/$name.swift")
-  if ! xcrun swiftc -parse-as-library "${catalyst[@]}" -j 2 -suppress-warnings \
+  # ...and compilation conditions with lines like: // host-test-define: ARTWORK_DIAGNOSTICS
+  defines=()
+  while IFS= read -r flag; do [[ -n "$flag" ]] && defines+=("-D$flag"); done < <(
+    sed -n 's|^// host-test-define: *\([A-Za-z_][A-Za-z0-9_]*\) *$|\1|p' "Tests/$name.swift")
+  if ! xcrun swiftc -parse-as-library "${catalyst[@]}" -j 2 -suppress-warnings ${defines[@]+"${defines[@]}"} \
       -o "$out/$name" "Tests/$name.swift" "${core[@]}" ${extra[@]+"${extra[@]}"} >"$log" 2>&1; then
     uncompilable+=("$name"); echo "COMPILE-FAIL $name ($log)"; continue
   fi

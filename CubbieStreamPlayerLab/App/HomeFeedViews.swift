@@ -9,6 +9,8 @@ import SwiftUI
 // `MediaItem` and `LibraryService`. See docs/silo-agpl-compliance.md.
 
 extension LibraryService: LibraryBrowseDataSource {
+    /// The session scope: changes on sign-in, account or server switch, never while pages load.
+    var browseIdentity: String { artworkScope }
     func loadedItems(for kind: MediaKind) -> [MediaItem] { kind == .movie ? movies : shows }
     func totalCount(for kind: MediaKind) -> Int { kind == .movie ? movieTotal : showTotal }
     func isLoadingMore(for kind: MediaKind) -> Bool { kind == .movie ? isLoadingMoreMovies : isLoadingMoreShows }
@@ -84,6 +86,9 @@ struct HomeStillCard: View {
                 ArtworkView(item: item, service: service, wide: true, targetPixelWidth: 720)
                     .frame(width: width, height: HomeFeedMetrics.stillHeight())
                     .clipShape(RoundedRectangle(cornerRadius: HomeFeedMetrics.stillRadius))
+                    .overlay(alignment: .topTrailing) {
+                        if HomeCardPresentation.showsWatchedCheck(item) { HomeWatchedCheck().padding(6) }
+                    }
                     .overlay(alignment: .bottom) {
                         if showsProgress, let fraction = HomeFeedMeta.progress(for: item) {
                             GeometryReader { proxy in
@@ -102,7 +107,9 @@ struct HomeStillCard: View {
             .frame(width: width, alignment: .leading)
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(HomeCardPresentation.accessibilityLabel(for: item, includesResume: showsProgress))
+        .accessibilityAddTraits(.isButton)
     }
 
     private var secondLine: String {
@@ -123,6 +130,9 @@ struct HomePosterCard: View {
                 ArtworkView(item: item, service: service, wide: false, targetPixelWidth: 360)
                     .frame(width: width, height: HomeFeedMetrics.posterHeight())
                     .clipShape(RoundedRectangle(cornerRadius: HomeFeedMetrics.posterRadius))
+                    .overlay(alignment: .topTrailing) {
+                        if HomeCardPresentation.showsWatchedCheck(item) { HomeWatchedCheck().padding(6) }
+                    }
                 Text(HomeFeedMeta.cardTitle(for: item)).font(.footnote.weight(.semibold)).lineLimit(1)
                 Text(HomeFeedMeta.cardSecondLine(for: item)).font(.caption2)
                     .foregroundStyle(.white.opacity(0.6)).lineLimit(1)
@@ -130,7 +140,19 @@ struct HomePosterCard: View {
             .frame(width: width, alignment: .leading)
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(HomeCardPresentation.accessibilityLabel(for: item, includesResume: false))
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Small top-trailing check on finished titles.
+struct HomeWatchedCheck: View {
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: 9, weight: .bold)).foregroundStyle(.black)
+            .frame(width: 18, height: 18).background(Circle().fill(Color.white))
+            .accessibilityHidden(true)
     }
 }
 
@@ -153,7 +175,15 @@ struct LibraryBrowseScreen<Source: LibraryBrowseDataSource, Card: View>: View {
          @ViewBuilder card: @escaping (MediaItem, Int) -> Card) {
         self.title = title; self.kind = kind; self.source = source; self.card = card
         self.emptyIcon = emptyIcon
-        _query = State(initialValue: LibraryBrowsePreferences().load(kind: kind))
+        let capabilities = source.browseCapabilities(for: kind)
+        let stored = capabilities.persistsChoices ? LibraryBrowsePreferences().load(kind: kind) : LibraryBrowseQuery(kind: kind)
+        _query = State(initialValue: stored.constrained(by: capabilities))
+    }
+
+    private var capabilities: LibraryBrowseCapabilities { source.browseCapabilities(for: kind) }
+    /// A provider-wide menu needs genres to offer; the movies menu keeps its place while they load.
+    private var showsGenreMenu: Bool {
+        capabilities.offersGenre(for: query) && (capabilities.genres == .moviesOnly || !source.availableGenres(for: kind).isEmpty)
     }
 
     private var items: [MediaItem] { source.loadedItems(for: kind) }
@@ -175,9 +205,11 @@ struct LibraryBrowseScreen<Source: LibraryBrowseDataSource, Card: View>: View {
         .background(AppPalette.background)
         .scrollIndicators(.hidden)
         .toolbar(.hidden, for: .navigationBar)
-        .task(id: query.key) { preferences.save(query); await source.loadPage(query, reset: true) }
-        .onChange(of: source.isLoading) { _, loading in
-            if !loading && !query.isDefault { Task { await source.loadPage(query, reset: true) } }
+        // Reloads from page one when the query or what is being browsed changes (for example the
+        // signed-in session becoming available), and never because a page load started or ended.
+        .task(id: "\(query.key)|\(source.browseIdentity)") {
+            if capabilities.persistsChoices { preferences.save(query) }
+            await source.loadPage(query.constrained(by: capabilities), reset: true)
         }
     }
 
@@ -192,12 +224,14 @@ struct LibraryBrowseScreen<Source: LibraryBrowseDataSource, Card: View>: View {
     private var controlBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                Menu {
-                    Picker("Sort", selection: $query.sort) {
-                        ForEach(LibrarySort.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                } label: { BrowseChip(title: query.sort.rawValue, icon: "arrow.up.arrow.down") }
-                if query.offersGenreFilter {
+                if capabilities.offersSort {
+                    Menu {
+                        Picker("Sort", selection: $query.sort) {
+                            ForEach(capabilities.sorts) { Text($0.rawValue).tag($0) }
+                        }
+                    } label: { BrowseChip(title: query.sort.rawValue, icon: "arrow.up.arrow.down") }
+                }
+                if showsGenreMenu {
                     Menu {
                         Button(LibraryBrowseQuery.allGenres) { query.genreSelection = LibraryBrowseQuery.allGenres }
                         ForEach(source.availableGenres(for: kind), id: \.self) { genre in
@@ -205,11 +239,13 @@ struct LibraryBrowseScreen<Source: LibraryBrowseDataSource, Card: View>: View {
                         }
                     } label: { BrowseChip(title: query.genreSelection, icon: "square.grid.2x2") }
                 }
-                Menu {
-                    Picker("Watched", selection: $query.watchFilter) {
-                        ForEach(LibraryWatchFilter.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                } label: { BrowseChip(title: query.watchFilter.rawValue, icon: "eye") }
+                if capabilities.offersWatchFilter {
+                    Menu {
+                        Picker("Watched", selection: $query.watchFilter) {
+                            ForEach(capabilities.watchFilters) { Text($0.rawValue).tag($0) }
+                        }
+                    } label: { BrowseChip(title: query.watchFilter.rawValue, icon: "eye") }
+                }
             }
         }
     }

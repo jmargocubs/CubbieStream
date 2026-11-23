@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Which MediaBrowser-protocol server an adapter talks to. `.silo` keeps the established Silo
 /// wire format unchanged; `.jellyfin` uses genuine Jellyfin client authorization and stream rules.
@@ -171,13 +172,49 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
 
     func playbackSource(session: MediaServerSession, itemID: String) async throws -> PlaybackSource {
         let client = client(for: session)
-        let info = try await client.playbackInfo(itemID: itemID, userID: session.userID)
-        switch flavor {
-        case .silo:
-            return try SiloPlaybackSourceSelector.select(from: info, client: client, itemID: itemID)
-        case .jellyfin(let identity):
-            return try JellyfinPlaybackSourceSelector.select(from: info, client: client, itemID: itemID,
-                                                             deviceID: identity.deviceID)
+        let providerName = provider.rawValue
+        let info: JellyfinPlaybackInfo
+        do {
+            info = try await client.playbackInfo(itemID: itemID, userID: session.userID)
+        } catch {
+            Self.playbackLog.error("playback_info_failed provider=\(providerName, privacy: .public) error=\(Self.errorKind(error), privacy: .public)")
+            throw error
+        }
+        do {
+            let source: PlaybackSource
+            switch flavor {
+            case .silo:
+                source = try SiloPlaybackSourceSelector.select(from: info, client: client, itemID: itemID)
+            case .jellyfin(let identity):
+                source = try JellyfinPlaybackSourceSelector.select(from: info, client: client, itemID: itemID,
+                                                                   deviceID: identity.deviceID)
+            }
+            let summary = PlaybackSelectionDiagnostics.summary(info, provider: providerName, chosen: source)
+            Self.playbackLog.info("playback_source_selected \(summary, privacy: .public)")
+            return source
+        } catch {
+            let summary = PlaybackSelectionDiagnostics.summary(info, provider: providerName, chosen: nil)
+            Self.playbackLog.error("playback_source_rejected error=\(Self.errorKind(error), privacy: .public) \(summary, privacy: .public)")
+            throw error
+        }
+    }
+
+    private static let playbackLog = Logger(subsystem: "com.cubbiestream.app", category: "MediaServerPlayback")
+
+    /// A credential-free label for a playback failure: the error case and HTTP status only,
+    /// never a URL or response body.
+    static func errorKind(_ error: Error) -> String {
+        switch error {
+        case JellyfinAPIError.unauthorized: "unauthorized"
+        case JellyfinAPIError.forbidden: "forbidden"
+        case JellyfinAPIError.requestFailed(let status): "http_\(status)"
+        case JellyfinAPIError.signInRouteMissing(let status): "sign_in_route_missing_\(status)"
+        case JellyfinAPIError.decodingFailed: "decoding_failed"
+        case JellyfinAPIError.invalidPlayback: "invalid_playback"
+        case JellyfinAPIError.invalidResponse: "invalid_response"
+        case JellyfinAPIError.invalidServerURL: "invalid_server_url"
+        case let error as URLError: "url_error_\(error.code.rawValue)"
+        default: "other"
         }
     }
 
@@ -282,7 +319,7 @@ enum SiloPlaybackSourceSelector {
         let audio = source.mediaStreams?.first { $0.type.caseInsensitiveCompare("Audio") == .orderedSame }
         let resolution = (video?.width).flatMap { width in video?.height.map { "\(width)×\($0)" } } ?? "—"
         let deliveredContainer = switch mode {
-        case .directPlay: source.container ?? "—"
+        case .directPlay: source.displayContainer ?? "—"
         case .directStream: "MP4 remux"
         case .transcoding: "HLS"
         }
@@ -361,9 +398,54 @@ enum JellyfinPlaybackSourceSelector {
 }
 
 extension JellyfinMediaSource {
+    private static let aetherContainers: Set<String> = [
+        "mkv", "matroska", "mp4", "m4v", "mov", "webm", "avi", "ts", "mpegts", "asf", "wmv", "flv", "ogg", "ogv"
+    ]
+
+    /// Container names as reported. Jellyfin passes through ffprobe's demuxer list for some
+    /// formats, so an MP4 file can arrive as `mov,mp4,m4a,3gp,3g2,mj2`.
+    var containerNames: [String] {
+        (container ?? "").lowercased().split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    /// True when any reported container name is one AetherEngine opens. Matching the whole
+    /// string sent ordinary MP4 files to a server transcode (or to "no playable stream" when the
+    /// account may not transcode).
     var isAetherCompatible: Bool {
-        guard let container else { return true }
-        return ["mkv", "mp4", "m4v", "mov", "webm", "avi", "ts", "mpegts", "asf", "wmv", "flv", "ogg", "ogv"].contains(container.lowercased())
+        let names = containerNames
+        return names.isEmpty || names.contains(where: Self.aetherContainers.contains)
+    }
+
+    /// A short container label for player diagnostics (`mp4`, not the demuxer list).
+    var displayContainer: String? {
+        let names = containerNames
+        if names.contains("mp4") { return "mp4" }
+        return names.first(where: Self.aetherContainers.contains) ?? names.first
+    }
+}
+
+/// A sanitized, single-line account of how a source was chosen from PlaybackInfo. It holds
+/// only flags, counts and codec/container names: never URLs, query strings, tokens, item or
+/// user IDs, so it is safe for device logs and bug reports.
+enum PlaybackSelectionDiagnostics {
+    static func summary(_ info: JellyfinPlaybackInfo, provider: String, chosen: PlaybackSource?) -> String {
+        let sources = info.mediaSources.enumerated().map { index, source in
+            "#\(index)[container=\(source.displayContainer ?? "none") aether=\(source.isAetherCompatible) "
+                + "dp=\(source.supportsDirectPlay) ds=\(source.supportsDirectStream) tc=\(source.supportsTranscoding) "
+                + "dsURL=\(source.directStreamUrl?.isEmpty == false) tcURL=\(source.transcodingUrl?.isEmpty == false)]"
+        }.joined(separator: " ")
+        let outcome = chosen.map { "mode=\(String(describing: $0.mode)) container=\($0.container) authHeader=\(!$0.httpHeaders.isEmpty)" }
+            ?? "mode=none"
+        return "provider=\(provider) sources=\(info.mediaSources.count) session=\(info.playSessionID != nil) "
+            + "error=\(sanitizedToken(info.errorCode)) \(outcome) \(sources)"
+    }
+
+    /// A server error code is an enum name (`NotAllowed`); anything else is dropped.
+    private static func sanitizedToken(_ value: String?) -> String {
+        guard let value, !value.isEmpty, value.count <= 40,
+              value.allSatisfy({ $0.isLetter || $0.isNumber }) else { return value == nil ? "none" : "redacted" }
+        return value
     }
 }
 

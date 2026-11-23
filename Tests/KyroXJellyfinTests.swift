@@ -6,11 +6,14 @@ private final class JellyfinStub: URLProtocol {
     static let lock = NSLock()
     nonisolated(unsafe) static var requests: [(url: URL, method: String, headers: [String: String], body: Data?)] = []
     nonisolated(unsafe) static var playbackInfo = Data()
+    /// Status codes forced for a route, keyed by path suffix (`/Users/AuthenticateByName`).
+    nonisolated(unsafe) static var statusOverrides: [String: Int] = [:]
 
-    static func reset(playbackInfo: String) {
+    static func reset(playbackInfo: String, statusOverrides: [String: Int] = [:]) {
         lock.lock(); defer { lock.unlock() }
         requests = []
         self.playbackInfo = Data(playbackInfo.utf8)
+        self.statusOverrides = statusOverrides
     }
     static func snapshot() -> [(url: URL, method: String, headers: [String: String], body: Data?)] {
         lock.lock(); defer { lock.unlock() }
@@ -35,9 +38,10 @@ private final class JellyfinStub: URLProtocol {
         Self.lock.lock()
         Self.requests.append((url, request.httpMethod ?? "GET", request.allHTTPHeaderFields ?? [:], body))
         let info = Self.playbackInfo
+        let overrides = Self.statusOverrides
         Self.lock.unlock()
         let path = url.path
-        let json: Data
+        var json: Data
         var status = 200
         if path.hasSuffix("/Users/AuthenticateByName") {
             json = Data(#"{"AccessToken":"jf-token","User":{"Id":"user-1","Name":"Jon"}}"#.utf8)
@@ -49,6 +53,11 @@ private final class JellyfinStub: URLProtocol {
             json = Data(); status = 204
         } else {
             json = Data(#"{}"#.utf8); status = 404
+        }
+        if let forced = overrides.first(where: { path.hasSuffix($0.key) })?.value {
+            status = forced
+            // An error body that echoes secrets must never surface in errors or logs.
+            if !(200..<300).contains(forced) { json = Data(#"{"Message":"denied api_key=jf-token"}"#.utf8) }
         }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
                                        headerFields: ["Content-Type": "application/json"])!
@@ -67,9 +76,139 @@ struct KyroXJellyfinTests {
         authorizationFormat()
         subpathResolution()
         try await jellyfinSignInAndPlayback()
+        try await rejectedCredentialsAreNormalized()
+        try await signedInFailuresKeepTheSession()
+        try await wrongListenerIsExplained()
+        try await mp4DemuxerListDirectPlays()
+        try await selectionDiagnosticsAreSanitized()
         try await silosWireFormatIsUnchanged()
         factoryAndProbeRules()
         print("Kyro X Jellyfin tests passed")
+    }
+
+    static func stubbedSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [JellyfinStub.self]
+        return URLSession(configuration: configuration)
+    }
+
+    static let jellyfinSession = MediaServerSession(serverURL: URL(string: "https://host.example.test")!,
+                                                    userID: "user-1", userName: "Jon", credential: "jf-token")
+
+    /// Sign-in: 401 and 403 are both a refused sign-in, for Jellyfin and Silo flavors alike.
+    static func rejectedCredentialsAreNormalized() async throws {
+        for flavor in [MediaBrowserFlavor.jellyfin(identity), .silo] {
+            let adapter = SiloMediaServerAdapter(session: stubbedSession(), flavor: flavor)
+            for status in [401, 403] {
+                JellyfinStub.reset(playbackInfo: "{}", statusOverrides: ["/Users/AuthenticateByName": status])
+                do {
+                    _ = try await adapter.authenticate(serverURL: URL(string: "https://host.example.test")!,
+                                                       username: "user", password: "not-logged")
+                    preconditionFailure("Expected rejected credentials to fail")
+                } catch {
+                    precondition(adapter.isAuthenticationFailure(error), "HTTP \(status) must be recognized as an auth failure")
+                    precondition(error.localizedDescription == "Authentication was rejected by the server.",
+                                 "Auth diagnostics must not expose response bodies or credentials")
+                }
+            }
+        }
+    }
+
+    /// Signed in: only 401 ends the session. A 403 (account may not play/transcode) stays a
+    /// visible error and must not send the user back to sign-in.
+    static func signedInFailuresKeepTheSession() async throws {
+        let adapter = SiloMediaServerAdapter(session: stubbedSession(), flavor: .jellyfin(identity))
+        JellyfinStub.reset(playbackInfo: "{}", statusOverrides: ["/PlaybackInfo": 401])
+        do { _ = try await adapter.playbackSource(session: jellyfinSession, itemID: "item-1"); preconditionFailure("401") }
+        catch { precondition(adapter.isAuthenticationFailure(error)) }
+
+        JellyfinStub.reset(playbackInfo: "{}", statusOverrides: ["/PlaybackInfo": 403])
+        do { _ = try await adapter.playbackSource(session: jellyfinSession, itemID: "item-1"); preconditionFailure("403") }
+        catch {
+            precondition(!adapter.isAuthenticationFailure(error), "403 after sign-in must not sign the user out")
+            precondition(SiloMediaServerAdapter.errorKind(error) == "forbidden")
+            precondition(error.localizedDescription.contains("403") && !error.localizedDescription.contains("jf-token"))
+        }
+
+        JellyfinStub.reset(playbackInfo: "{}", statusOverrides: ["/PlaybackInfo": 500])
+        do { _ = try await adapter.playbackSource(session: jellyfinSession, itemID: "item-1"); preconditionFailure("500") }
+        catch {
+            precondition(!adapter.isAuthenticationFailure(error))
+            precondition(SiloMediaServerAdapter.errorKind(error) == "http_500")
+        }
+    }
+
+    /// A Silo native-API/web port (or a missing proxy subpath) answers 404 on MediaBrowser
+    /// routes. Sign-in and "Test connection" explain that instead of a bare "HTTP 404".
+    static func wrongListenerIsExplained() async throws {
+        let adapter = SiloMediaServerAdapter(session: stubbedSession())
+        JellyfinStub.reset(playbackInfo: "{}", statusOverrides: ["/Users/AuthenticateByName": 404])
+        do {
+            _ = try await adapter.authenticate(serverURL: URL(string: "https://silo.example.test:8090")!,
+                                               username: "a", password: "b")
+            preconditionFailure("Expected missing sign-in route")
+        } catch {
+            precondition(!adapter.isAuthenticationFailure(error))
+            guard case JellyfinAPIError.signInRouteMissing(404) = error else { preconditionFailure("\(error)") }
+            precondition(error.localizedDescription.contains("8096"))
+        }
+
+        JellyfinStub.reset(playbackInfo: "{}", statusOverrides: ["/System/Info/Public": 404])
+        do {
+            _ = try await MediaServerAdapterFactory.probe(provider: .silo, serverURL: URL(string: "https://silo.example.test:8090")!,
+                                                          session: stubbedSession())
+            preconditionFailure("Expected probe failure")
+        } catch {
+            guard case JellyfinAPIError.signInRouteMissing(404) = error else { preconditionFailure("\(error)") }
+        }
+    }
+
+    /// Jellyfin reports many MP4 files with ffprobe's demuxer list as the container. Those must
+    /// direct play through Aether rather than fall through to a server transcode.
+    static func mp4DemuxerListDirectPlays() async throws {
+        let adapter = SiloMediaServerAdapter(session: stubbedSession(), flavor: .jellyfin(identity))
+        JellyfinStub.reset(playbackInfo: """
+        {"PlaySessionId":"ps-9","MediaSources":[{"Id":"ms-9","Container":"mov,mp4,m4a,3gp,3g2,mj2",
+         "SupportsDirectPlay":true,"SupportsDirectStream":false,"SupportsTranscoding":true,
+         "TranscodingUrl":"/videos/item-9/master.m3u8?api_key=jf-token",
+         "MediaStreams":[{"Type":"Video","Codec":"h264","Width":1920,"Height":1080}]}]}
+        """)
+        let source = try await adapter.playbackSource(session: jellyfinSession, itemID: "item-9")
+        precondition(source.mode == .directPlay, "MP4 demuxer list must direct play, got \(source.mode)")
+        precondition(source.container == "mp4")
+        precondition(URLComponents(url: source.url, resolvingAgainstBaseURL: false)?.path == "/Videos/item-9/stream")
+
+        let unknown = try JSONDecoder().decode(JellyfinMediaSource.self, from: Data(#"""
+        {"Id":"x","Container":"rmvb","SupportsDirectPlay":true,"SupportsDirectStream":false,"SupportsTranscoding":false}
+        """#.utf8))
+        precondition(!unknown.isAetherCompatible)
+        let matroska = try JSONDecoder().decode(JellyfinMediaSource.self, from: Data(#"""
+        {"Id":"y","Container":"matroska,webm","SupportsDirectPlay":true,"SupportsDirectStream":false,"SupportsTranscoding":false}
+        """#.utf8))
+        precondition(matroska.isAetherCompatible && matroska.displayContainer == "matroska")
+    }
+
+    /// The PlaybackInfo selection log line carries flags and codec names only.
+    static func selectionDiagnosticsAreSanitized() async throws {
+        let json = """
+        {"PlaySessionId":"secret-session","ErrorCode":"api_key=jf-token","MediaSources":[{"Id":"secret-source",
+         "Container":"mkv","SupportsDirectPlay":false,"SupportsDirectStream":true,"SupportsTranscoding":true,
+         "DirectStreamUrl":"/videos/secret-item/stream.mkv?api_key=jf-token",
+         "TranscodingUrl":"/videos/secret-item/master.m3u8?api_key=jf-token"}]}
+        """
+        let info = try JSONDecoder().decode(JellyfinPlaybackInfo.self, from: Data(json.utf8))
+        let client = JellyfinAPIClient(serverURL: URL(string: "https://host.example.test")!, accessToken: "jf-token",
+                                       clientIdentity: identity)
+        let source = try JellyfinPlaybackSourceSelector.select(from: info, client: client, itemID: "secret-item",
+                                                               deviceID: "dev-1")
+        let summary = PlaybackSelectionDiagnostics.summary(info, provider: "jellyfin", chosen: source)
+        for secret in ["jf-token", "api_key", "secret", "host.example.test", "dev-1", "/videos"] {
+            precondition(!summary.contains(secret), "Diagnostics leaked \(secret): \(summary)")
+        }
+        precondition(summary.contains("mode=directStream") && summary.contains("error=redacted")
+            && summary.contains("dsURL=true") && summary.contains("authHeader=true"), summary)
+        let none = PlaybackSelectionDiagnostics.summary(info, provider: "silo", chosen: nil)
+        precondition(none.contains("mode=none") && none.contains("sources=1"))
     }
 
     static func authorizationFormat() {

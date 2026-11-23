@@ -4,6 +4,12 @@ import UIKit
 import Observation
 import OSLog
 
+// Adapted from Silo (AGPL-3.0-or-later), Copyright (C) 2026 Silo Media L.L.C. and contributors.
+// Only `HomeView` in this file contains donor-derived code (jmargocubs/Kyro @ ae62d49,
+// iosApp/iosApp/Screens/Home/HomeView.swift and Feed/HomeFeedRow.swift; modified 2026-11-23).
+// The player views (FullScreenPlaybackView, PlayerScrubberView, UpNextOverlay, PlaybackSettingsPanel)
+// are Kyro X's own. See docs/silo-agpl-compliance.md.
+
 private let movieAutoplayLog = Logger(subsystem: "com.cubbiestream.app", category: "MovieAutoplay")
 
 struct CubbieStreamRootView: View {

@@ -1,5 +1,9 @@
 import SwiftUI
 
+// Adapted from Silo (AGPL-3.0-or-later), Copyright (C) 2026 Silo Media L.L.C. and contributors.
+// Only the "More Like This" header in `RelatedTitlesSection` is donor-derived (jmargocubs/Kyro @ ae62d49,
+// iosApp/iosApp/Screens/Detail/Phone/PhoneSimilarRail.swift; modified 2026-11-23).
+
 /// Details for a title from a trending row. It opens at once from TMDB's own metadata; whether the
 /// title is on the active server is checked separately and never delays the page. A movie confirmed
 /// by exact TMDB ID gets Play here. A confirmed series asks Home to navigate to its library detail.

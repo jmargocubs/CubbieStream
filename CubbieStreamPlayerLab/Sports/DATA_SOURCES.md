@@ -18,6 +18,40 @@ serve/return statistics and external tennis supplements, and Sleeper event
 details remain outside this focused subset. The soccer picker never builds a
 route from user input and never requests all 45 competitions at once.
 
+## Tennis statistics and player context review
+
+Reviewed the donor's `Tennis/TMLMatchStatsClient.swift`,
+`Tennis/WTAMatchStatsClient.swift`, and `Tennis/TennisPlayerInfoClient.swift`
+against the current `SportsFeedGame`. The selected game's **ESPN-published
+per-set scores** now appear in Details as exact match data; missing sets remain
+blank. This is not a serve/return box score or a player profile.
+
+No additional endpoint is enabled in this branch:
+
+- TennisMyLife's [published data-use terms](https://stats.tennismylife.org/tennis-match-database)
+  permit personal, educational, and non-commercial research use only. The donor
+  downloads a current-season CSV and matches completed matches by both players,
+  round, oriented set scores, and a unique tournament candidate. Kyro X's
+  distribution rights for those derived datasets are not established, so ATP
+  and WTA serve/return figures from TML remain unavailable.
+- The donor's WTA adapter uses an undocumented, keyless three-request chain
+  (`tournaments` → `matches` → `stats`) and requires an unambiguous exact
+  tournament/player/set match. [WTA's posted terms](https://www.wtatennis.com/terms-and-conditions)
+  prohibit automated access to WTA sites except search indexing. We did not
+  assume a public response grants reuse rights, so WTA per-match service stats
+  remain unavailable without permission or an approved licensed source.
+- The donor's theScore player-info adapter uses undocumented event/match routes
+  and a unique event/date/player crosswalk to obtain ranking, country,
+  head-to-head and recent-results context. No documented third-party API grant
+  for Kyro X was verified; this is context rather than per-match statistics.
+  Player profiles and head-to-head remain unavailable instead of guessing an
+  identity or fetching unapproved endpoints.
+
+These restrictions are an implementation safety decision, not a legal opinion.
+The current ESPN singles scoreboard and player-ID-tagged news remain the only
+enabled tennis requests. No new dependency, key, paid service or background
+request is introduced by the set-score presentation.
+
 Portrait event presentation has Watch, Details, and Guide tabs. Watch mounts
 the existing inline surface; leaving it minimizes that session to the shared
 mini player. Details displays only available data. Guide offers the selected

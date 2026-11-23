@@ -233,6 +233,21 @@ struct SportsHubView: View {
             if let venue = game.venue { Label(venue, systemImage: "mappin") }
             if let broadcast = game.broadcast { Text("Listed broadcaster: \(broadcast)") }
             Text("Game data: \(game.source)").font(.caption).foregroundStyle(KyroTheme.textSecondary)
+            if game.league == .atp || game.league == .wta {
+                if !game.sets.isEmpty {
+                    Text("ESPN SET SCORES").font(.headline)
+                    ForEach(game.sets, id: \.number) { set in
+                        HStack {
+                            Text(set.away ?? "—").frame(maxWidth: .infinity, alignment: .leading)
+                            Text("Set \(set.number)")
+                            Text(set.home ?? "—").frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                        .font(.caption.monospacedDigit())
+                    }
+                }
+                Text("Serve, return, ranking, and head-to-head statistics are unavailable from the enabled sources.")
+                    .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+            }
             if store.detailLoading { ProgressView("Loading game details") }
             if store.detailStale { Text("Showing saved game details").font(.caption) }
             if let error = store.detailError {

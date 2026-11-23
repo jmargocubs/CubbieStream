@@ -94,6 +94,16 @@ struct LiveTVView: View {
                     }
                 }
                 Spacer()
+                NavigationLink {
+                    SportsHubView(service: service)
+                        .navigationTitle("Sports")
+                        .toolbarTitleDisplayMode(.inline)
+                } label: {
+                    Image(systemName: "sportscourt")
+                        .font(.headline).frame(width: 44, height: 44)
+                        .background(IPTVPalette.surface, in: Circle())
+                }
+                .accessibilityLabel("Sports Hub")
                 Button { showProviders = true } label: {
                     Image(systemName: "slider.horizontal.3")
                         .font(.headline).frame(width: 44, height: 44)

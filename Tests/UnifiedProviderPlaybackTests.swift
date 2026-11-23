@@ -1,0 +1,176 @@
+import Foundation
+// host-test-extra: CubbieStreamPlayerLab/App/UnifiedSourceSettingsView.swift
+
+private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked Sendable {
+    var provider: MediaServerProvider { .jellyfin }
+    var operations: Set<MediaServerOperation> { [] }
+
+    var catalogItems: [MediaItem] = []
+    var lastRequestedPlaybackItemID: String?
+
+    func authenticate(serverURL: URL, username: String, password: String) async throws -> MediaServerSession {
+        MediaServerSession(serverURL: serverURL, userID: "u1", userName: username, credential: "cred")
+    }
+    func restoreSession(from storedCredential: String) -> MediaServerSession? {
+        MediaServerSession(serverURL: URL(string: "http://example.com")!, userID: "u1", userName: "User", credential: storedCredential)
+    }
+    func storedCredential(for session: MediaServerSession) throws -> String { session.credential }
+    func isAuthenticationFailure(_ error: Error) -> Bool { false }
+    func serverInfo(session: MediaServerSession) async throws -> MediaServerInfo {
+        MediaServerInfo(serverName: "Test", version: "1", id: "s1")
+    }
+    func libraries(session: MediaServerSession) async throws -> [MediaLibrary] { [] }
+    func libraryPage(session: MediaServerSession, kind: MediaKind, startIndex: Int,
+                     sort: LibrarySort, genre: String?, watchFilter: LibraryWatchFilter) async throws -> MediaServerPage {
+        let matching = catalogItems.filter { $0.kind == kind }
+        let paged = Array(matching.dropFirst(startIndex).prefix(50))
+        return MediaServerPage(items: paged, totalCount: matching.count)
+    }
+    func discoveryPage(session: MediaServerSession, kind: DiscoveryKind, startIndex: Int) async throws -> MediaServerPage {
+        MediaServerPage(items: [], totalCount: 0)
+    }
+    func search(session: MediaServerSession, query: String, startIndex: Int) async throws -> MediaServerPage {
+        MediaServerPage(items: [], totalCount: 0)
+    }
+    func genres(session: MediaServerSession) async throws -> [String] { [] }
+    func nextUpPage(session: MediaServerSession, seriesID: String?, limit: Int) async throws -> MediaServerPage {
+        MediaServerPage(items: [], totalCount: 0)
+    }
+    func seasons(session: MediaServerSession, seriesID: String) async throws -> [MediaItem] { [] }
+    func episodes(session: MediaServerSession, seriesID: String, seasonID: String) async throws -> [MediaItem] { [] }
+    func item(session: MediaServerSession, id: String) async throws -> MediaItem {
+        guard let found = catalogItems.first(where: { $0.id == id }) else {
+            throw MediaServerError.unauthorized
+        }
+        return found
+    }
+    func providerIDPage(session: MediaServerSession, kind: MediaKind, startIndex: Int, limit: Int) async throws -> MediaServerProviderIDPage {
+        MediaServerProviderIDPage(items: [], totalCount: 0)
+    }
+    func exactProviderIDPage(session: MediaServerSession, kind: MediaKind, tmdbID: Int) async throws -> MediaServerProviderIDPage {
+        MediaServerProviderIDPage(items: [], totalCount: 0)
+    }
+    func candidateProviderIDPage(session: MediaServerSession, kind: MediaKind, searchTerm: String, limit: Int) async throws -> MediaServerPage {
+        MediaServerPage(items: [], totalCount: 0)
+    }
+    func artworkData(session: MediaServerSession, at url: URL) async throws -> Data { Data() }
+    func playbackSource(session: MediaServerSession, itemID: String) async throws -> PlaybackSource {
+        lastRequestedPlaybackItemID = itemID
+        return PlaybackSource(url: URL(string: "http://example.com/play/\(itemID)")!,
+                              httpHeaders: [:], mode: .directPlay, container: "mp4",
+                              videoCodec: "h264", audioCodec: "aac", resolution: "1080p")
+    }
+}
+
+@main struct UnifiedProviderPlaybackTests {
+    static func main() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("unified-playback-tests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let runtime = await UnifiedLibraryRuntime(connectionStore: nil, directory: tempDir)
+
+        let provider1 = UnifiedProviderID("media-server:test-provider-1")
+        let provider2 = UnifiedProviderID("media-server:test-provider-2")
+        let adapter1 = MockTestMediaServerAdapter()
+        let adapter2 = MockTestMediaServerAdapter()
+        let session1 = MediaServerSession(serverURL: URL(string: "http://srv1.local")!, userID: "u1", userName: "User1", credential: "c1")
+        let session2 = MediaServerSession(serverURL: URL(string: "http://srv2.local")!, userID: "u2", userName: "User2", credential: "c2")
+
+        await runtime.registerSession(providerID: provider1, adapter: adapter1, session: session1, name: "Provider One")
+        await runtime.registerSession(providerID: provider2, adapter: adapter2, session: session2, name: "Provider Two")
+
+        // 1. Exact Provider Item ID & Special Characters in Playback Resolution
+        let complexOpaqueID = "custom/path:Item-ID_999#123@xyz"
+        let avail1 = UnifiedAvailability(providerID: provider1, providerItemID: complexOpaqueID,
+                                         isPlayable: true,
+                                         progress: UnifiedPlaybackProgress(positionSeconds: 120.0, isPlayed: false))
+        let source1 = try await runtime.playbackSource(for: avail1)
+        try expect(adapter1.lastRequestedPlaybackItemID == complexOpaqueID,
+                   "Exact provider item ID must be forwarded to adapter without alteration or canonicalization")
+        try expect(source1.url.absoluteString == "http://example.com/play/\(complexOpaqueID)",
+                   "Playback source URL must reflect exact provider item ID")
+
+        // 2. Exact Provider Progress Ownership & Display Availability Selection
+        let avail2 = UnifiedAvailability(providerID: provider2, providerItemID: "item-p2-clean",
+                                         isPlayable: true,
+                                         progress: UnifiedPlaybackProgress(positionSeconds: 0, isPlayed: false))
+        let unifiedItem = UnifiedLibraryItem(id: "movie:tmdb:9999", title: "Test Cinema", year: 2024,
+                                             kind: .movie, externalIDs: UnifiedExternalIDs(tmdb: "9999"),
+                                             availability: [avail1, avail2])
+
+        let displayAvail = runtime.displayAvailability(for: unifiedItem)
+        try expect(displayAvail?.providerID == provider1,
+                   "displayAvailability must prioritize in-progress availability over unplayed")
+
+        let mediaItem1 = runtime.mediaItem(unifiedItem, availability: avail1)
+        try expect(mediaItem1.resumePositionTicks == 1_200_000_000,
+                   "MediaItem must preserve exact provider 1 progress ticks (120s * 10M)")
+        try expect(mediaItem1.isPlayed == false, "MediaItem must preserve played state")
+
+        let mediaItem2 = runtime.mediaItem(unifiedItem, availability: avail2)
+        try expect(mediaItem2.resumePositionTicks == 0,
+                   "MediaItem must preserve exact provider 2 progress ticks (0s)")
+
+        // Manual override selects provider 2
+        let overridden = UnifiedSourceSelectionPolicy.manualOverride(providerID: provider2, among: unifiedItem.availability)
+        try expect(overridden?.providerItemID == "item-p2-clean",
+                   "Manual override must yield the exact chosen provider item ID")
+        _ = try await runtime.playbackSource(for: overridden!)
+        try expect(adapter2.lastRequestedPlaybackItemID == "item-p2-clean",
+                   "Manual override must route to provider 2 with exact provider 2 item ID")
+
+        // 3. User-Initiated Refresh & Invalidation Mechanism
+        adapter1.catalogItems = [
+            MediaItem(id: "item-101", title: "Alpha Movie", subtitle: "", kind: .movie,
+                      imageURL: nil, accent: "blue", year: 2020),
+            MediaItem(id: "item-102", title: "Beta Movie", subtitle: "", kind: .movie,
+                      imageURL: nil, accent: "blue", year: 2021)
+        ]
+        let initialGen = runtime.catalogGeneration
+        try await runtime.refresh(providerID: provider1)
+        try expect(runtime.catalogGeneration > initialGen,
+                   "User-initiated refresh must advance catalogGeneration")
+
+        let page1 = try await runtime.query(UnifiedLibraryQuery(kind: .movie, providerID: provider1, limit: 10))
+        try expect(page1.items.count == 2,
+                   "Initial refresh must index catalog items into the disk snapshot")
+
+        // Provider adds a new item; re-refresh
+        adapter1.catalogItems.append(
+            MediaItem(id: "item-103", title: "Gamma Movie", subtitle: "", kind: .movie,
+                      imageURL: nil, accent: "blue", year: 2022)
+        )
+        let beforeSecondRefreshGen = runtime.catalogGeneration
+        try await runtime.refresh(providerID: provider1)
+        try expect(runtime.catalogGeneration > beforeSecondRefreshGen,
+                   "Subsequent user-initiated refresh must again advance catalogGeneration")
+
+        let page2 = try await runtime.query(UnifiedLibraryQuery(kind: .movie, providerID: provider1, limit: 10))
+        try expect(page2.items.count == 3,
+                   "User refresh must reload provider catalog and replace index atomically")
+
+        // refreshAll
+        let beforeRefreshAllGen = runtime.catalogGeneration
+        await runtime.refreshAll()
+        try expect(runtime.catalogGeneration > beforeRefreshAllGen,
+                   "refreshAll must advance catalogGeneration")
+
+        // 4. Provider Invalidation & Disconnect
+        await runtime.unregisterSession(providerID: provider1)
+        let queryAfterUnregister = try await runtime.query(UnifiedLibraryQuery(kind: .movie, limit: 10))
+        try expect(queryAfterUnregister.items.allSatisfy { !$0.availability.contains(where: { $0.providerID == provider1 }) },
+                   "Unregistered provider must immediately be excluded from unified queries")
+
+        print("Unified provider playback identity and refresh tests passed")
+    }
+
+    private static func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+        if !condition() { throw TestFailure(message) }
+    }
+}
+
+private struct TestFailure: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+}

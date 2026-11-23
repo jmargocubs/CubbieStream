@@ -35,6 +35,12 @@ struct CubbieStreamRootView: View {
         model.libraryService.isAuthenticated && !startupFinished && !hasHomeContent
     }
 
+    private var unifiedSourcesKey: String {
+        let saved = model.connections.map { "\($0.id):\(model.connectionStore?.hasCredential(id: $0.id) == true)" }.joined(separator: ",")
+        let iptvIDs = iptv.providers.filter { $0.kind == .xtream }.map { $0.id.uuidString }.joined(separator: ",")
+        return "\(saved)|\(iptvIDs)|\(model.serviceGeneration)"
+    }
+
     var body: some View {
         Group {
         TabView(selection: $model.selectedTab) {
@@ -128,8 +134,9 @@ struct CubbieStreamRootView: View {
             ArtworkDiagnostics.recordFlash("scene phase=\(String(describing: phase)) \(ArtworkCacheMonitor.summary())")
 #endif
         }
-        .task {
+        .task(id: unifiedSourcesKey) {
             await model.libraryService.restoreSavedSessionIfNeeded()
+            await model.unifiedLibrary.prepare(iptv: iptv)
             startupFinished = true
             if !model.hasConnections && !sourcePrompted {
                 sourcePrompted = true
@@ -151,8 +158,10 @@ struct CubbieStreamRootView: View {
     @ViewBuilder private func destination(for tab: AppTab) -> some View {
         switch tab {
         case .home: HomeView(model: model, path: $homePath)
-        case .movies: MediaCatalogSourceView(title: "Movies", kind: .movie, model: model, iptv: iptv)
-        case .shows: MediaCatalogSourceView(title: "TV Shows", kind: .series, model: model, iptv: iptv)
+        case .movies: UnifiedMediaCatalogView(title: "Movies", kind: .movie, runtime: model.unifiedLibrary,
+                                               artworkService: model.libraryService)
+        case .shows: UnifiedMediaCatalogView(title: "TV Shows", kind: .series, runtime: model.unifiedLibrary,
+                                              artworkService: model.libraryService)
         case .live: LiveTVView(service: iptv)
         case .discover: DiscoverView(model: model, path: $discoverPath)
         case .settings: SettingsView(model: model, iptv: iptv)
@@ -191,13 +200,11 @@ struct HomeView: View {
     /// Silo-style resume-first feed: a floating header over a clear runway, then Continue Watching
     /// and Next Up stills, then poster shelves. There is no hero.
     var body: some View {
-        let sections = HomeFeedPlanner.sections(rows: service.discoveryRows, nextUp: service.nextUpEpisodes,
-                                                configuration: rowConfiguration)
         ZStack(alignment: .top) {
             SiloColor.background.ignoresSafeArea()
             Group {
-                if !sections.isEmpty {
-                    feed(sections)
+                if model.unifiedLibrary.isPreparing || !model.unifiedLibrary.providers.isEmpty {
+                    feed()
                 } else if service.isLoading {
                     ScrollView { SiloPosterRowsSkeleton().padding(.top, Self.runway) }
                         .scrollDisabled(true)
@@ -239,28 +246,11 @@ struct HomeView: View {
     /// Header height plus its padding: the first row starts below it.
     private static let runway: CGFloat = SiloMetrics.topBarIconHitSize + SiloMetrics.smallPadding * 2 + 8
 
-    private func feed(_ sections: [HomeFeedSection]) -> some View {
+    private func feed() -> some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: HomeFeedMetrics.sectionSpacing) {
                 Color.clear.frame(height: Self.runway - HomeFeedMetrics.sectionSpacing)
-                ForEach(sections) { section in
-                    SiloFeedRow(
-                        title: section.title, icon: section.icon, items: section.items,
-                        usesStills: section.style == .still, loader: .library(service),
-                        showsProgress: section.kind == .continueWatching,
-                        hasMore: section.hasMore,
-                        onLoadMore: { Task { await service.loadMoreDiscovery(section.kind) } },
-                        onAppearItem: { index in
-                            ArtworkPrefetch.prefetch(items: section.items, around: index, service: service,
-                                                     wide: section.style == .still,
-                                                     targetPixelWidth: section.style == .still ? 720 : 360)
-                        },
-                        onSelect: { select(.library($0)) },
-                        onPlay: section.style == .still ? { item in Task { await play(item) } } : nil)
-                }
-                if service.isLoading {
-                    ProgressView().tint(SiloColor.onSurface).frame(maxWidth: .infinity)
-                }
+                UnifiedHomeShelf(runtime: model.unifiedLibrary, artworkService: service) { model.selectedTab = .movies }
             }
             .padding(.bottom, HomeFeedMetrics.bottomRunway)
             .kyroBottomClearance(base: 0)
@@ -268,7 +258,7 @@ struct HomeView: View {
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 6 } action: { _, value in
             withAnimation(.easeOut(duration: SiloMetrics.normalDuration)) { scrolled = value }
         }
-        .refreshable { await service.refreshLibraries() }
+        .refreshable { await model.unifiedLibrary.refreshAll() }
     }
 
     /// Wordmark pinned with the utilities; a glass strip appears once rows scroll underneath.

@@ -80,6 +80,10 @@ struct LiveTVView: View {
             }
         }
         .task(id: IPTVGuideModel.catalogKey(for: service)) { await model.rebuildCatalog(service: service) }
+        // A missing, expired or never-loaded guide is fetched once per session without the viewer asking.
+        .task(id: guideEnsureKey) {
+            if let id = service.selectedProviderID { service.ensureGuide(providerID: id) }
+        }
         .task(id: model.rowsKey) { await model.updateRows(service: service) }
         .onAppear { model.refreshPersonalLists(service: service) }
         .onChange(of: service.selectedProviderID) { old, _ in
@@ -118,7 +122,15 @@ struct LiveTVView: View {
         return progress.guide
     }
 
-    private var isGuideLoading: Bool { guideStage == .loading }
+    private var isGuideLoading: Bool {
+        guideStage == .loading || service.guideStatus(for: service.selectedProviderID)?.state == .importing
+    }
+
+    /// Changes when the selected provider or its channel availability changes: the moments the guide
+    /// may need loading (first launch with a cached catalog, switching providers).
+    private var guideEnsureKey: String {
+        "\(service.selectedProviderID?.uuidString ?? "none"):\(service.channels.isEmpty)"
+    }
 
     private func list(for source: IPTVChannelRoute.Source) -> [IPTVChannel] {
         switch source {
@@ -284,58 +296,67 @@ struct LiveTVView: View {
 
     // MARK: Banner
 
-    private enum BannerAction { case refresh, retryGuide }
-
-    private var bannerContent: (text: String, action: BannerAction?)? {
-        let guideMessage: String? = {
-            guard let progress = service.importProgress, progress.providerID == service.selectedProviderID,
-                  progress.guide == .failed else { return nil }
-            return progress.guideMessage.map { "Guide: \($0)" }
-        }()
-        let notice = selectedProvider?.catalogTruncated == true
+    private var guideNotice: IPTVGuideNotice? {
+        let truncated = selectedProvider?.catalogTruncated == true
             ? "Channel limit reached: only the first \(IPTVCatalogLimits.maximumChannels.formatted()) channels were imported."
             : nil
-        guard let text = IPTVGuideContentState.banner(
-            errorMessage: service.errorMessage, catalogNotice: notice, guideMessage: guideMessage,
-            hasGuide: !service.programs.isEmpty, isGuideLoading: isGuideLoading) else { return nil }
-        if service.errorMessage != nil { return (text, .refresh) }
-        if notice != nil { return (text, nil) }
-        return (text, .retryGuide)
+        let providerID = service.selectedProviderID
+        return IPTVGuideNotice.resolve(
+            errorMessage: service.errorMessage, catalogNotice: truncated,
+            status: service.guideStatus(for: providerID), hasGuide: service.hasGuide(for: providerID),
+            isGuideLoading: isGuideLoading)
     }
 
     @ViewBuilder private var banner: some View {
         if service.isLoading {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Refreshing…").font(.caption).foregroundStyle(IPTVPalette.textSecondary)
-                Spacer()
-            }
-            .padding(.horizontal, 20).padding(.bottom, 6)
-        } else if let banner = bannerContent {
-            HStack(spacing: 10) {
-                Label(banner.text, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption).foregroundStyle(.orange).lineLimit(2)
-                Spacer(minLength: 4)
-                if let action = banner.action {
-                    Button("Retry") { run(action) }.font(.caption.weight(.bold))
+            progressRow("Refreshing…")
+        } else if isGuideLoading {
+            progressRow("Updating program guide…")
+        } else if let notice = guideNotice {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(notice.text, systemImage: notice.tone == .info ? "info.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(notice.tone == .info ? IPTVPalette.textSecondary : .orange)
+                    .lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("iptv.guide.notice")
+                if notice.offersRetry || notice.offersRefresh {
+                    HStack(spacing: 10) {
+                        if notice.offersRetry {
+                            Button("Retry") { retryGuide() }.accessibilityIdentifier("iptv.guide.retry")
+                        }
+                        if notice.offersRefresh {
+                            // A channel-refresh error offers one control: re-run the refresh.
+                            Button(notice.isChannelError ? "Retry" : "Refresh") { refreshProvider() }
+                                .accessibilityIdentifier("iptv.guide.refresh")
+                        }
+                    }
+                    .font(.caption.weight(.bold)).buttonStyle(.bordered).controlSize(.small).tint(IPTVPalette.highlight)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20).padding(.bottom, 6)
         }
     }
 
-    private func run(_ action: BannerAction) {
-        switch action {
-        case .refresh:
-            guard let id = service.selectedProviderID else { return }
-            Task { try? await service.refresh(providerID: id) }
-        case .retryGuide:
-            if let id = service.selectedProviderID, guideStage == .failed {
-                service.retryImportStage(providerID: id, guide: true)
-            } else {
-                Task { await service.refreshSelectedGuide() }
-            }
+    private func progressRow(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(text).font(.caption).foregroundStyle(IPTVPalette.textSecondary)
+            Spacer()
         }
+        .padding(.horizontal, 20).padding(.bottom, 6)
+    }
+
+    /// Re-runs only the guide import. The service owns the work, so leaving this screen does not cancel it.
+    private func retryGuide() {
+        guard let id = service.selectedProviderID else { return }
+        Task { await service.importGuide(providerID: id) }
+    }
+
+    /// Reloads channels and the guide. Favorites, categories and the guide's scroll position are keyed
+    /// by channel and provider ids, which a refresh keeps.
+    private func refreshProvider() {
+        guard let id = service.selectedProviderID else { return }
+        Task { try? await service.refresh(providerID: id) }
     }
 
     // MARK: States
@@ -367,7 +388,7 @@ struct LiveTVView: View {
 
     private func failedState(_ message: String) -> some View {
         stateCard(icon: "exclamationmark.triangle.fill", title: "Couldn’t load channels", message: message) {
-            Button("Try Again") { run(.refresh) }
+            Button("Try Again") { refreshProvider() }
                 .buttonStyle(.borderedProminent).tint(IPTVPalette.accent).foregroundStyle(IPTVPalette.textPrimary)
             Button("Manage Providers") { showProviders = true }
         }
@@ -376,7 +397,7 @@ struct LiveTVView: View {
     private var noChannelsState: some View {
         stateCard(icon: "tv.slash", title: "No channels yet",
                   message: "This provider hasn’t returned any playable channels. Refresh it or check its settings.") {
-            Button("Refresh") { run(.refresh) }
+            Button("Refresh") { refreshProvider() }
                 .buttonStyle(.borderedProminent).tint(IPTVPalette.accent).foregroundStyle(IPTVPalette.textPrimary)
             Button("Manage Providers") { showProviders = true }
         }
@@ -618,6 +639,8 @@ struct IPTVChannelDetailView: View {
         }
         .background(IPTVPalette.background).scrollIndicators(.hidden)
         .navigationBarTitleDisplayMode(.inline)
+        // Falls back to the panel's per-channel guide when the XMLTV export has nothing for this channel.
+        .task(id: activeChannel.id) { await service.loadShortGuide(for: activeChannel) }
         .task(id: channel.id) {
             play(channel)
             while !Task.isCancelled {
@@ -749,20 +772,35 @@ struct IPTVChannelDetailView: View {
         }.padding(20)
     }
 
+    /// Why the schedule is empty, from the provider's last guide import (sanitized, no URLs).
+    private var emptyScheduleExplanation: String {
+        let providerID = activeChannel.providerID
+        if service.guideStatus(for: providerID)?.state == .importing { return "The program guide is updating." }
+        if let status = service.guideStatus(for: providerID), status.state == .failed, let message = status.message {
+            return message + " You can still watch this channel live."
+        }
+        if service.hasGuide(for: providerID) {
+            return "The provider's guide has no listings for this channel. You can still watch it live."
+        }
+        return "The program guide has not loaded. You can still watch this channel live."
+    }
+
     private var scheduleSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Schedule").font(.title2.bold())
                 Spacer()
-                Button { Task { await service.refreshSelectedGuide() } } label: {
+                Button { Task { await service.importGuide(providerID: activeChannel.providerID) } } label: {
                     Label("Refresh", systemImage: "arrow.clockwise").font(.caption.weight(.semibold))
-                }.disabled(service.isLoading)
+                }
+                .disabled(service.isLoading || service.guideStatus(for: activeChannel.providerID)?.state == .importing)
+                .accessibilityIdentifier("iptv.schedule.refresh")
             }
             if schedule.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "calendar.badge.exclamationmark").font(.title)
                     Text("No guide data available").font(.headline)
-                    Text("You can still watch this channel live. Add or refresh an XMLTV guide from provider settings.")
+                    Text(emptyScheduleExplanation)
                         .font(.caption).foregroundStyle(IPTVPalette.textSecondary).multilineTextAlignment(.center)
                 }.frame(maxWidth: .infinity).padding(30)
                     .background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 18))

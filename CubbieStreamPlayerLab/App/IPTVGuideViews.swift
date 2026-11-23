@@ -81,7 +81,9 @@ struct IPTVGuideView: View {
     private let metrics = IPTVGuideMetrics.regular
 
     var body: some View {
-        let revision = IPTVGuideRevision.value(for: service.programs)
+        // `guideRevision` changes on every guide import, so a re-import that yields identical programme ids
+        // (same count, same endpoints) still refreshes the rows.
+        let revision = service.guideRevision
         VStack(spacing: 0) {
             grid(revision: revision)
         }

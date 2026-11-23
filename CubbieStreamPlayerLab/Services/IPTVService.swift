@@ -7,12 +7,18 @@ import OSLog
 final class IPTVService {
     private(set) var providers: [IPTVProvider] = []
     private(set) var channels: [IPTVChannel] = []
+    /// Every provider's kept programmes, flattened. Lookups go through `guides`; this exists for
+    /// cheap change tracking and callers that only need to know whether any guide data is loaded.
     private(set) var programs: [EPGProgram] = []
     private(set) var isLoading = false
     private(set) var errorMessage: String?
     private(set) var importProgress: IPTVImportProgress?
     /// Last guide import per provider: programmes kept versus seen, and whether it was cut short.
     private(set) var lastGuideSummary: [UUID: IPTVGuideSummary] = [:]
+    /// Persisted, sanitized outcome of the last guide import per provider. Survives a relaunch.
+    private(set) var guideStatuses: [UUID: IPTVGuideStatus] = [:]
+    /// Bumped whenever guide data is replaced, so the grid re-reads programmes.
+    private(set) var guideRevision = 0
     private(set) var lastImportMetrics: IPTVImportMetrics?
     /// Latest size-bounded download per stage ("live channel list", "movie list", "program guide"…):
     /// limit, observed bytes, attempts. Holds no URLs or credentials.
@@ -26,7 +32,10 @@ final class IPTVService {
     private let retryDelays: [Duration]
     @ObservationIgnored private var vodStores: [String: IPTVVODStore] = [:]
     private(set) var vodCatalogStates: [String: IPTVVODCatalogState] = [:]
-    private var guideAliases: [String: String] = [:]
+    @ObservationIgnored private var guides: [UUID: IPTVProviderGuide] = [:]
+    @ObservationIgnored private var guideImportTasks: [UUID: Task<IPTVGuideStatus, Never>] = [:]
+    @ObservationIgnored private var autoGuideAttempted: Set<UUID> = []
+    @ObservationIgnored private var shortGuides: [String: [EPGProgram]] = [:]
     private var channelImportTasks: [UUID: Task<Void, Never>] = [:]
     private var optionalLoadTasks: [UUID: Task<Void, Never>] = [:]
     private var persistenceTasks: [UUID: Task<Void, Never>] = [:]
@@ -35,17 +44,16 @@ final class IPTVService {
     private var searchDocuments: [UUID: [IPTVChannelSearchDocument]] = [:]
     @ObservationIgnored private var searchIndexTasks: [UUID: Task<[IPTVChannelSearchDocument], Never>] = [:]
     @ObservationIgnored private var searchIndexGenerations: [UUID: UUID] = [:]
-    @ObservationIgnored private var programsByChannelID: [String: [EPGProgram]] = [:]
-    @ObservationIgnored private var guideIDsByNormalizedName: [String: [String]] = [:]
     private let timingLog = Logger(subsystem: "com.cubbiestream.app", category: "IPTVImport")
+    private let guideLog = Logger(subsystem: "com.cubbiestream.app", category: "IPTVGuide")
 
     private static let providerKey = "iptv.providers.v1"
     private static let favoriteKey = "iptv.favorites.v1"
     private static let recentKey = "iptv.recents.v1"
+    private static let guideStatusKey = "iptv.guideStatus.v1"
     private static let maxPlaylistBytes = IPTVCatalogLimits.maximumPlaylistBytes
     private static let maxGuideBytes = IPTVCatalogLimits.maximumGuideDownloadBytes
     private static let maxChannels = IPTVCatalogLimits.maximumChannels
-    private static let maxPrograms = IPTVCatalogLimits.maximumPrograms
 
     init(keychain: any SessionStorage = KeychainStore(), session: URLSession = .shared,
          defaults: UserDefaults = .standard, cacheDirectory: URL? = nil,
@@ -57,6 +65,15 @@ final class IPTVService {
         self.cacheDirectory = cacheDirectory ??
             FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("CubbieStreamIPTV", isDirectory: true)
+        if let data = defaults.data(forKey: Self.guideStatusKey),
+           var saved = try? JSONDecoder().decode([UUID: IPTVGuideStatus].self, from: data) {
+            // An import that was running when the app last stopped never finished.
+            for (id, status) in saved where status.state == .importing {
+                saved[id] = .failed(.interrupted, "The last guide update was interrupted before it finished.",
+                                    now: status.updatedAt)
+            }
+            guideStatuses = saved
+        }
         if let data = defaults.data(forKey: Self.providerKey),
            let saved = try? JSONDecoder().decode([IPTVProvider].self, from: data) {
             providers = saved
@@ -67,11 +84,11 @@ final class IPTVService {
                     Self.readCachedCatalogs(providers: saved, directory: directory)
                 }.value
                 guard let self else { return }
-                self.channels = snapshot.channels
-                self.programs = snapshot.programs
-                self.guideAliases = snapshot.aliases
-                self.searchDocuments = snapshot.searchDocuments
-                self.rebuildGuideIndex()
+                // An import that finished while the cache was loading is newer than the cache.
+                if self.channels.isEmpty { self.channels = snapshot.channels }
+                for (id, guide) in snapshot.guides where self.guides[id] == nil { self.guides[id] = guide }
+                self.publishGuides()
+                self.searchDocuments = self.searchDocuments.merging(snapshot.searchDocuments) { current, _ in current }
             }
         }
     }
@@ -202,7 +219,7 @@ final class IPTVService {
         if let guideURL = playlist.epgURL {
             startOptionalLoads(providerID: id, guideURL: guideURL)
         } else {
-            markImportFailure(id, stage: .guide, message: "No guide URL was provided.")
+            noteMissingGuideURL(id)
         }
     }
 
@@ -296,15 +313,10 @@ final class IPTVService {
                 try? saveSecret(updatedSecret, providerID: providerID)
             }
             if includeGuide, let guideURL {
-                do {
-                    try await refreshGuide(providerID: providerID, url: guideURL)
-                    markGuideReady(providerID, count: programs.filter { $0.id.hasPrefix(providerID.uuidString + ":") }.count)
-                } catch {
-                    errorMessage = "Channels refreshed. Guide unavailable: \(error.localizedDescription)"
-                    markImportFailure(providerID, stage: .guide, message: error.localizedDescription)
-                }
+                // A guide problem is reported through `guideStatuses`, not as a channel-refresh error.
+                await importGuide(providerID: providerID, explicitURL: guideURL)
             } else if includeGuide {
-                markImportFailure(providerID, stage: .guide, message: "No guide URL was provided.")
+                noteMissingGuideURL(providerID)
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -357,12 +369,18 @@ final class IPTVService {
         }
     }
 
-    private func markGuideReady(_ id: UUID, count: Int) {
+    private func markGuideReady(_ id: UUID, count: Int, message: String? = nil) {
         guard var progress = importProgress, progress.providerID == id else { return }
         progress.guide = .ready
         progress.guideCount = count
-        progress.guideMessage = nil
+        progress.guideMessage = message
         importProgress = progress
+    }
+
+    private func noteMissingGuideURL(_ id: UUID) {
+        let status = IPTVGuideStatus.failed(.noGuideURL, "This provider has no guide address. Add an XMLTV guide URL in provider settings.")
+        setGuideStatus(id, status)
+        markImportFailure(id, stage: .guide, message: "No guide URL was provided.")
     }
 
     private enum FailureStage { case channels, guide }
@@ -423,17 +441,11 @@ final class IPTVService {
 
     private func loadOptionalGuide(providerID: UUID, url: URL?) async {
         guard let url else {
+            setGuideStatus(providerID, .failed(.noGuideURL, "This provider has no guide address. Add an XMLTV guide URL in provider settings."))
             markStage(providerID, key: .guide, state: .unavailable, count: nil, message: "No guide URL was provided.")
             return
         }
-        do {
-            try await refreshGuide(providerID: providerID, url: url)
-            markGuideReady(providerID, count: programs.filter { $0.id.hasPrefix(providerID.uuidString + ":") }.count)
-        } catch is CancellationError {
-            return
-        } catch {
-            markStage(providerID, key: .guide, state: .failed, count: nil, message: error.localizedDescription)
-        }
+        await importGuide(providerID: providerID, explicitURL: url)
     }
 
     private func loadOptionalXtreamCatalogs(providerID: UUID, secret: IPTVProviderSecret?) async {
@@ -608,7 +620,11 @@ final class IPTVService {
 
     /// Re-runs one optional stage after a failure (the setup card's Retry).
     func retryImportStage(providerID: UUID, movies: Bool = false, series: Bool = false, guide: Bool = false) {
-        guard providers.contains(where: { $0.id == providerID }), optionalLoadTasks[providerID] == nil else { return }
+        guard providers.contains(where: { $0.id == providerID }) else { return }
+        // The guide has its own single-flight task, so Retry works while Movies or Series are still
+        // loading (it used to be dropped silently when any optional stage was running).
+        if guide { Task { [weak self] in await self?.importGuide(providerID: providerID) } }
+        guard (movies || series), optionalLoadTasks[providerID] == nil else { return }
         let secret = readSecret(providerID: providerID)
         optionalLoadTasks[providerID] = Task { [weak self] in
             guard let self else { return }
@@ -617,15 +633,6 @@ final class IPTVService {
                 await self.loadVODCatalog(providerID: providerID, secret: secret, kind: .movie) }
             if series, let secret { self.markStage(providerID, key: .series, state: .loading, count: nil, message: nil)
                 await self.loadVODCatalog(providerID: providerID, secret: secret, kind: .series) }
-            if guide {
-                self.markStage(providerID, key: .guide, state: .loading, count: nil, message: nil)
-                let url = secret?.epgURL.flatMap(URL.init(string:)) ?? secret.flatMap { s in
-                    s.serverURL.flatMap { server in
-                        IPTVXtream.apiURL(server: server, username: s.username ?? "", password: s.password ?? "", file: "xmltv.php")
-                    }
-                }
-                await self.loadOptionalGuide(providerID: providerID, url: url)
-            }
         }
     }
 
@@ -645,21 +652,20 @@ final class IPTVService {
         importProgress = progress
     }
 
+    /// Re-imports the selected provider's guide. The outcome (including a specific failure reason) is
+    /// in `guideStatuses`; this never throws and never sets the channel-refresh `errorMessage`.
     func refreshSelectedGuide() async {
-        guard let id = selectedProviderID, let secret = readSecret(providerID: id) else { return }
-        let url: URL?
-        if let explicit = secret.epgURL { url = URL(string: explicit) }
-        else if let server = secret.serverURL, let username = secret.username, let password = secret.password {
-            url = IPTVXtream.apiURL(server: server, username: username, password: password, file: "xmltv.php")
-        } else { url = nil }
-        guard let url else {
-            errorMessage = "This provider has no guide URL."
-            return
-        }
-        isLoading = true
-        defer { isLoading = false }
-        do { try await refreshGuide(providerID: id, url: url); errorMessage = nil }
-        catch { errorMessage = error.localizedDescription }
+        guard let id = selectedProviderID else { return }
+        await importGuide(providerID: id)
+    }
+
+    func guideStatus(for providerID: UUID?) -> IPTVGuideStatus? {
+        providerID.flatMap { guideStatuses[$0] }
+    }
+
+    /// True when guide data for the provider is loaded (the grid has something to show).
+    func hasGuide(for providerID: UUID?) -> Bool {
+        providerID.flatMap { guides[$0] }.map { !$0.isEmpty } ?? false
     }
 
     func removeProvider(id: UUID) {
@@ -667,6 +673,14 @@ final class IPTVService {
         optionalLoadTasks[id]?.cancel()
         persistenceTasks[id]?.cancel()
         searchIndexTasks[id]?.cancel()
+        guideImportTasks[id]?.cancel()
+        guideImportTasks[id] = nil
+        guides[id] = nil
+        shortGuides = shortGuides.filter { !$0.key.hasPrefix(id.uuidString + ":") }
+        guideStatuses[id] = nil
+        lastGuideSummary[id] = nil
+        autoGuideAttempted.remove(id)
+        saveGuideStatuses()
         providers.removeAll { $0.id == id }
         channels.removeAll { $0.providerID == id }
         searchDocuments[id] = nil
@@ -682,21 +696,45 @@ final class IPTVService {
         for kind in IPTVVODKind.allCases { vodCatalogStates[vodKey(providerID: id, kind: kind)] = nil }
         if selectedProviderID == id { selectedProviderID = providers.first?.id }
         saveProviders()
-        loadCachedGuides()
+        publishGuides()
     }
 
     func programs(for channel: IPTVChannel, from date: Date = .now) -> [EPGProgram] {
-        let exact = channel.guideID.flatMap { programsByChannelID[$0] } ?? []
-        let matched: [EPGProgram]
-        if exact.isEmpty {
-            let normalized = normalize(channel.name)
-            matched = (guideIDsByNormalizedName[normalized] ?? [])
-                .flatMap { programsByChannelID[$0] ?? [] }
-        } else {
-            matched = exact
+        // Reading the revision registers the caller (a SwiftUI body) for re-evaluation when guide data
+        // changes; the indexes themselves are deliberately not observed.
+        _ = guideRevision
+        var matched = guides[channel.providerID]?.programs(for: channel) ?? []
+        if matched.isEmpty { matched = shortGuides[channel.id] ?? [] }
+        let cutoff = date.addingTimeInterval(-6 * 3600)
+        return matched.filter { $0.endDate > cutoff }.sorted { $0.startDate < $1.startDate }
+    }
+
+    /// Xtream `get_short_epg` for one channel, used by the channel screen when the XMLTV guide has no
+    /// listings for it (a panel with no or a mismatched XMLTV export often still answers this). The
+    /// result is kept for the session; a failure or empty answer is not retried until the next refresh.
+    func loadShortGuide(for channel: IPTVChannel) async {
+        guard shortGuides[channel.id] == nil,
+              providers.first(where: { $0.id == channel.providerID })?.kind == .xtream,
+              (guides[channel.providerID]?.programs(for: channel) ?? []).isEmpty,
+              let streamID = channel.id.split(separator: ":").last.flatMap({ Int($0) }),
+              let secret = readSecret(providerID: channel.providerID),
+              let server = secret.serverURL, let username = secret.username, let password = secret.password,
+              let base = IPTVXtream.apiURL(server: server, username: username, password: password, action: "get_short_epg"),
+              var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return }
+        shortGuides[channel.id] = []
+        components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "stream_id", value: String(streamID)),
+                                                                 URLQueryItem(name: "limit", value: "16")]
+        guard let url = components.url else { return }
+        do {
+            let data = try await boundedData(from: url, maxBytes: 2 * 1024 * 1024, what: "channel guide")
+            let channelID = channel.id
+            let found = try await Self.runDetached { IPTVXtream.shortEPG(from: data, channelID: channelID) }
+            guard !found.isEmpty, providers.contains(where: { $0.id == channel.providerID }) else { return }
+            shortGuides[channel.id] = found
+            guideRevision &+= 1
+        } catch {
+            // Best effort: the XMLTV status already explains the missing guide.
         }
-        return matched.filter { $0.endDate > date.addingTimeInterval(-6 * 3600) }
-            .sorted { $0.startDate < $1.startDate }
     }
 
     func currentProgram(for channel: IPTVChannel, at date: Date = .now) -> EPGProgram? {
@@ -764,32 +802,135 @@ final class IPTVService {
                                 normalizationLatency: normalizationLatency)
     }
 
-    private func refreshGuide(providerID: UUID, url: URL) async throws {
-        let file = try await downloadFile(from: url, maxBytes: Self.maxGuideBytes, what: "program guide")
+    // MARK: Guide import (Build 4)
+
+    /// The guide address for a provider: its explicit XMLTV URL, else the Xtream panel's `xmltv.php`.
+    private func guideURL(for providerID: UUID) -> URL? {
+        guard let secret = readSecret(providerID: providerID) else { return nil }
+        if let explicit = secret.epgURL?.nilIfBlank { return IPTVXtream.webURL(explicit) }
+        if let server = secret.serverURL, let username = secret.username, let password = secret.password {
+            return IPTVXtream.apiURL(server: server, username: username, password: password, file: "xmltv.php")
+        }
+        return nil
+    }
+
+    /// Imports (or re-imports) one provider's guide and returns how it ended.
+    ///
+    /// Single-flight per provider: a second call while one is running joins it. The work runs in a
+    /// service-owned task, so cancelling the caller (a SwiftUI `.task` that is torn down when the
+    /// viewer leaves the screen) does not cancel the import. Only removing the provider does.
+    @discardableResult
+    func importGuide(providerID: UUID, explicitURL: URL? = nil) async -> IPTVGuideStatus {
+        if let running = guideImportTasks[providerID] { return await running.value }
+        guard providers.contains(where: { $0.id == providerID }) else { return .notLoaded }
+        let task = Task { [weak self] () -> IPTVGuideStatus in
+            guard let self else { return .notLoaded }
+            let status = await self.performGuideImport(providerID: providerID, explicitURL: explicitURL)
+            self.guideImportTasks[providerID] = nil
+            return status
+        }
+        guideImportTasks[providerID] = task
+        return await task.value
+    }
+
+    /// Starts a guide import when the provider's guide is missing, stale or never loaded, at most once
+    /// per app session per provider (Retry and Refresh are the explicit controls after that).
+    func ensureGuide(providerID: UUID, now: Date = .now) {
+        guard providers.contains(where: { $0.id == providerID }),
+              guideImportTasks[providerID] == nil, channelImportTasks[providerID] == nil,
+              optionalLoadTasks[providerID] == nil, !autoGuideAttempted.contains(providerID),
+              channels.contains(where: { $0.providerID == providerID }) else { return }
+        if let guide = guides[providerID], !guide.isEmpty,
+           now.timeIntervalSince(guide.fetchedAt) < 6 * 3600, guide.covers(now, horizon: 60 * 60) { return }
+        autoGuideAttempted.insert(providerID)
+        Task { [weak self] in await self?.importGuide(providerID: providerID) }
+    }
+
+    private func performGuideImport(providerID: UUID, explicitURL: URL?) async -> IPTVGuideStatus {
+        guard let url = explicitURL ?? guideURL(for: providerID) else {
+            let status = IPTVGuideStatus.failed(.noGuideURL, "This provider has no guide address. Add an XMLTV guide URL in provider settings.")
+            return finishGuideImport(providerID, status)
+        }
+        setGuideStatus(providerID, .importing())
+        markStage(providerID, key: .guide, state: .loading, count: nil, message: nil)
+        do {
+            return finishGuideImport(providerID, try await runGuideImport(providerID: providerID, url: url))
+        } catch {
+            guard providers.contains(where: { $0.id == providerID }) else { return .notLoaded }
+            return finishGuideImport(providerID, IPTVGuideFailure.status(for: error))
+        }
+    }
+
+    /// Records the outcome and mirrors it into the setup card. Logs only counts and a reason code.
+    private func finishGuideImport(_ providerID: UUID, _ status: IPTVGuideStatus) -> IPTVGuideStatus {
+        guard providers.contains(where: { $0.id == providerID }) else { return .notLoaded }
+        setGuideStatus(providerID, status)
+        switch status.state {
+        case .ready, .partial:
+            markGuideReady(providerID, count: status.programmeCount, message: status.state == .partial ? status.message : nil)
+        case .failed:
+            markStage(providerID, key: .guide, state: .failed, count: nil, message: status.message)
+        case .importing, .notLoaded:
+            break
+        }
+        guideLog.info("guide import provider=\(providerID.uuidString.prefix(8), privacy: .public) state=\(status.state.rawValue, privacy: .public) reason=\(status.reason.rawValue, privacy: .public) programmes=\(status.programmeCount) feedChannels=\(status.feedChannelCount) matched=\(status.matchedChannelCount) http=\(status.httpStatus ?? 0)")
+        return status
+    }
+
+    private func setGuideStatus(_ providerID: UUID, _ status: IPTVGuideStatus) {
+        guideStatuses[providerID] = status
+        // `importing` is transient and never persisted as a final answer.
+        saveGuideStatuses()
+    }
+
+    private func saveGuideStatuses() {
+        if let data = try? JSONEncoder().encode(guideStatuses) { defaults.set(data, forKey: Self.guideStatusKey) }
+    }
+
+    private func runGuideImport(providerID: UUID, url: URL) async throws -> IPTVGuideStatus {
+        let file = try await downloadFile(from: url, maxBytes: Self.maxGuideBytes, what: "program guide", isGuide: true)
         defer { try? FileManager.default.removeItem(at: file) }
         let prefix = providerID.uuidString + ":"
-        // Only this provider's channels matter; matching by XMLTV id, then by normalized name.
         let mine = channels.filter { $0.providerID == providerID }
-        let ids = Set(mine.compactMap(\.guideID))
-        let names = Set(mine.map { IPTVGuideMatching.normalize($0.name) })
-        let options = IPTVGuideOptions.catalog(guideIDs: ids, names: names)
-        let parsed = try await Self.runDetached { () -> ([EPGProgram], [String: String], IPTVGuideResult) in
-            let result = try XMLTVParser.parse(fileURL: file, options: options)
+        let work = cacheDirectory.appendingPathComponent("guide-work", isDirectory: true)
+        let now = Date.now
+        // Matching keys, the parse and the index are built off the main actor: 40,000 channel names
+        // and a guide of hundreds of MB must not run on it.
+        let built = try await Self.runDetached { () -> (IPTVGuideResult, IPTVProviderGuide) in
+            let ids = Set(mine.compactMap { IPTVGuideMatching.key($0.guideID) })
+            let names = Set(mine.flatMap { IPTVGuideMatching.nameKeys(for: $0.name) })
+            let options = IPTVGuideOptions.catalog(now: now, guideIDs: ids, names: names)
+            let result = try IPTVGuideImporter.run(file: file, options: options, workDirectory: work,
+                                                   maximumExpandedBytes: IPTVCatalogLimits.maximumGuideExpandedBytes)
             let tagged = result.programs.map {
                 EPGProgram(id: prefix + $0.id, channelID: $0.channelID, title: $0.title,
                            startDate: $0.startDate, endDate: $0.endDate, synopsis: $0.synopsis)
             }
-            return (tagged, result.aliases, result)
+            return (result, IPTVProviderGuide(programs: tagged, aliases: result.aliases, fetchedAt: now))
         }
         guard providers.contains(where: { $0.id == providerID }) else { throw CancellationError() }
-        lastGuideSummary[providerID] = IPTVGuideSummary(kept: parsed.0.count, seen: parsed.2.programmesSeen,
-                                                        hitProgramLimit: parsed.2.hitProgramLimit,
-                                                        sourceTruncated: parsed.2.sourceTruncated)
-        programs.removeAll { $0.id.hasPrefix(prefix) }
-        programs.append(contentsOf: parsed.0)
-        guideAliases.merge(parsed.1) { _, new in new }
-        rebuildGuideIndex()
-        let cache = GuideCache(fetchedAt: .now, programs: parsed.0, aliases: parsed.1)
+        let result = built.0
+        lastGuideSummary[providerID] = IPTVGuideSummary(kept: result.programs.count, seen: result.programmesSeen,
+                                                        hitProgramLimit: result.hitProgramLimit,
+                                                        sourceTruncated: result.sourceTruncated)
+        let status = IPTVGuideOutcome.status(for: result, channelCount: mine.count, now: now)
+        // An import that finds nothing never replaces a guide that has something.
+        guard !built.1.isEmpty else { return status }
+        guides[providerID] = built.1
+        shortGuides = shortGuides.filter { $0.key.hasPrefix(prefix) == false }
+        publishGuides()
+        persistGuide(built.1, providerID: providerID)
+        return status
+    }
+
+    /// Re-flattens `programs` and bumps `guideRevision` after any guide change.
+    private func publishGuides() {
+        programs = guides.values.flatMap(\.programs)
+        guideRevision &+= 1
+    }
+
+    private func persistGuide(_ guide: IPTVProviderGuide, providerID: UUID) {
+        let cache = GuideCache(fetchedAt: guide.fetchedAt, programs: guide.programs, aliases: guide.aliases)
         let cacheURL = guideCacheURL(providerID)
         let directory = cacheDirectory
         Task.detached(priority: .utility) {
@@ -798,9 +939,11 @@ final class IPTVService {
         }
     }
 
-    private func downloadFile(from url: URL, maxBytes: Int, what: String) async throws -> URL {
+    private func downloadFile(from url: URL, maxBytes: Int, what: String, isGuide: Bool = false) async throws -> URL {
         try await IPTVFileDownloader.download(session: session, url: url, maxBytes: Int64(maxBytes), what: what,
-                                              retryDelays: retryDelays) { [weak self] diagnostics in
+                                              retryDelays: retryDelays,
+                                              request: isGuide ? { IPTVRequestPolicy.guideRequest(for: $0) }
+                                                               : { IPTVRequestPolicy.request(for: $0) }) { [weak self] diagnostics in
             Task { @MainActor in self?.downloadDiagnostics[diagnostics.what] = diagnostics }
         }
     }
@@ -831,18 +974,19 @@ final class IPTVService {
 
     private struct CachedCatalogSnapshot {
         let channels: [IPTVChannel]
-        let programs: [EPGProgram]
-        let aliases: [String: String]
+        let guides: [UUID: IPTVProviderGuide]
         let searchDocuments: [UUID: [IPTVChannelSearchDocument]]
     }
 
     private nonisolated static func readCachedCatalogs(providers: [IPTVProvider], directory: URL)
         -> CachedCatalogSnapshot {
         var channels: [IPTVChannel] = []
-        var programs: [EPGProgram] = []
-        var aliases: [String: String] = [:]
+        var guides: [UUID: IPTVProviderGuide] = [:]
         var documents: [UUID: [IPTVChannelSearchDocument]] = [:]
         let cutoff = Date.now.addingTimeInterval(-7 * 24 * 3600)
+        // Programmes that ended long ago are the bulk of a day-old cache and can never be shown.
+        let pruneBefore = Date.now.addingTimeInterval(-6 * 3600)
+        var keptPrograms = 0
         for provider in providers {
             let channelURL = directory.appendingPathComponent("channels-\(provider.id.uuidString).json")
             if let data = try? Data(contentsOf: channelURL),
@@ -855,12 +999,13 @@ final class IPTVService {
             if let data = try? Data(contentsOf: guideURL),
                let cache = try? JSONDecoder().decode(GuideCache.self, from: data),
                cache.fetchedAt >= cutoff {
-                programs.append(contentsOf: cache.programs.prefix(max(0, IPTVCatalogLimits.maximumPrograms - programs.count)))
-                aliases.merge(cache.aliases) { _, new in new }
+                let room = max(0, IPTVCatalogLimits.maximumPrograms - keptPrograms)
+                let live = cache.programs.filter { $0.endDate > pruneBefore }.prefix(room)
+                keptPrograms += live.count
+                guides[provider.id] = IPTVProviderGuide(programs: Array(live), aliases: cache.aliases, fetchedAt: cache.fetchedAt)
             }
         }
-        return CachedCatalogSnapshot(channels: channels, programs: programs, aliases: aliases,
-                                     searchDocuments: documents)
+        return CachedCatalogSnapshot(channels: channels, guides: guides, searchDocuments: documents)
     }
 
     private func saveChannels(_ value: [IPTVChannel], providerID: UUID) {
@@ -896,31 +1041,6 @@ final class IPTVService {
             .flatMap { try? JSONDecoder().decode([IPTVChannel].self, from: $0) } ?? []
     }
 
-    private func loadCachedCatalogs() {
-        channels = providers.flatMap { cachedChannels(providerID: $0.id) }
-        loadCachedGuides()
-    }
-
-    private func loadCachedGuides() {
-        programs = []
-        guideAliases = [:]
-        let cutoff = Date.now.addingTimeInterval(-7 * 24 * 3600)
-        for provider in providers {
-            guard let data = try? Data(contentsOf: guideCacheURL(provider.id)),
-                  let cache = try? JSONDecoder().decode(GuideCache.self, from: data),
-                  cache.fetchedAt >= cutoff else { continue }
-            programs.append(contentsOf: cache.programs.prefix(max(0, Self.maxPrograms - programs.count)))
-            guideAliases.merge(cache.aliases) { _, new in new }
-        }
-        rebuildGuideIndex()
-    }
-
-    private func rebuildGuideIndex() {
-        programsByChannelID = Dictionary(grouping: programs, by: \.channelID)
-        guideIDsByNormalizedName = Dictionary(grouping: guideAliases, by: { normalize($0.value) })
-            .mapValues { $0.map(\.key) }
-    }
-
     private func writeCache<T: Encodable>(_ value: T, to url: URL) throws {
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         try JSONEncoder().encode(value).write(to: url, options: .atomic)
@@ -932,11 +1052,6 @@ final class IPTVService {
 
     private func guideCacheURL(_ id: UUID) -> URL {
         cacheDirectory.appendingPathComponent("guide-\(id.uuidString).json")
-    }
-
-    private func normalize(_ value: String) -> String {
-        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-            .filter { $0.isLetter || $0.isNumber }
     }
 }
 
@@ -963,7 +1078,9 @@ enum M3UParser {
             let line = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
             if line.hasPrefix("#EXTM3U") {
                 let attributes = parseAttributes(line)
-                epgURL = (attributes["url-tvg"] ?? attributes["x-tvg-url"]).flatMap(IPTVXtream.webURL)
+                // `url-tvg` may list several guides separated by commas; the first is used.
+                epgURL = (attributes["url-tvg"] ?? attributes["x-tvg-url"])
+                    .flatMap { $0.split(separator: ",").first.map(String.init) }.flatMap(IPTVXtream.webURL)
             } else if line.hasPrefix("#EXTINF:") {
                 let name = displayName(in: line)?.trimmingCharacters(in: .whitespacesAndNewlines)
                 pending = name.flatMap { $0.isEmpty ? nil : ($0, parseAttributes(line)) }

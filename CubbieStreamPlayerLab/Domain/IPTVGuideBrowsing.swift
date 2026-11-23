@@ -162,18 +162,6 @@ enum IPTVGuideRestore {
     }
 }
 
-/// Cheap change token for the guide: `IPTVService.programs` is replaced wholesale on every guide
-/// load, so count and endpoints detect a new guide without hashing 300,000 programmes.
-enum IPTVGuideRevision {
-    static func value(for programs: [EPGProgram]) -> Int {
-        var hasher = Hasher()
-        hasher.combine(programs.count)
-        hasher.combine(programs.first?.id)
-        hasher.combine(programs.last?.id)
-        return hasher.finalize()
-    }
-}
-
 /// A programme the viewer opened from the guide.
 struct IPTVGuideDetail: Identifiable, Equatable {
     let channel: IPTVChannel

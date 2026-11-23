@@ -134,16 +134,31 @@ struct IPTVGuideTests {
         check(state(error: "x") == .ready, "a failed refresh keeps the last channels")
         check(state(loading: true) == .ready, "refreshing keeps channels visible")
 
-        func banner(error: String? = nil, notice: String? = nil, message: String? = nil, guide: Bool = true, loading: Bool = false) -> String? {
-            IPTVGuideContentState.banner(errorMessage: error, catalogNotice: notice, guideMessage: message,
-                                         hasGuide: guide, isGuideLoading: loading)
+        func notice(error: String? = nil, catalog: String? = nil, status: IPTVGuideStatus? = nil, guide: Bool = true,
+                    loading: Bool = false) -> IPTVGuideNotice? {
+            IPTVGuideNotice.resolve(errorMessage: error, catalogNotice: catalog, status: status,
+                                    hasGuide: guide, isGuideLoading: loading)
         }
-        check(banner(error: "e", notice: "n") == "e", "errors outrank notices")
-        check(banner(notice: "n", message: "m") == "n", "notices outrank guide status")
-        check(banner(guide: false, loading: true) == nil, "no banner while the guide loads")
-        check(banner(message: "m", guide: false) == "m", "guide message shown")
-        check(banner(guide: false) == "Program guide unavailable", "missing guide is reported")
-        check(banner() == nil, "healthy guide has no banner")
+        let failed = IPTVGuideStatus.failed(.noChannelsMatched, "The guide covers 12 channels but none match.")
+        check(notice(error: "e", catalog: "n")?.text == "e" && notice(error: "e")?.isChannelError == true, "errors outrank notices")
+        check(notice(error: "e")?.offersRefresh == true && notice(error: "e")?.offersRetry == false, "a channel error offers one retry")
+        check(notice(catalog: "n", status: failed)?.text == "n", "catalog notices outrank guide status")
+        check(notice(status: failed, guide: false, loading: true) == nil, "no notice while the guide loads")
+        check(notice(status: .importing(), guide: false) == nil, "no notice while an import is running")
+        let reason = notice(status: failed, guide: false)
+        check(reason?.text == "The guide covers 12 channels but none match." && reason?.offersRetry == true
+              && reason?.offersRefresh == true && reason?.tone == .error, "a failed import shows its specific reason with Retry and Refresh")
+        check(notice(status: failed, guide: true)?.text.hasSuffix("Showing the previous guide.") == true,
+              "a failed import over a loaded guide says the old guide is still shown")
+        var partial = IPTVGuideStatus(state: .partial, reason: .limitReached, message: "Trimmed.")
+        partial.programmeCount = 10
+        check(notice(status: partial)?.tone == .warning && notice(status: partial)?.offersRetry == false
+              && notice(status: partial)?.offersRefresh == true, "a partial guide warns and offers Refresh")
+        let missing = notice(status: nil, guide: false)
+        check(missing?.text == "The program guide has not loaded yet." && missing?.offersRetry == true,
+              "a guide that was never loaded has no scary reason but can be retried")
+        check(notice(status: IPTVGuideStatus(state: .ready, programmeCount: 5), guide: true) == nil, "healthy guide has no notice")
+        check(notice() == nil, "healthy guide has no notice")
     }
 
     @MainActor static func catalog() {
@@ -313,10 +328,6 @@ struct IPTVGuideTests {
     @MainActor static func revision() {
         let line = IPTVGuideTimeline(now: now, timeZone: utc)
         let one = [program("a", line.start, minutes: 30)]
-        let two = one + [program("b", line.start.addingTimeInterval(1_800), minutes: 30)]
-        check(IPTVGuideRevision.value(for: one) == IPTVGuideRevision.value(for: one), "stable")
-        check(IPTVGuideRevision.value(for: one) != IPTVGuideRevision.value(for: two), "changes with the guide")
-        check(IPTVGuideRevision.value(for: []) == IPTVGuideRevision.value(for: []), "empty is stable")
         let detail = IPTVGuideDetail(channel: channel(1), program: one[0])
         check(detail.id.hasSuffix("|a"), "detail identity")
     }

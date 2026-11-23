@@ -181,16 +181,6 @@ enum IPTVGuideContentState: Equatable, Sendable {
         // A failed refresh keeps the last channels visible; the banner reports it.
         return visibleCount == 0 ? .noMatches : .ready
     }
-
-    /// The one-line notice above a ready grid, if any.
-    static func banner(errorMessage: String?, catalogNotice: String?, guideMessage: String?,
-                       hasGuide: Bool, isGuideLoading: Bool) -> String? {
-        if let errorMessage { return errorMessage }
-        if let catalogNotice { return catalogNotice }
-        if isGuideLoading { return nil }
-        if let guideMessage { return guideMessage }
-        return hasGuide ? nil : "Program guide unavailable"
-    }
 }
 
 /// Guide geometry.

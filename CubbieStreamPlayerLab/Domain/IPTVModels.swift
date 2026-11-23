@@ -11,11 +11,21 @@ import Foundation
 
 enum IPTVRequestPolicy {
     static let timeoutInterval: TimeInterval = 30
+    /// Idle timeout for an XMLTV guide request. A panel builds `xmltv.php` on demand and can take
+    /// well over 30 seconds to send the first byte for a large account, so the 30 s default turned
+    /// a slow-but-working guide into "request timed out". Still finite.
+    static let guideTimeoutInterval: TimeInterval = 120
 
-    static func request(for url: URL) -> URLRequest {
+    static func request(for url: URL, timeout: TimeInterval = timeoutInterval, accept: String? = nil) -> URLRequest {
         var request = URLRequest(url: url)
-        request.timeoutInterval = timeoutInterval
+        request.timeoutInterval = timeout
+        if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
         return request
+    }
+
+    static func guideRequest(for url: URL) -> URLRequest {
+        request(for: url, timeout: guideTimeoutInterval,
+                accept: "application/xml, text/xml, application/gzip, application/x-gzip, */*")
     }
 }
 
@@ -37,11 +47,20 @@ enum IPTVCatalogLimits {
     static let maximumVODEntries = 400_000
     /// XMLTV download cap. A 26k-channel guide is far larger than the old 50 MiB cap.
     static let maximumGuideDownloadBytes = 768 * 1024 * 1024
+    /// A gzipped guide is held to this size after expansion (it compresses roughly 10:1), so a small
+    /// download cannot fill the disk.
+    static let maximumGuideExpandedBytes: Int64 = 3 * 1024 * 1024 * 1024
     /// Programmes kept: only the window below, only for imported channels.
     static let maximumPrograms = 300_000
     static let maximumProgramsPerChannel = 64
     static let guideWindowPast: TimeInterval = 6 * 3600
     static let guideWindowFuture: TimeInterval = 36 * 3600
+    /// When the programme budget fills (a 26,000-channel guide holds over a million programmes in this
+    /// window), the window narrows through these steps rather than the parse stopping in file order,
+    /// so every matched channel keeps what is on now and next. The last step is about what the grid shows.
+    static let guideShrinkSteps: [(past: TimeInterval, future: TimeInterval)] = [
+        (3 * 3600, 24 * 3600), (2 * 3600, 14 * 3600), (3_600, 8 * 3600), (3_600, 4 * 3600),
+    ]
     static let maximumSynopsisCharacters = 280
 }
 
@@ -412,6 +431,45 @@ enum IPTVXtream {
                 number: stream.number.map(String.init)))
         }
         return (result, false)
+    }
+
+    /// Programmes from a `get_short_epg` response. Panels return `epg_listings` (some forks `epg_list`),
+    /// base64-encode titles and descriptions, and send Unix timestamps as strings or numbers. Only the
+    /// timestamps are used: the `start`/`end` strings are in the panel's undisclosed local zone.
+    /// Adapted from the Kyro-original donor `XtreamEPG.programs` (jmargocubs/Kyro @ ae62d49f).
+    static func shortEPG(from data: Data, channelID: String, limit: Int = 32) -> [EPGProgram] {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let entries = (root["epg_listings"] ?? root["epg_list"]) as? [[String: Any]] else { return [] }
+        func seconds(_ value: Any?) -> TimeInterval? {
+            let number: TimeInterval?
+            switch value {
+            case let n as NSNumber: number = n.doubleValue
+            case let s as String: number = TimeInterval(s.trimmingCharacters(in: .whitespaces))
+            default: number = nil
+            }
+            guard let number, number.isFinite, number > 0 else { return nil }
+            return number
+        }
+        func text(_ value: Any?, limit: Int) -> String? {
+            guard let raw = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+            let decoded = Data(base64Encoded: raw).flatMap { String(data: $0, encoding: .utf8) }?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let clean = decoded.flatMap { value in
+                value.isEmpty || value.unicodeScalars.contains(where: { $0.properties.generalCategory == .control && !"\n\r\t".unicodeScalars.contains($0) })
+                    ? nil : value
+            }
+            return String((clean ?? raw).prefix(limit))
+        }
+        var result: [EPGProgram] = []
+        for entry in entries.prefix(limit) {
+            guard let title = text(entry["title"], limit: 160),
+                  let start = seconds(entry["start_timestamp"]),
+                  let end = seconds(entry["stop_timestamp"] ?? entry["end_timestamp"]), start < end else { continue }
+            result.append(EPGProgram(id: "\(channelID):short:\(Int(start))", channelID: channelID, title: title,
+                                     startDate: Date(timeIntervalSince1970: start), endDate: Date(timeIntervalSince1970: end),
+                                     synopsis: text(entry["description"], limit: IPTVCatalogLimits.maximumSynopsisCharacters)))
+        }
+        return result
     }
 
     static func webURL(_ value: String) -> URL? {

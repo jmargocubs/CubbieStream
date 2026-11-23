@@ -20,6 +20,18 @@ form (the donor uses SHA-256 IDs), so favorites and recents already saved on dev
 XMLTV timestamps use an original hand-written parser (the donor's `XMLTVTimestamp` is adapted from an
 MIT third-party project and was not imported).
 
+## Build 4 EPG repair (see `docs/build4-epg-repair.md`)
+
+| Kyro X | Donor source | What was carried over |
+| --- | --- | --- |
+| `IPTVGuideContainer` / `IPTVGzipStream` (`Services/IPTVGuideFeed.swift`) | `EPG/EPGPayloadDecoder.swift` | magic-byte sniffing of gzip/xz/zip/bzip2 guide payloads, bounded expansion; reimplemented as a chunked streaming decoder to disk instead of in-memory `Data` |
+| `IPTVXtream.shortEPG` (`Domain/IPTVModels.swift`) | `EPG/XtreamEPG.swift` (`programs(from:)`) | `get_short_epg` response shape: `epg_listings`/`epg_list`, base64 titles, Unix timestamps only |
+| `IPTVGuideMatching.key` | `EPG/EPGIndex.swift` (guide id trim + lowercase) | comparison key for guide ids |
+
+The donor's `XMLTVParser` (adapted from a third-party MIT project) and `EPGService` were not copied; the
+sanitizer, importer, status model and name-matching rules are original Kyro X code. All of it is
+Kyro-original donor material, not Silo-derived, and no Silo UI, logo or wordmark is used.
+
 ## Not ported (and why)
 
 - `LiveTVService`, `LiveTVChannelCatalogStore`/SQLite staging, `EPG/*`: a second catalog, persistence

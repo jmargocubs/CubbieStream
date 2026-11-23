@@ -60,6 +60,7 @@ enum IPTVFileDownloader {
     /// failures with `retryDelays`, honours cancellation, and rejects over-limit bodies.
     static func download(session: URLSession, url: URL, maxBytes: Int64, what: String,
                          retryDelays: [Duration] = defaultRetryDelays,
+                         request makeRequest: (URL) -> URLRequest = { IPTVRequestPolicy.request(for: $0) },
                          onDiagnostics: (@Sendable (IPTVDownloadDiagnostics) -> Void)? = nil) async throws -> URL {
         guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host != nil else {
             throw IPTVError.invalidSource
@@ -73,8 +74,7 @@ enum IPTVFileDownloader {
                 let file: URL
                 let response: URLResponse
                 do {
-                    (file, response) = try await session.download(for: IPTVRequestPolicy.request(for: url),
-                                                                  delegate: delegate)
+                    (file, response) = try await session.download(for: makeRequest(url), delegate: delegate)
                 } catch let error as URLError where error.code == .cancelled {
                     let seen = delegate.result
                     if seen.exceeded {

@@ -45,6 +45,17 @@ final class IPTVVODBrowsing: LibraryBrowseDataSource {
         return service.vodCatalogState(providerID: providerID, kind: kind)
     }
 
+    func browseCapabilities(for kind: MediaKind) -> LibraryBrowseCapabilities {
+        guard kind == self.kind.mediaKind else { return .titleOrderOnly(categories: false) }
+        return .titleOrderOnly(categories: !categories.isEmpty)
+    }
+
+    /// Changing provider, VOD kind, category, or search reloads page one; paging alone leaves
+    /// this identity stable so the shared browse screen never restarts after a page load.
+    var browseIdentity: String {
+        "\(providerID?.uuidString ?? "none")|\(kind.rawValue)|\(categoryID ?? "")|\(query)"
+    }
+
     var hasMore: Bool { items.count < totalCount }
 
     func loadedItems(for kind: MediaKind) -> [MediaItem] { kind == self.kind.mediaKind ? items : [] }

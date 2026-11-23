@@ -18,6 +18,16 @@ struct IPTVVODBrowseView: View {
 
     private var xtreamProviders: [IPTVProvider] { service.providers.filter { $0.kind == .xtream } }
 
+    private var catalogStateKey: String {
+        switch browse.catalogState {
+        case .notImported: "not-imported"
+        case .importing: "importing"
+        case .ready: "ready"
+        case .partial(let message): "partial:\(message)"
+        case .failed(let message): "failed:\(message)"
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
@@ -72,6 +82,16 @@ struct IPTVVODBrowseView: View {
             await browse.select(providerID: selectedProviderID, kind: kind,
                                 categoryID: category, query: searchText)
         }
+        .onChange(of: catalogStateKey) { oldState, newState in
+            guard oldState == "importing",
+                  newState == "ready" || newState.hasPrefix("partial:"),
+                  let selectedProviderID, selectedProviderID == browse.providerID,
+                  browse.items.isEmpty else { return }
+            Task {
+                await browse.select(providerID: selectedProviderID, kind: kind,
+                                    categoryID: browse.categoryID, query: searchText)
+            }
+        }
     }
 
     private var statusMessage: String? {
@@ -111,6 +131,16 @@ struct IPTVVODDetailView: View {
     @Environment(PlaybackCoordinator.self) private var playback
     @State private var isPreparingPlayback = false
     @State private var playbackError: String?
+    @State private var selectedSeasonNumber: Int?
+
+    private var seasonNumbers: [Int] {
+        Array(Set(browse.episodes.compactMap(\.seasonNumber))).sorted()
+    }
+
+    private var selectedEpisodes: [MediaItem] {
+        guard let selectedSeasonNumber else { return browse.episodes }
+        return browse.episodes.filter { $0.seasonNumber == selectedSeasonNumber }
+    }
 
     var body: some View {
         ScrollView {
@@ -122,7 +152,13 @@ struct IPTVVODDetailView: View {
                     .frame(maxHeight: 320)
                 }
                 if let overview = (browse.detail ?? item).overview { Text(overview) }
-                if let error = browse.detailError { Text(error).foregroundStyle(.red) }
+                if let error = browse.detailError {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(error).foregroundStyle(.red)
+                        Button("Retry loading details") { Task { await browse.openDetail(item) } }
+                            .buttonStyle(.bordered)
+                    }
+                }
                 if let error = playbackError { Text(error).foregroundStyle(.red) }
                 if item.kind == .movie {
                     Button(isPreparingPlayback ? "Preparing…" : "Play") {
@@ -130,23 +166,54 @@ struct IPTVVODDetailView: View {
                     }
                     .buttonStyle(.borderedProminent).disabled(isPreparingPlayback)
                 } else {
-                    if browse.episodes.isEmpty && browse.detailError == nil { ProgressView("Loading episodes…") }
-                    ForEach(browse.episodes) { episode in
-                        Button { Task { await play(episode) } } label: {
-                            VStack(alignment: .leading) {
-                                Text(episode.title)
-                                Text("Season \(episode.seasonNumber ?? 1) · Episode \(episode.episodeNumber ?? 0)")
-                                    .font(.caption).foregroundStyle(.secondary)
+                    if !seasonNumbers.isEmpty {
+                        Menu {
+                            ForEach(seasonNumbers, id: \.self) { season in
+                                Button("Season \(season)") { selectedSeasonNumber = season }
                             }
+                        } label: {
+                            Label("Season \(selectedSeasonNumber ?? seasonNumbers[0])", systemImage: "chevron.down")
                         }
-                        .disabled(isPreparingPlayback)
+                        .buttonStyle(.bordered)
+                    }
+                    if browse.episodes.isEmpty && browse.detailError == nil {
+                        ProgressView("Loading episodes…")
+                    } else {
+                        ForEach(selectedEpisodes) { episode in
+                            Button { Task { await play(episode) } } label: {
+                                HStack(spacing: 12) {
+                                    AsyncImage(url: episode.imageURL) { image in
+                                        image.resizable().scaledToFill()
+                                    } placeholder: {
+                                        Rectangle().fill(KyroTheme.surface)
+                                            .overlay(Image(systemName: "play.rectangle").foregroundStyle(.secondary))
+                                    }
+                                    .frame(width: 124, height: 70).clipped()
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(episode.title).font(.subheadline.weight(.semibold))
+                                        Text("S\(episode.seasonNumber ?? 1) · E\(episode.episodeNumber ?? 0)")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                        if let overview = episode.overview, !overview.isEmpty {
+                                            Text(overview).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "play.fill").foregroundStyle(KyroTheme.highlight)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isPreparingPlayback)
+                        }
                     }
                 }
             }
             .padding(20)
         }
         .background(KyroTheme.background)
-        .task(id: item.id) { await browse.openDetail(item) }
+        .task(id: item.id) {
+            await browse.openDetail(item)
+            selectedSeasonNumber = seasonNumbers.first
+        }
     }
 
     private func play(_ playable: MediaItem) async {

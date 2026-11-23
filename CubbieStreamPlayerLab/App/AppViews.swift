@@ -139,8 +139,8 @@ struct CubbieStreamRootView: View {
     @ViewBuilder private func destination(for tab: AppTab) -> some View {
         switch tab {
         case .home: HomeView(model: model, path: $homePath)
-        case .movies: MediaGridView(title: "Movies", kind: .movie, service: model.libraryService)
-        case .shows: MediaGridView(title: "TV Shows", kind: .series, service: model.libraryService)
+        case .movies: MediaCatalogSourceView(title: "Movies", kind: .movie, model: model, iptv: iptv)
+        case .shows: MediaCatalogSourceView(title: "TV Shows", kind: .series, model: model, iptv: iptv)
         case .live: LiveTVView(service: iptv)
         case .discover: DiscoverView(model: model, path: $discoverPath)
         case .settings: SettingsView(model: model)

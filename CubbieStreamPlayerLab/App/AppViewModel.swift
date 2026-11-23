@@ -132,6 +132,7 @@ enum AppTab: String, CaseIterable, Identifiable {
     var icon: String {
         switch self { case .home: "house.fill"; case .movies: "film.fill"; case .shows: "tv.fill"; case .live: "dot.radiowaves.left.and.right"; case .discover: "sparkle.magnifyingglass"; case .settings: "gearshape.fill" }
     }
-    /// Tabs that show a media server's library. Live TV and Settings work without one.
-    var needsMediaServer: Bool { self == .home || self == .movies || self == .shows || self == .discover }
+    /// Destinations that require a connected media server. Movies and TV Shows can instead
+    /// browse the independent IPTV VOD catalog, so the tabs themselves must remain reachable.
+    var needsMediaServer: Bool { self == .home || self == .discover }
 }

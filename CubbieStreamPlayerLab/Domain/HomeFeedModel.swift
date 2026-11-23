@@ -126,6 +126,18 @@ enum HomeFeedMeta {
         return parts.joined(separator: " · ")
     }
 
+    /// Silo's second caption line: "S01E02 · Pilot" for episodes, otherwise the year (Silo shows
+    /// the year alone under posters). Falls back to the provider subtitle when there is no year.
+    static func siloSecondLine(for item: MediaItem) -> String? {
+        if item.kind == .episode {
+            let line = cardSecondLine(for: item)
+            return line.isEmpty ? nil : line
+        }
+        if let year = item.year, year > 0 { return String(year) }
+        let subtitle = item.subtitle.trimmingCharacters(in: .whitespaces)
+        return subtitle.isEmpty ? nil : subtitle
+    }
+
     /// The wide artwork a still card should ask for first: backdrop, then landscape thumb, then poster.
     static func stillArtworkURL(for item: MediaItem) -> URL? { item.backdropURL ?? item.thumbURL ?? item.imageURL }
 }

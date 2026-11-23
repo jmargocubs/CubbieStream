@@ -618,6 +618,10 @@ private struct IPTVProviderManagerView: View {
                                     Text(provider.name).font(.headline)
                                     Text("\(provider.kind.rawValue) · \(provider.channelCount) channels")
                                         .font(.caption).foregroundStyle(IPTVPalette.textSecondary)
+                                    if provider.catalogTruncated == true {
+                                        Text("Channel limit reached: only the first \(IPTVCatalogLimits.maximumChannels.formatted()) channels were imported.")
+                                            .font(.caption2).foregroundStyle(.orange)
+                                    }
                                 }
                                 Spacer()
                                 if service.isLoading && provider.id == service.selectedProviderID { ProgressView() }
@@ -701,7 +705,8 @@ private struct AddIPTVProviderView: View {
                         TextField("Username", text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
                         SecureField("Password", text: $password)
                     } else {
-                        Button("Choose M3U File") { showImporter = true }
+                        Button(isSaving ? "Importing…" : "Choose M3U File") { showImporter = true }
+                            .disabled(isSaving)
                     }
                 }
                 if let errorMessage { Section { Text(errorMessage).foregroundStyle(.red) } }
@@ -717,7 +722,7 @@ private struct AddIPTVProviderView: View {
                 }
             }
             .fileImporter(isPresented: $showImporter, allowedContentTypes: [.plainText, .data]) { result in
-                importFile(result)
+                Task { await importFile(result) }
             }
         }
     }
@@ -735,15 +740,18 @@ private struct AddIPTVProviderView: View {
         } catch { errorMessage = error.localizedDescription }
     }
 
-    private func importFile(_ result: Result<URL, Error>) {
+    @MainActor private func importFile(_ result: Result<URL, Error>) async {
+        isSaving = true
+        defer { isSaving = false }
         do {
             let url = try result.get()
+            // The security scope stays open until the (off-main) parse finishes with the mapped data.
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            guard size <= 25 * 1024 * 1024 else { throw IPTVError.sourceTooLarge }
+            guard size <= IPTVCatalogLimits.maximumPlaylistBytes else { throw IPTVError.sourceTooLarge }
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            try service.addM3UFile(name: name.nonempty ?? url.deletingPathExtension().lastPathComponent, data: data)
+            try await service.addM3UFile(name: name.nonempty ?? url.deletingPathExtension().lastPathComponent, data: data)
             dismiss()
         } catch { errorMessage = error.localizedDescription }
     }

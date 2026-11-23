@@ -342,7 +342,7 @@ struct IPTVTests {
         let cache = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
         defer { try? FileManager.default.removeItem(at: cache) }
         let store = MemoryIPTVStore()
-        let service = IPTVService(keychain: store, session: session, defaults: defaults, cacheDirectory: cache)
+        let service = IPTVService(keychain: store, session: session, defaults: defaults, cacheDirectory: cache, retryDelays: [])
 
         StubProtocol.routes = [
             "/player_api.php?username=u&password=p": (200, Data(#"{"user_info":{"auth":1,"status":"Active","allowed_output_formats":["ts"]}}"#.utf8)),

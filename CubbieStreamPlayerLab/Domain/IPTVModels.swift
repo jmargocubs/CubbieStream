@@ -1,5 +1,14 @@
 import Foundation
 
+// Provenance (Kyro X Live TV migration, Workstream B)
+// The catalog limits, tolerant Xtream decoding, Xtream URL construction/output-format choice and the
+// M3U duplicate-identity rules in this file and in IPTVService.swift were adapted by hand from the
+// Kyro-original Live TV sources in the read-only donor jmargocubs/Kyro @ ae62d49f
+// (iosApp/iosApp/LiveTV/LiveTVModels.swift: LiveTVCatalogLimits, XtreamURLBuilder,
+// XtreamResponseParser, LiveTVM3UParser). No Silo-derived (AGPL) UI or code is included, and nothing
+// here owns a separate engine, session or channel catalog: IPTVService/IPTVChannel remain the only
+// Live TV surface and playback still goes through PlaybackCoordinator.startLive.
+
 enum IPTVRequestPolicy {
     static let timeoutInterval: TimeInterval = 30
 
@@ -8,6 +17,19 @@ enum IPTVRequestPolicy {
         request.timeoutInterval = timeoutInterval
         return request
     }
+}
+
+/// Live TV capacity shared by import, caching and the add-provider UI.
+enum IPTVCatalogLimits {
+    /// Target catalog size carried over from the donor (raised from 20,000). Host tests exercise the
+    /// parser, importer and search at this size; it has not been validated on a physical iPhone.
+    static let maximumChannels = 40_000
+    /// M3U and Xtream stream-list downloads. A 40,000-record Xtream list is roughly 16-20 MB.
+    static let maximumPlaylistBytes = 40 * 1024 * 1024
+    static let maximumCategoryBytes = 5 * 1024 * 1024
+    static let maximumAccountBytes = 1024 * 1024
+    static let maximumGuideBytes = 50 * 1024 * 1024
+    static let maximumPrograms = 100_000
 }
 
 enum IPTVProviderKind: String, Codable, CaseIterable, Identifiable {
@@ -23,6 +45,9 @@ struct IPTVProvider: Identifiable, Codable, Hashable {
     let kind: IPTVProviderKind
     var lastRefresh: Date?
     var channelCount: Int
+    /// True when the last import stopped at `IPTVCatalogLimits.maximumChannels` with entries left over.
+    /// Optional so providers saved by earlier builds still decode.
+    var catalogTruncated: Bool? = nil
 }
 
 struct IPTVProviderSecret: Codable, Equatable {
@@ -206,6 +231,8 @@ struct EPGProgram: Identifiable, Codable, Hashable {
 struct M3UPlaylist: Hashable {
     var channels: [IPTVChannel]
     var epgURL: URL?
+    /// True when parsing stopped at the channel limit while more entries remained.
+    var hitChannelLimit = false
 
     var categories: [IPTVCategory] {
         Dictionary(grouping: channels, by: \.category)
@@ -220,6 +247,9 @@ enum IPTVError: LocalizedError {
     case noChannels
     case requestFailed(Int)
     case invalidCredentials
+    case authenticationFailed
+    case accountExpired
+    case unsupportedResponse
 
     var errorDescription: String? {
         switch self {
@@ -228,6 +258,220 @@ enum IPTVError: LocalizedError {
         case .noChannels: "No playable channels were found."
         case .requestFailed(let status): "The IPTV provider returned HTTP \(status)."
         case .invalidCredentials: "The IPTV provider rejected these credentials."
+        case .authenticationFailed: "The IPTV provider rejected these account credentials. Check them and try again."
+        case .accountExpired: "This IPTV account is inactive or expired."
+        case .unsupportedResponse: "The IPTV provider returned a response Kyro X could not read."
         }
     }
+}
+
+// MARK: - Xtream Codes (tolerant decoding and URL construction)
+
+struct IPTVXtreamStream: Sendable, Equatable {
+    let streamID: Int
+    let number: Int?
+    let name: String
+    let icon: String?
+    let epgChannelID: String?
+    let categoryID: String?
+}
+
+/// Xtream panels are inconsistent about JSON types (`stream_id` or `category_id` arrive as numbers
+/// or strings, `name` or `stream_icon` as null), so every field decodes leniently and one malformed
+/// record is skipped instead of failing the whole 40,000-record catalog.
+enum IPTVXtream {
+    static func normalizedServer(_ value: String) -> URL? {
+        var text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if !text.contains("://") { text = "https://" + text }
+        guard var components = URLComponents(string: text),
+              let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = components.host, !host.isEmpty else { return nil }
+        let path = components.percentEncodedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        components.percentEncodedPath = path.isEmpty ? "" : "/" + path
+        components.user = nil
+        components.password = nil
+        components.query = nil
+        components.fragment = nil
+        return components.url
+    }
+
+    static func apiURL(server: String, username: String, password: String,
+                       action: String? = nil, file: String = "player_api.php") -> URL? {
+        guard let base = normalizedServer(server),
+              var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        let basePath = components.percentEncodedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        components.percentEncodedPath = "/" + [basePath, file].filter { !$0.isEmpty }.joined(separator: "/")
+        var query = [URLQueryItem(name: "username", value: username),
+                     URLQueryItem(name: "password", value: password)]
+        if let action { query.append(URLQueryItem(name: "action", value: action)) }
+        components.queryItems = query
+        return components.url
+    }
+
+    /// Raw MPEG-TS is Xtream's native live output. HLS is used only when the account advertises it
+    /// and does not advertise TS. With nothing advertised, panels still serve live TS.
+    static func streamURL(server: String, username: String, password: String, streamID: Int,
+                          allowedOutputFormats: [String] = []) -> URL? {
+        guard let base = normalizedServer(server),
+              var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        let advertised = Set(allowedOutputFormats.map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
+        let ext = advertised.contains("ts") || !advertised.contains("m3u8") ? "ts" : "m3u8"
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+        let user = username.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        let pass = password.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        let basePath = components.percentEncodedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let segments = [basePath, "live", user, pass, "\(streamID).\(ext)"].filter { !$0.isEmpty }
+        components.percentEncodedPath = "/" + segments.joined(separator: "/")
+        components.query = nil
+        components.fragment = nil
+        return components.url
+    }
+
+    /// Validates the account when the panel answers in the standard shape. A response that does not
+    /// look like an account reply is not treated as a failure here; the stream list decides that.
+    /// Returns the advertised output formats.
+    @discardableResult
+    static func account(from data: Data, now: Date = .now) throws -> [String] {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let info = root["user_info"] as? [String: Any] else { return [] }
+        if let auth = lossyInt(info["auth"]), auth == 0 { throw IPTVError.authenticationFailed }
+        if let status = lossyString(info["status"])?.lowercased(), !status.isEmpty, status != "active" {
+            throw IPTVError.accountExpired
+        }
+        if let raw = lossyString(info["exp_date"]), let stamp = TimeInterval(raw), stamp > 0,
+           Date(timeIntervalSince1970: stamp) <= now { throw IPTVError.accountExpired }
+        return (info["allowed_output_formats"] as? [Any])?.compactMap(lossyString) ?? []
+    }
+
+    static func categories(from data: Data) throws -> [String: String] {
+        guard let items = try? JSONDecoder().decode([Failable<RawCategory>].self, from: data) else {
+            throw IPTVError.unsupportedResponse
+        }
+        var names: [String: String] = [:]
+        for case let item? in items.map(\.value) {
+            guard let id = item.id, let name = item.name, names[id] == nil else { continue }
+            names[id] = name
+        }
+        return names
+    }
+
+    static func streams(from data: Data) throws -> [IPTVXtreamStream] {
+        guard let items = try? JSONDecoder().decode([Failable<RawStream>].self, from: data) else {
+            throw IPTVError.unsupportedResponse
+        }
+        return items.compactMap { item in
+            guard let raw = item.value, let id = raw.streamID, id > 0,
+                  let name = raw.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+            return IPTVXtreamStream(streamID: id, number: raw.num, name: name, icon: raw.icon,
+                                    epgChannelID: raw.epgChannelID, categoryID: raw.categoryID)
+        }
+    }
+
+    /// Channel identity stays `<providerID>:<streamID>` so favorites and recents saved by earlier
+    /// builds keep resolving. Duplicate stream IDs are dropped; `hitLimit` is true only when a further
+    /// valid record remained past `limit`.
+    static func channels(from streams: [IPTVXtreamStream], categories: [String: String],
+                         providerID: UUID, server: String, username: String, password: String,
+                         allowedOutputFormats: [String], limit: Int) -> (channels: [IPTVChannel], hitLimit: Bool) {
+        var result: [IPTVChannel] = []
+        result.reserveCapacity(min(streams.count, limit))
+        var seen = Set<Int>()
+        for stream in streams {
+            guard seen.insert(stream.streamID).inserted else { continue }
+            if result.count >= limit { return (result, true) }
+            guard let url = streamURL(server: server, username: username, password: password,
+                                      streamID: stream.streamID, allowedOutputFormats: allowedOutputFormats) else { continue }
+            result.append(IPTVChannel(
+                id: "\(providerID.uuidString):\(stream.streamID)", providerID: providerID,
+                guideID: stream.epgChannelID, name: stream.name, streamURL: url,
+                logoURL: stream.icon.flatMap(webURL), category: stream.categoryID.flatMap { categories[$0] } ?? "Other",
+                number: stream.number.map(String.init)))
+        }
+        return (result, false)
+    }
+
+    static func webURL(_ value: String) -> URL? {
+        guard let components = URLComponents(string: value.trimmingCharacters(in: .whitespacesAndNewlines)),
+              ["http", "https"].contains(components.scheme?.lowercased() ?? ""),
+              components.host != nil else { return nil }
+        return components.url
+    }
+
+    // MARK: Lenient decoding
+
+    private struct Failable<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+    }
+
+    private struct RawCategory: Decodable {
+        let id: String?
+        let name: String?
+        enum Keys: String, CodingKey { case id = "category_id", name = "category_name" }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            id = Self.string(c, .id)
+            name = Self.string(c, .name)?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmptyValue
+        }
+        private static func string(_ c: KeyedDecodingContainer<Keys>, _ key: Keys) -> String? {
+            if let value = try? c.decode(String.self, forKey: key) { return value }
+            if let value = try? c.decode(Int.self, forKey: key) { return String(value) }
+            return nil
+        }
+    }
+
+    private struct RawStream: Decodable {
+        let num: Int?
+        let name: String?
+        let streamID: Int?
+        let icon: String?
+        let epgChannelID: String?
+        let categoryID: String?
+        enum Keys: String, CodingKey {
+            case num, name
+            case streamID = "stream_id", icon = "stream_icon"
+            case epgChannelID = "epg_channel_id", categoryID = "category_id"
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            num = Self.int(c, .num)
+            name = Self.string(c, .name)
+            streamID = Self.int(c, .streamID)
+            icon = Self.string(c, .icon)
+            epgChannelID = Self.string(c, .epgChannelID)?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmptyValue
+            categoryID = Self.string(c, .categoryID)
+        }
+        private static func string(_ c: KeyedDecodingContainer<Keys>, _ key: Keys) -> String? {
+            if let value = try? c.decode(String.self, forKey: key) { return value }
+            if let value = try? c.decode(Int.self, forKey: key) { return String(value) }
+            return nil
+        }
+        private static func int(_ c: KeyedDecodingContainer<Keys>, _ key: Keys) -> Int? {
+            if let value = try? c.decode(Int.self, forKey: key) { return value }
+            if let value = try? c.decode(String.self, forKey: key) { return Int(value.trimmingCharacters(in: .whitespaces)) }
+            if let value = try? c.decode(Double.self, forKey: key), value.isFinite { return Int(value) }
+            return nil
+        }
+    }
+
+    private static func lossyInt(_ value: Any?) -> Int? {
+        switch value {
+        case let number as NSNumber: return number.intValue
+        case let text as String: return Int(text.trimmingCharacters(in: .whitespaces))
+        default: return nil
+        }
+    }
+
+    private static func lossyString(_ value: Any?) -> String? {
+        switch value {
+        case let text as String: return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        case let number as NSNumber: return number.stringValue
+        default: return nil
+        }
+    }
+}
+
+private extension String {
+    var nonEmptyValue: String? { isEmpty ? nil : self }
 }

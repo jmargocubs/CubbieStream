@@ -3,6 +3,11 @@ import Foundation
 /// A small, independent adaptation of the Kyro donor's ESPN scoreboard/detail
 /// and Sleeper NFL fallback. Neither source supplies a stream or proves rights.
 struct SportsFeedGame: Identifiable, Sendable {
+    struct TennisSet: Sendable {
+        let number: Int
+        let away: String?
+        let home: String?
+    }
     let id: String
     let league: SportsLeague
     let away: String
@@ -19,6 +24,7 @@ struct SportsFeedGame: Identifiable, Sendable {
     let competitionKey: String?
     let round: String?
     let playerIDs: [String]
+    let sets: [TennisSet]
     let channels: [IPTVChannel]
 
     enum State: Sendable { case scheduled, live, final, postponed }
@@ -30,7 +36,7 @@ struct SportsFeedGame: Identifiable, Sendable {
              state: state, awayScore: awayScore, homeScore: homeScore,
              status: status, venue: venue, broadcast: broadcast, source: source,
              competition: competition, competitionKey: competitionKey, round: round,
-             playerIDs: playerIDs, channels: channels)
+             playerIDs: playerIDs, sets: sets, channels: channels)
     }
 
     /// Only a source-reported live game is eligible for the shared watch plan.
@@ -169,7 +175,7 @@ enum SportsFeedMapping {
                 status: status?.type?.shortDetail, venue: competition.venue?.fullName,
                 broadcast: competition.broadcasts?.flatMap { $0.names ?? [] }.first,
                 source: "ESPN", competition: competitionName, competitionKey: competitionKey, round: nil,
-                playerIDs: [], channels: [])
+                playerIDs: [], sets: [], channels: [])
         }
     }
 
@@ -197,6 +203,13 @@ enum SportsFeedMapping {
                     let awayName = away.athlete?.displayName ?? away.player?.displayName ?? first
                     let homeName = home.athlete?.displayName ?? home.player?.displayName ?? second
                     let date = match.timeValid == false ? scheduledDayAnchor(start) : start
+                    let awaySets = away.linescores ?? []
+                    let homeSets = home.linescores ?? []
+                    let sets: [SportsFeedGame.TennisSet] = (0..<max(awaySets.count, homeSets.count)).map { index in
+                        .init(number: index + 1,
+                              away: index < awaySets.count ? awaySets[index].value?.value : nil,
+                              home: index < homeSets.count ? homeSets[index].value?.value : nil)
+                    }
                     games.append(.init(id: "espn|\(league.rawValue)|default|\(id)", league: league,
                         away: awayName, home: homeName, start: date, state: state,
                         awayScore: scored ? setLine(away) : nil, homeScore: scored ? setLine(home) : nil,
@@ -204,7 +217,7 @@ enum SportsFeedMapping {
                         venue: match.venue?.fullName, broadcast: match.broadcasts?.flatMap { $0.names ?? [] }.first,
                         source: "ESPN", competition: event.name, competitionKey: nil, round: match.round?.displayName,
                         playerIDs: opponents.compactMap(\.id).filter { !$0.isEmpty && $0.allSatisfy(\.isNumber) },
-                        channels: []))
+                        sets: sets, channels: []))
                 }
             }
         }
@@ -399,7 +412,7 @@ enum SportsSleeperMapping {
                 homeScore: scored ? score.metadata?.homeScore.map(String.init) : nil,
                 status: score.metadata?.quarter, venue: nil, broadcast: score.metadata?.channel,
                 source: "Sleeper", competition: nil, competitionKey: nil,
-                round: nil, playerIDs: [], channels: [])
+                round: nil, playerIDs: [], sets: [], channels: [])
         }
     }
 }

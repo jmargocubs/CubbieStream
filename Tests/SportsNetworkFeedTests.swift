@@ -36,6 +36,10 @@ struct SportsNetworkFeedTests {
         let wta = try SportsFeedMapping.games(tennis, league: .wta)
         precondition(atp.map(\.id) == ["espn|ATP|default|m1"] && wta.map(\.id) == ["espn|WTA|default|w1"])
         precondition(atp[0].awayScore == "6 3" && atp[0].round == "Quarterfinal")
+        precondition(atp[0].sets.count == 2 && atp[0].sets[0].away == "6" && atp[0].sets[0].home == "4")
+        precondition(atp[0].withChannels([]).sets[1].away == "3",
+                     "stream matching must not discard exact match set scores")
+        precondition(wta[0].sets.isEmpty, "unreported set scores must stay unavailable")
         let tennisNews = Data(#"{"articles":[{"headline":"First Player wins","links":{"web":{"href":"https://example.test/a"}},"categories":[{"athleteId":101}]},{"headline":"Unrelated","links":{"web":{"href":"https://example.test/b"}},"categories":[{"athleteId":999}]}]}"#.utf8)
         let relatedTennisNews = try SportsFeedMapping.tennisNews(tennisNews, playerIDs: atp[0].playerIDs)
         precondition(relatedTennisNews.news.count == 1)

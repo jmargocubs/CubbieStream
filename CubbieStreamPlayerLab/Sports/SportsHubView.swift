@@ -1,5 +1,9 @@
 import SwiftUI
 
+private enum SportsWatchTab: String, CaseIterable {
+    case watch = "Watch", details = "Details", guide = "Guide"
+}
+
 /// Guide-backed feed and watch surface. The player remains the shared coordinator;
 /// this view only mounts its existing inline video surface.
 struct SportsHubView: View {
@@ -8,6 +12,7 @@ struct SportsHubView: View {
     @State private var store = SportsHubStore()
     @State private var selectedEventID: String?
     @State private var selectedFeedID: String?
+    @State private var selectedWatchTab: SportsWatchTab = .watch
     @State private var now = Date.now
 
     private var selectedEvent: SportsEvent? { store.events.first { $0.id == selectedEventID } }
@@ -28,6 +33,7 @@ struct SportsHubView: View {
                 if let game = selectedFeedGame { feedWatching(game) }
                 if let event = selectedEvent { watching(event) }
                 filters
+                if store.selectedLeague == .soccer { soccerCompetitionPicker }
                 feedSection
                 if !service.providers.isEmpty {
                     if store.isShowingCachedGuide {
@@ -51,7 +57,7 @@ struct SportsHubView: View {
         .background(KyroTheme.background)
         .navigationTitle("Sports")
         .task(id: catalogRevision) { refresh() }
-        .task(id: "\(catalogRevision)|\(store.selectedLeague?.rawValue ?? "all")") {
+        .task(id: "\(catalogRevision)|\(store.selectedLeague?.rawValue ?? "all")|\(store.selectedSoccerKey)") {
             await store.loadFeed(listings: listings)
         }
         .task {
@@ -115,6 +121,7 @@ struct SportsHubView: View {
         Button {
             selectedEventID = nil
             selectedFeedID = game.id
+            selectedWatchTab = .watch
             Task { await store.loadDetail(for: game) }
         } label: {
             VStack(alignment: .leading, spacing: 10) {
@@ -123,6 +130,10 @@ struct SportsHubView: View {
                     Spacer()
                     Text(game.status ?? game.start.formatted(date: .abbreviated, time: .shortened))
                         .font(.caption).foregroundStyle(game.isLive && !store.feedStale ? .red : KyroTheme.textSecondary)
+                }
+                if let competition = game.competition {
+                    Text([competition, game.round].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(KyroTheme.textSecondary)
                 }
                 HStack {
                     Text(game.away).font(.headline)
@@ -158,18 +169,67 @@ struct SportsHubView: View {
                 } label: { Image(systemName: "xmark.circle.fill") }
                 .accessibilityLabel("Close game details")
             }
-            if let event = game.watchEvent(now: now), !store.feedStale {
-                inlinePlayer(for: event)
-                ForEach(event.channels) { channel in
-                    Button { watch(channel, in: event) } label: {
-                        Label("Watch on \(channel.name)", systemImage: "play.fill")
+            HStack(spacing: 0) {
+                ForEach(SportsWatchTab.allCases, id: \.self) { tab in
+                    Button {
+                        selectedWatchTab = tab
+                        if tab != .watch && playback.presentation == .inline { playback.minimize() }
+                    } label: {
+                        VStack(spacing: 6) {
+                            Text(tab.rawValue).font(.subheadline.weight(.semibold))
+                            Capsule().fill(selectedWatchTab == tab ? KyroTheme.highlight : .clear)
+                                .frame(height: 3)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .bottom)
                     }
-                    .buttonStyle(.borderedProminent).tint(KyroTheme.accent)
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selectedWatchTab == tab ? .isSelected : [])
                 }
-            } else if game.isLive {
-                Text("No event-specific stream verified. Browse your IPTV guide for channels.")
-                    .font(.caption).foregroundStyle(KyroTheme.textSecondary)
             }
+            if selectedWatchTab == .watch {
+                if let event = game.watchEvent(now: now), !store.feedStale {
+                    inlinePlayer(for: event)
+                    ForEach(event.channels) { channel in
+                        Button { watch(channel, in: event) } label: {
+                            Label("Watch on \(channel.name)", systemImage: "play.fill")
+                        }
+                        .buttonStyle(.borderedProminent).tint(KyroTheme.accent)
+                    }
+                } else if game.isLive {
+                    Text("No event-specific stream verified. Browse your IPTV guide for channels.")
+                        .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                } else {
+                    Text("Watch choices appear only for a source-reported live game with an event-specific guide match.")
+                        .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                }
+            } else if selectedWatchTab == .guide {
+                if service.providers.isEmpty {
+                    Text("Add an IPTV provider in Live TV to see guide listings.")
+                } else {
+                    Text("Only event-specific channels above are watch candidates. Other guide listings are informational.")
+                        .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                    ForEach(store.visibleEvents.filter { $0.league == game.league }.prefix(8)) { event in
+                        Button("\(event.title) · \(event.start.formatted(date: .abbreviated, time: .shortened))") {
+                            selectedFeedID = nil
+                            selectedEventID = event.id
+                            store.clearDetail()
+                            if playback.presentation == .inline { playback.minimize() }
+                        }
+                        .font(.subheadline)
+                    }
+                }
+            } else {
+                feedDetails(game)
+            }
+        }
+        .padding(16)
+        .background(KyroTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func feedDetails(_ game: SportsFeedGame) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let competition = game.competition { Text(competition).font(.subheadline.weight(.semibold)) }
+            if let round = game.round { Text(round).font(.caption).foregroundStyle(KyroTheme.textSecondary) }
             if let venue = game.venue { Label(venue, systemImage: "mappin") }
             if let broadcast = game.broadcast { Text("Listed broadcaster: \(broadcast)") }
             Text("Game data: \(game.source)").font(.caption).foregroundStyle(KyroTheme.textSecondary)
@@ -208,8 +268,6 @@ struct SportsHubView: View {
                 }
             }
         }
-        .padding(16)
-        .background(KyroTheme.surface, in: RoundedRectangle(cornerRadius: 18))
     }
 
     private var filters: some View {
@@ -222,6 +280,17 @@ struct SportsHubView: View {
             }
         }
         .scrollIndicators(.hidden)
+    }
+
+    private var soccerCompetitionPicker: some View {
+        Picker("Competition", selection: $store.selectedSoccerKey) {
+            ForEach(SportsSoccerRegistry.verified) { competition in
+                Text("\(competition.name) · \(competition.region)").tag(competition.key)
+            }
+        }
+        .pickerStyle(.menu)
+        .tint(KyroTheme.highlight)
+        .accessibilityLabel("Soccer competition")
     }
 
     private func filter(_ title: String, league: SportsLeague?) -> some View {

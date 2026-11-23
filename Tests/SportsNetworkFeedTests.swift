@@ -24,6 +24,21 @@ struct SportsNetworkFeedTests {
         precondition(detail.statistics.first?.home == "35")
         precondition(detail.players.first?.name == "A Player")
         precondition(detail.news.first?.title == "Game report")
+        precondition(SportsFeedMapping.path(for: .soccer, competitionKey: "eng.1") == "soccer/eng.1")
+        precondition(SportsFeedMapping.path(for: .soccer, competitionKey: "fictitious.1") == nil)
+        precondition(SportsSoccerRegistry.verified.count > 40)
+        let chile = try SportsFeedMapping.games(scoreboard, league: .soccer, competitionKey: "chi.1")
+        let uruguay = try SportsFeedMapping.games(scoreboard, league: .soccer, competitionKey: "uru.1")
+        precondition(chile[0].competitionKey == "chi.1" && chile[0].id != uruguay[0].id,
+                     "identically named competitions must not share details or identity")
+        let tennis = Data(#"{"events":[{"name":"Open","groupings":[{"grouping":{"slug":"mens-singles"},"competitions":[{"id":"m1","date":"2026-11-23T20:00Z","timeValid":true,"status":{"type":{"state":"in","shortDetail":"Set 2"}},"round":{"displayName":"Quarterfinal"},"competitors":[{"id":"101","homeAway":"away","athlete":{"displayName":"First Player"},"linescores":[{"value":6.0},{"value":3.0}]},{"id":"102","homeAway":"home","athlete":{"displayName":"Second Player"},"linescores":[{"value":4.0},{"value":2.0}]}]}]},{"grouping":{"slug":"womens-singles"},"competitions":[{"id":"w1","date":"2026-11-23T21:00Z","status":{"type":{"state":"pre"}},"competitors":[{"id":"201","athlete":{"displayName":"Woman One"}},{"id":"202","athlete":{"displayName":"Woman Two"}}]}]},{"grouping":{"slug":"mens-doubles"},"competitions":[{"id":"d1","date":"2026-11-23T21:00Z","competitors":[{"athlete":{"displayName":"Pair One"}},{"athlete":{"displayName":"Pair Two"}}]}]}]}]}"#.utf8)
+        let atp = try SportsFeedMapping.games(tennis, league: .atp)
+        let wta = try SportsFeedMapping.games(tennis, league: .wta)
+        precondition(atp.map(\.id) == ["espn|ATP|default|m1"] && wta.map(\.id) == ["espn|WTA|default|w1"])
+        precondition(atp[0].awayScore == "6 3" && atp[0].round == "Quarterfinal")
+        let tennisNews = Data(#"{"articles":[{"headline":"First Player wins","links":{"web":{"href":"https://example.test/a"}},"categories":[{"athleteId":101}]},{"headline":"Unrelated","links":{"web":{"href":"https://example.test/b"}},"categories":[{"athleteId":999}]}]}"#.utf8)
+        let relatedTennisNews = try SportsFeedMapping.tennisNews(tennisNews, playerIDs: atp[0].playerIDs)
+        precondition(relatedTennisNews.news.count == 1)
         do {
             _ = try SportsFeedMapping.detail(summary, expectedID: "other")
             preconditionFailure("Mismatched summary ID must be rejected")
@@ -66,3 +81,4 @@ struct SportsNetworkFeedTests {
 }
 // host-test-extra: CubbieStreamPlayerLab/Sports/SportsHubCatalog.swift
 // host-test-extra: CubbieStreamPlayerLab/Sports/SportsNetworkFeed.swift
+// host-test-extra: CubbieStreamPlayerLab/Sports/SportsSoccerRegistry.swift

@@ -15,6 +15,10 @@ struct SportsFeedGame: Identifiable, Sendable {
     let venue: String?
     let broadcast: String?
     let source: String
+    let competition: String?
+    let competitionKey: String?
+    let round: String?
+    let playerIDs: [String]
     let channels: [IPTVChannel]
 
     enum State: Sendable { case scheduled, live, final, postponed }
@@ -24,7 +28,9 @@ struct SportsFeedGame: Identifiable, Sendable {
     func withChannels(_ channels: [IPTVChannel]) -> Self {
         Self(id: id, league: league, away: away, home: home, start: start,
              state: state, awayScore: awayScore, homeScore: homeScore,
-             status: status, venue: venue, broadcast: broadcast, source: source, channels: channels)
+             status: status, venue: venue, broadcast: broadcast, source: source,
+             competition: competition, competitionKey: competitionKey, round: round,
+             playerIDs: playerIDs, channels: channels)
     }
 
     /// Only a source-reported live game is eligible for the shared watch plan.
@@ -102,7 +108,7 @@ actor SportsResponseCache {
                     entries[key] = Entry(data: saved.data, etag: saved.etag, date: now())
                     return Payload(data: saved.data, stale: false)
                 }
-                guard (200...299).contains(response.statusCode), data.count <= 4 * 1024 * 1024 else {
+                guard (200...299).contains(response.statusCode), data.count <= 8 * 1024 * 1024 else {
                     throw SportsFeedError.invalidResponse
                 }
                 entries[key] = Entry(data: data, etag: response.value(forHTTPHeaderField: "ETag"), date: now())
@@ -128,13 +134,23 @@ enum SportsFeedMapping {
     static let paths: [(SportsLeague, String)] = [
         (.nfl, "football/nfl"), (.nba, "basketball/nba"), (.nhl, "hockey/nhl"),
         (.mlb, "baseball/mlb"), (.collegeFootball, "football/college-football"),
-        (.collegeBasketball, "basketball/mens-college-basketball"), (.soccer, "soccer/eng.1")
+        (.collegeBasketball, "basketball/mens-college-basketball"),
+        (.atp, "tennis/atp"), (.wta, "tennis/wta")
     ]
 
-    static func path(for league: SportsLeague) -> String? { paths.first { $0.0 == league }?.1 }
+    static func path(for league: SportsLeague, competitionKey: String? = nil) -> String? {
+        if league == .soccer {
+            guard let competitionKey,
+                  SportsSoccerRegistry.verified.contains(where: { $0.key == competitionKey }) else { return nil }
+            return "soccer/\(competitionKey)"
+        }
+        return paths.first { $0.0 == league }?.1
+    }
 
-    static func games(_ data: Data, league: SportsLeague) throws -> [SportsFeedGame] {
+    static func games(_ data: Data, league: SportsLeague, competitionKey: String? = nil) throws -> [SportsFeedGame] {
         let wire = try JSONDecoder().decode(Scoreboard.self, from: data)
+        if league == .atp || league == .wta { return tennisGames(wire.events, league: league) }
+        let competitionName = SportsSoccerRegistry.verified.first(where: { $0.key == competitionKey })?.name
         return wire.events.prefix(300).compactMap { event in
             guard let id = event.id, !id.isEmpty, let competition = event.competitions?.first,
                   let home = competition.competitors?.first(where: { $0.homeAway == "home" }),
@@ -143,22 +159,90 @@ enum SportsFeedMapping {
                   let awayName = away.team?.displayName ?? away.team?.name,
                   !homeName.isEmpty, !awayName.isEmpty,
                   let rawDate = competition.date ?? event.date,
-                  let date = ISO8601DateFormatter().date(from: rawDate) else { return nil }
+                  let date = parseDate(rawDate) else { return nil }
             let status = competition.status ?? event.status
-            let state: SportsFeedGame.State
-            switch status?.type?.state {
-            case "in": state = .live
-            case "post": state = .final
-            case "pre": state = .scheduled
-            default: state = .postponed
-            }
+            let state = state(from: status)
             let scored = state == .live || state == .final
-            return SportsFeedGame(id: "espn|\(league.rawValue)|\(id)", league: league,
+            return SportsFeedGame(id: "espn|\(league.rawValue)|\(competitionKey ?? "default")|\(id)", league: league,
                 away: awayName, home: homeName, start: date, state: state,
                 awayScore: scored ? away.score?.value : nil, homeScore: scored ? home.score?.value : nil,
                 status: status?.type?.shortDetail, venue: competition.venue?.fullName,
                 broadcast: competition.broadcasts?.flatMap { $0.names ?? [] }.first,
-                source: "ESPN", channels: [])
+                source: "ESPN", competition: competitionName, competitionKey: competitionKey, round: nil,
+                playerIDs: [], channels: [])
+        }
+    }
+
+    private static func tennisGames(_ events: [Event], league: SportsLeague) -> [SportsFeedGame] {
+        var games: [SportsFeedGame] = []
+        var seen = Set<String>()
+        for event in events.prefix(100) {
+            for grouping in event.groupings ?? [] {
+                let draw = grouping.grouping?.slug?.lowercased() ?? ""
+                // Grand Slams carry both tours and doubles on each endpoint.
+                guard draw == (league == .atp ? "mens-singles" : "womens-singles") else { continue }
+                for match in (grouping.competitions ?? []).prefix(200) {
+                    guard let id = match.id, seen.insert(id).inserted,
+                          let opponents = match.competitors, opponents.count == 2,
+                          let first = opponents[0].athlete?.displayName ?? opponents[0].player?.displayName,
+                          let second = opponents[1].athlete?.displayName ?? opponents[1].player?.displayName,
+                          !first.isEmpty, !second.isEmpty,
+                          first.uppercased() != "TBD", second.uppercased() != "TBD",
+                          let rawDate = match.date, let start = parseDate(rawDate) else { continue }
+                    let status = match.status
+                    let state = state(from: status)
+                    let scored = state == .live || state == .final
+                    let away = opponents.first { $0.homeAway == "away" } ?? opponents[0]
+                    let home = opponents.first { $0.homeAway == "home" } ?? opponents[1]
+                    let awayName = away.athlete?.displayName ?? away.player?.displayName ?? first
+                    let homeName = home.athlete?.displayName ?? home.player?.displayName ?? second
+                    let date = match.timeValid == false ? scheduledDayAnchor(start) : start
+                    games.append(.init(id: "espn|\(league.rawValue)|default|\(id)", league: league,
+                        away: awayName, home: homeName, start: date, state: state,
+                        awayScore: scored ? setLine(away) : nil, homeScore: scored ? setLine(home) : nil,
+                        status: match.timeValid == false && state == .scheduled ? "Time TBD" : status?.type?.shortDetail,
+                        venue: match.venue?.fullName, broadcast: match.broadcasts?.flatMap { $0.names ?? [] }.first,
+                        source: "ESPN", competition: event.name, competitionKey: nil, round: match.round?.displayName,
+                        playerIDs: opponents.compactMap(\.id).filter { !$0.isEmpty && $0.allSatisfy(\.isNumber) },
+                        channels: []))
+                }
+            }
+        }
+        return games
+    }
+
+    private static func setLine(_ competitor: Competitor) -> String? {
+        let values = competitor.linescores?.compactMap { $0.value?.value } ?? []
+        return values.isEmpty ? nil : values.joined(separator: " ")
+    }
+
+    private static func scheduledDayAnchor(_ date: Date) -> Date {
+        var eastern = Calendar(identifier: .gregorian)
+        eastern.timeZone = TimeZone(identifier: "America/New_York")!
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        var parts = eastern.dateComponents([.year, .month, .day], from: date)
+        parts.hour = 12
+        return utc.date(from: parts) ?? date
+    }
+
+    private static func parseDate(_ raw: String) -> Date? {
+        if let date = ISO8601DateFormatter().date(from: raw) { return date }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mmXXXXX"
+        return formatter.date(from: raw)
+    }
+
+    private static func state(from status: Status?) -> SportsFeedGame.State {
+        let name = status?.type?.name?.uppercased() ?? ""
+        if name.contains("POSTPON") || name.contains("CANCEL") || name.contains("SUSPEND") { return .postponed }
+        switch status?.type?.state?.lowercased() {
+        case "in": return .live
+        case "post": return .final
+        case "pre": return .scheduled
+        default: return .postponed
         }
     }
 
@@ -194,24 +278,51 @@ enum SportsFeedMapping {
         return .init(statistics: Array(stats.prefix(20)), players: Array(players.prefix(30)), news: Array(news.prefix(10)))
     }
 
+    static func tennisNews(_ data: Data, playerIDs: [String]) throws -> SportsFeedDetail {
+        let wire = try JSONDecoder().decode(TennisNews.self, from: data)
+        let selected = Set(playerIDs)
+        let articles = (wire.articles ?? []).compactMap { article -> SportsFeedDetail.Article? in
+            let tagged = Set((article.categories ?? []).compactMap { $0.athleteId?.value })
+            guard !selected.isDisjoint(with: tagged), let title = article.headline, !title.isEmpty,
+                  let rawURL = article.links?.web?.href, let url = URL(string: rawURL),
+                  url.scheme == "https" else { return nil }
+            return .init(title: title, url: url)
+        }
+        return .init(statistics: [], players: [], news: Array(articles.prefix(10)))
+    }
+
     private struct Scalar: Decodable { let value: String
         init(from decoder: Decoder) throws {
             let box = try decoder.singleValueContainer()
             if let text = try? box.decode(String.self) { value = text }
             else if let number = try? box.decode(Int.self) { value = String(number) }
+            else if let number = try? box.decode(Double.self) {
+                value = number.rounded() == number ? String(Int(number)) : String(number)
+            }
             else { throw SportsFeedError.invalidResponse }
         }
     }
     private struct Scoreboard: Decodable { let events: [Event] }
-    private struct Event: Decodable { let id: String?; let date: String?; let status: Status?; let competitions: [Competition]? }
-    private struct Competition: Decodable {
-        let date: String?; let status: Status?; let competitors: [Competitor]?
-        let venue: Venue?; let broadcasts: [Broadcast]?
+    private struct Event: Decodable {
+        let id: String?; let date: String?; let name: String?; let status: Status?
+        let competitions: [Competition]?; let groupings: [Grouping]?
     }
-    private struct Competitor: Decodable { let homeAway: String?; let score: Scalar?; let team: Team? }
+    private struct Grouping: Decodable { let grouping: GroupingInfo?; let competitions: [Competition]? }
+    private struct GroupingInfo: Decodable { let slug: String? }
+    private struct Competition: Decodable {
+        let id: String?; let date: String?; let status: Status?; let competitors: [Competitor]?
+        let venue: Venue?; let broadcasts: [Broadcast]?
+        let timeValid: Bool?; let round: Round?
+    }
+    private struct Round: Decodable { let displayName: String? }
+    private struct Competitor: Decodable {
+        let id: String?; let homeAway: String?; let score: Scalar?; let team: Team?
+        let athlete: Athlete?; let player: Athlete?; let linescores: [LineScore]?
+    }
+    private struct LineScore: Decodable { let value: Scalar? }
     private struct Team: Decodable { let displayName: String?; let name: String? }
     private struct Status: Decodable { let type: StatusType? }
-    private struct StatusType: Decodable { let state: String?; let shortDetail: String? }
+    private struct StatusType: Decodable { let state: String?; let name: String?; let shortDetail: String? }
     private struct Venue: Decodable { let fullName: String? }
     private struct Broadcast: Decodable { let names: [String]? }
     private struct Summary: Decodable { let header: Header?; let boxscore: Boxscore?; let news: News? }
@@ -224,6 +335,11 @@ enum SportsFeedMapping {
     private struct AthleteLine: Decodable { let athlete: Athlete?; let stats: [String]? }
     private struct Athlete: Decodable { let displayName: String? }
     private struct News: Decodable { let articles: [Article]? }
+    private struct TennisNews: Decodable { let articles: [TennisArticle]? }
+    private struct TennisArticle: Decodable {
+        let headline: String?; let links: Links?; let categories: [Category]?
+    }
+    private struct Category: Decodable { let athleteId: Scalar? }
     private struct Article: Decodable { let headline: String?; let links: Links? }
     private struct Links: Decodable { let web: Web? }
     private struct Web: Decodable { let href: String? }
@@ -277,12 +393,13 @@ enum SportsSleeperMapping {
             else if score.status == "pre_game" { state = .scheduled }
             else { state = .postponed }
             let scored = state == .live || state == .final
-            return SportsFeedGame(id: "sleeper|NFL|\(id)", league: .nfl, away: away, home: home,
+            return SportsFeedGame(id: "sleeper|NFL|default|\(id)", league: .nfl, away: away, home: home,
                 start: start, state: state,
                 awayScore: scored ? score.metadata?.awayScore.map(String.init) : nil,
                 homeScore: scored ? score.metadata?.homeScore.map(String.init) : nil,
                 status: score.metadata?.quarter, venue: nil, broadcast: score.metadata?.channel,
-                source: "Sleeper", channels: [])
+                source: "Sleeper", competition: nil, competitionKey: nil,
+                round: nil, playerIDs: [], channels: [])
         }
     }
 }
@@ -321,8 +438,11 @@ actor SportsFeedClient {
     private let cache: SportsResponseCache
     init(cache: SportsResponseCache = SportsResponseCache()) { self.cache = cache }
 
-    func games(for league: SportsLeague, date: Date = .now) async throws -> (games: [SportsFeedGame], stale: Bool) {
-        guard let path = SportsFeedMapping.path(for: league) else { throw SportsFeedError.unavailable }
+    func games(for league: SportsLeague, date: Date = .now,
+               competitionKey: String? = nil) async throws -> (games: [SportsFeedGame], stale: Bool) {
+        guard let path = SportsFeedMapping.path(for: league, competitionKey: competitionKey) else {
+            throw SportsFeedError.unavailable
+        }
         let day = DateFormatter()
         day.dateFormat = "yyyyMMdd"
         day.timeZone = TimeZone(identifier: "America/New_York")
@@ -330,7 +450,7 @@ actor SportsFeedClient {
         let url = URL(string: "https://site.api.espn.com/apis/site/v2/sports/\(path)/scoreboard?dates=\(value)")!
         do {
             let payload = try await cache.load(url, ttl: 60, staleGrace: 15 * 60)
-            return (try SportsFeedMapping.games(payload.data, league: league), payload.stale)
+            return (try SportsFeedMapping.games(payload.data, league: league, competitionKey: competitionKey), payload.stale)
         } catch {
             guard league == .nfl else { throw error }
             let stateURL = URL(string: "https://api.sleeper.app/v1/state/nfl")!
@@ -348,7 +468,15 @@ actor SportsFeedClient {
     }
 
     func detail(for game: SportsFeedGame) async throws -> (SportsFeedDetail, Bool) {
-        guard game.source == "ESPN", let path = SportsFeedMapping.path(for: game.league),
+        if game.league == .atp || game.league == .wta {
+            guard !game.playerIDs.isEmpty,
+                  let path = SportsFeedMapping.path(for: game.league) else { throw SportsFeedError.unavailable }
+            let url = URL(string: "https://site.api.espn.com/apis/site/v2/sports/\(path)/news?limit=50")!
+            let payload = try await cache.load(url, ttl: 15 * 60, staleGrace: 3600)
+            return (try SportsFeedMapping.tennisNews(payload.data, playerIDs: game.playerIDs), payload.stale)
+        }
+        guard game.source == "ESPN",
+              let path = SportsFeedMapping.path(for: game.league, competitionKey: game.competitionKey),
               let id = game.id.split(separator: "|").last else { throw SportsFeedError.unavailable }
         let url = URL(string: "https://site.api.espn.com/apis/site/v2/sports/\(path)/summary?event=\(id)")!
         let payload = try await cache.load(url, ttl: game.isLive ? 60 : 3600, staleGrace: 3600)

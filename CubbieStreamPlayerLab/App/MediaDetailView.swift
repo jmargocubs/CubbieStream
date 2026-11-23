@@ -1,6 +1,18 @@
 import SwiftUI
 import UIKit
 
+// Presentation adapted from Silo (AGPL-3.0-or-later), Copyright (C) 2026 Silo Media L.L.C. and contributors.
+// Donor: jmargocubs/Kyro @ ae62d49f8ecb7d4cd4f8ba7a76d98e15b46bf0ca
+//   iosApp/iosApp/Screens/Detail/MovieDetailContent.swift   (page: surface → hero(actions, overview, credit)
+//                                                          → below fold: cast, details, more like this)
+//   iosApp/iosApp/Screens/Detail/SeriesDetailContent.swift  (series: primary "Resume S1·E2", episodes section
+//                                                          first below the fold, then cast and details)
+//   iosApp/iosApp/Screens/Detail/Phone/* (see SiloUI/SiloDetailComponents.swift)
+// Modified for Kyro X (2026-11-23): the data loading, session-scope guards, verified Next Up / premiere
+// policy and the PlaybackSource → PlaybackCoordinator.start path below are Kyro X's own and unchanged;
+// only the view hierarchy is Silo's. Silo's favourite/watchlist/watched/download actions are replaced
+// by actions Kyro X can perform (Start Over, jump to Episodes / Cast / Details).
+
 struct MediaDetailView: View {
     let item: MediaItem
     let service: LibraryService
@@ -34,6 +46,8 @@ struct MediaDetailView: View {
     @State private var showsNavigationBar = false
     @State private var relatedTMDBID: Int?
     @State private var seasonRequests = SeriesSeasonRequestGuard()
+    /// The episode the viewer picked in the rail (Silo's NOW VIEWING); nil follows the policy pick.
+    @State private var selectedEpisodeID: String?
 
     private var librarySessionMatches: Bool {
         itemSessionScope == service.artworkScope &&
@@ -42,42 +56,37 @@ struct MediaDetailView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let heroHeight = TMDBHeroLayout.height(width: geometry.size.width, topInset: geometry.safeAreaInsets.top)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    hero(width: geometry.size.width, topInset: geometry.safeAreaInsets.top)
-                    VStack(alignment: .leading, spacing: 24) {
-                        synopsis
-                        metadata
-                        castSection
-                        if item.kind == .series { episodeSection }
-                        if let relatedTMDBID, let kind = RelatedTitleOrder.kind(for: item.kind) {
-                            RelatedTitlesSection(kind: kind, tmdbID: relatedTMDBID,
-                                                 title: item.title, service: service)
-                        }
+            let heroHeight = SiloDetailScroll.heroHeight(width: geometry.size.width)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 32) {
+                        hero(width: geometry.size.width, proxy: proxy)
+                        belowFold
                     }
-                    .padding(.horizontal, 22)
-                    .padding(.top, 22)
-                    .padding(.bottom, 36)
+                    .padding(.bottom, 40)
+                }
+                .coordinateSpace(name: SiloDetailScroll.name)
+                .ignoresSafeArea(edges: .top)
+                .kyroBottomClearance(base: 82)
+                // Once the page scrolls past the hero, the bar gets a solid background so the back
+                // button never sits over text; over the artwork it stays transparent.
+                .onScrollGeometryChange(for: Bool.self) { scroll in
+                    DetailNavigationChrome.showsBar(offset: scroll.contentOffset.y + scroll.contentInsets.top,
+                                                    heroHeight: heroHeight, topInset: geometry.safeAreaInsets.top)
+                } action: { _, shows in
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showsNavigationBar = shows }
                 }
             }
-            .scrollIndicators(.hidden)
-            .ignoresSafeArea(edges: .top)
-            .kyroBottomClearance(base: 82)
-            // Once the page scrolls past the hero, the bar gets a solid background so the back
-            // button never sits over text; over the artwork it stays transparent.
-            .onScrollGeometryChange(for: Bool.self) { scroll in
-                DetailNavigationChrome.showsBar(offset: scroll.contentOffset.y + scroll.contentInsets.top,
-                                                heroHeight: heroHeight, topInset: geometry.safeAreaInsets.top)
-            } action: { _, shows in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showsNavigationBar = shows }
+        }
+        .background {
+            SiloDetailPageSurface {
+                SiloItemArtwork(item: item, loader: .library(service), style: .hero, targetPixelWidth: 420)
             }
         }
-        .background(KyroTheme.background)
         .navigationTitle(showsNavigationBar ? item.title : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .toolbarBackground(KyroTheme.background, for: .navigationBar)
+        .toolbarBackground(SiloColor.background, for: .navigationBar)
         .toolbarBackground(showsNavigationBar ? .visible : .hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .task(id: "\(item.id)|\(service.artworkScope)") {
@@ -94,6 +103,7 @@ struct MediaDetailView: View {
             premiereScope = nil
             episodeListScope = nil
             seasonRequests.cancel()
+            selectedEpisodeID = nil
             seasons = []
             episodes = []
             selectedSeasonID = nil
@@ -193,82 +203,44 @@ struct MediaDetailView: View {
         }
     }
 
-    private func hero(width: CGFloat, topInset: CGFloat) -> some View {
-        let height = TMDBHeroLayout.height(width: width, topInset: topInset)
-        return ZStack(alignment: .bottomLeading) {
-            HeroArtworkView(item: item, service: service, topInset: topInset)
-                .frame(width: width, height: height)
-                .clipped()
-            LinearGradient(
-                stops: [.init(color: KyroTheme.background.opacity(0.42), location: 0),
-                        .init(color: KyroTheme.background.opacity(0.06), location: 0.2),
-                        .init(color: KyroTheme.background.opacity(0.08), location: 0.38),
-                        .init(color: KyroTheme.background.opacity(0.72), location: 0.72),
-                        .init(color: KyroTheme.background, location: 1)],
-                startPoint: .top, endPoint: .bottom
-            )
-            VStack(alignment: .leading, spacing: 12) {
-                Text(item.title)
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
-                    .tracking(-0.6)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    if let year = item.year { Text(DetailPresentationPolicy.year(year)) }
-                    if let minutes = item.runtimeMinutes { Text("\(minutes) min") }
-                    if item.kind == .series {
-                        Text("TV Series")
-                        if let count = SeriesSeasonPresentation.seasonCountText(seasons) { Text(count) }
-                    }
-                }
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(KyroTheme.textSecondary)
-                if !item.genres.isEmpty {
-                    Text(item.genres.prefix(3).joined(separator: "  ·  "))
-                        .font(.subheadline)
-                        .foregroundStyle(KyroTheme.textSecondary)
-                        .lineLimit(2)
-                }
-                if !librarySessionMatches {
-                    Text(DetailPresentationPolicy.availabilityMessage(.sessionChanged))
-                        .font(.subheadline).foregroundStyle(KyroTheme.textSecondary)
-                } else if item.kind == .series {
-                    seriesPrimaryControl
-                        .padding(.top, 8)
-                } else if let playable = DetailPresentationPolicy.playableItem(for: item, verifiedNextEpisode: nil) {
-                    primaryAction(for: playable)
-                        .padding(.top, 8)
-                }
-                if let detailError {
-                    Text(detailError)
-                        .font(.caption)
-                        .foregroundStyle(KyroTheme.textPrimary)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.red.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
-                }
-            }
-            .foregroundStyle(KyroTheme.textPrimary)
-            .padding(.horizontal, 22)
-            .padding(.bottom, 28)
-        }
-        .frame(width: width, height: height)
+    // MARK: - Hero (Silo PhoneDetailHero)
+
+    private var seasonCount: Int? {
+        let count = SeriesSeasonPresentation.ordered(seasons).filter { ($0.seasonNumber ?? 0) > 0 }.count
+        return count > 0 ? count : nil
     }
 
-    @ViewBuilder private var seriesPrimaryControl: some View {
-        switch seriesPrimary {
-        case .play(let episode):
-            primaryAction(for: episode)
-        case .unavailable(let availability):
-            HStack(spacing: 12) {
-                if availability == .checking { ProgressView().tint(KyroTheme.highlight) }
-                Text(DetailPresentationPolicy.availabilityMessage(availability))
-                    .font(.subheadline)
-                    .foregroundStyle(KyroTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .padding(.top, 2)
-            .accessibilityElement(children: .combine)
+    private var creditNames: SiloCreditNames {
+        SiloCreditNames(directors: titleCredits.directors.map(\.name), writers: titleCredits.writers.map(\.name),
+                        creators: titleCredits.creators.map(\.name),
+                        cast: titleCredits.cast.isEmpty ? item.cast.map(\.name) : titleCredits.cast.map(\.name))
+    }
+
+    private func hero(width: CGFloat, proxy: ScrollViewProxy) -> some View {
+        let facts = SiloDetailPresentation.factsLine(for: item, seasonCount: seasonCount)
+        let tokens = SiloDetailPresentation.metadataTokens(facts: facts,
+                                                           source: SiloDetailPresentation.sourceTokens(for: item))
+        return SiloDetailHero(
+            title: item.title,
+            logo: item.logoURL.map { (urls: [$0], loader: SiloArtworkLoader.library(service)) },
+            eyebrow: SiloDetailPresentation.eyebrow(for: item),
+            metadata: tokens,
+            overview: item.overview,
+            creditText: SiloDetailPresentation.creditText(for: item.kind, credits: creditNames),
+            width: width,
+            artwork: { SiloItemArtwork(item: item, loader: .library(service), style: .hero, targetPixelWidth: 1200) },
+            actions: { actionStack(proxy: proxy) },
+            belowOverview: { errorBanner })
+    }
+
+    @ViewBuilder private var errorBanner: some View {
+        if let detailError {
+            Text(detailError)
+                .font(.caption)
+                .foregroundStyle(SiloColor.onSurface)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(SiloColor.error.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
         }
     }
 
@@ -289,140 +261,144 @@ struct MediaDetailView: View {
         }
     }
 
-    private func primaryAction(for playable: MediaItem) -> some View {
-        let continuing = DetailPresentationPolicy.hasResumeProgress(playable)
-        let title = primaryTitle(isContinuing: continuing, playable: playable)
-        let episodeTitle = item.kind == .series ? DetailPresentationPolicy.episodeActionTitle(playable) : nil
-        let accessibilityTitle = [isPreparingPlayback ? "Preparing" : title, episodeTitle]
-            .compactMap { $0 }.joined(separator: ", ")
-        let progress = continuing ? DetailPresentationPolicy.progressFraction(playable) : nil
-        return VStack(alignment: .leading, spacing: 10) {
-            Button { Task { await startPlayback(playable) } } label: {
-                KyroPrimaryPill(title: isPreparingPlayback ? "Preparing…" : title,
-                                systemImage: isPreparingPlayback ? "hourglass" : "play.fill")
-            }
-            .buttonStyle(KyroPressStyle())
-            .disabled(isPreparingPlayback)
-            .accessibilityLabel(accessibilityTitle)
-            .accessibilityHint("Starts playback immediately")
-            if progress != nil || episodeTitle != nil {
-                HStack(spacing: 10) {
-                    if let progress {
-                        Capsule().fill(KyroTheme.textPrimary.opacity(0.22))
-                            .frame(width: 56, height: 3)
-                            .overlay(alignment: .leading) {
-                                Capsule().fill(KyroTheme.textPrimary.opacity(0.9))
-                                    .frame(width: max(3, 56 * progress), height: 3)
-                            }
-                            .accessibilityElement()
-                            .accessibilityLabel("Playback progress")
-                            .accessibilityValue("\(Int((progress * 100).rounded())) percent")
-                    }
-                    if let episodeTitle {
-                        Text(episodeTitle)
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(KyroTheme.textSecondary)
-                            .lineLimit(1)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .padding(.leading, 4)
-            }
-        }
+    /// The episode the primary button plays on a series page: the viewer's pick from the rail, else
+    /// the verified Next Up / premiere from `DetailPresentationPolicy`.
+    private var currentEpisode: MediaItem? {
+        let policy: MediaItem? = {
+            if case .play(let episode) = seriesPrimary { return episode }
+            return nil
+        }()
+        return SiloEpisodeSelection.current(selectedID: selectedEpisodeID, loadedEpisodes: episodes, policyEpisode: policy)
     }
 
-    private func primaryTitle(isContinuing: Bool, playable: MediaItem) -> String {
-        if item.kind == .series {
-            return DetailPresentationPolicy.playbackActionTitle(for: playable, continuing: isContinuing)
-        }
-        if item.kind == .movie { return isContinuing ? "Continue Watching" : "Play Movie" }
-        return isContinuing ? "Continue" : "Play Episode"
+    private var currentIsViewerPick: Bool {
+        guard let selectedEpisodeID else { return false }
+        return currentEpisode?.id == selectedEpisodeID
     }
 
-    private var synopsis: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("About").font(.title3.weight(.bold))
-            Text(item.overview?.isEmpty == false ? item.overview! : "No synopsis available.")
-                .font(.body)
-                .foregroundStyle(KyroTheme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let year = item.year {
-                Text("Released \(DetailPresentationPolicy.year(year))")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(KyroTheme.textSecondary)
+    /// The item the primary button plays: the movie/episode itself, or the series' current episode.
+    private var primaryPlayable: MediaItem? {
+        guard librarySessionMatches else { return nil }
+        if item.kind == .series { return currentEpisode }
+        return DetailPresentationPolicy.playableItem(for: item, verifiedNextEpisode: nil)
+    }
+
+    @ViewBuilder private func actionStack(proxy: ScrollViewProxy) -> some View {
+        VStack(spacing: 14) {
+            primaryButton
+            if !librarySessionMatches {
+                Text(DetailPresentationPolicy.availabilityMessage(.sessionChanged))
+                    .font(.subheadline).foregroundStyle(SiloColor.secondaryText).multilineTextAlignment(.center)
+            } else if item.kind == .series, primaryPlayable == nil, case .unavailable(let availability) = seriesPrimary,
+                      availability != .checking {
+                Text(DetailPresentationPolicy.availabilityMessage(availability))
+                    .font(.footnote).foregroundStyle(SiloColor.secondaryText).multilineTextAlignment(.center)
             }
-        }
-    }
-
-    private var metadata: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Details").font(.title3.weight(.bold))
-            LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], alignment: .leading, spacing: 14) {
-                detailValue("Year", item.year.map(DetailPresentationPolicy.year))
-                detailValue("Rating", item.rating.map { String(format: "%.1f / 10", $0) })
-                detailValue("Runtime", item.runtimeMinutes.map { "\($0) min" })
-                if item.kind == .series { detailValue("Seasons", SeriesSeasonPresentation.seasonCountText(seasons)) }
-                detailValue("Genres", item.genres.isEmpty ? nil : item.genres.prefix(2).joined(separator: " · "))
-            }
-        }
-    }
-
-    @ViewBuilder private func detailValue(_ label: String, _ value: String?) -> some View {
-        if let value, !value.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(label.uppercased()).font(.caption2.weight(.bold)).foregroundStyle(KyroTheme.textSecondary)
-                Text(value).font(.subheadline.weight(.medium)).foregroundStyle(KyroTheme.textPrimary)
-            }
-        }
-    }
-
-    @ViewBuilder private var castSection: some View {
-        if !titleCredits.cast.isEmpty || !item.cast.isEmpty || titleCredits.hasFilmmakers {
-            VStack(alignment: .leading, spacing: 18) {
-                if titleCredits.hasFilmmakers {
-                    TMDBFilmmakerCredits(credits: titleCredits, service: service)
-                }
-                if !titleCredits.cast.isEmpty || !item.cast.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Cast").font(.title3.weight(.bold))
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            // Lazy, so on-screen portraits load before the rest of a long cast.
-                            LazyHStack(alignment: .top, spacing: 14) {
-                                if !titleCredits.cast.isEmpty {
-                                    ForEach(titleCredits.cast) { member in
-                                        TMDBPersonCreditButton(person: member, service: service)
-                                    }
-                                } else {
-                                    ForEach(item.cast, id: \.id) { member in
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            RoundedRectangle(cornerRadius: 12).fill(KyroTheme.surface)
-                                                .frame(width: 82, height: 108)
-                                                .overlay { Image(systemName: "person.fill").foregroundStyle(KyroTheme.textSecondary.opacity(0.45)) }
-                                            Text(member.name).font(.caption.weight(.semibold)).lineLimit(2)
-                                            if let role = member.role { Text(role).font(.caption2).foregroundStyle(KyroTheme.textSecondary).lineLimit(1) }
-                                        }
-                                        .frame(width: 82, alignment: .leading)
-                                        .accessibilityElement(children: .combine)
-                                    }
-                                }
-                            }
-                        }
+            SiloLabeledActionRow {
+                if let playable = primaryPlayable, DetailPresentationPolicy.hasResumeProgress(playable) {
+                    SiloLabeledAction(icon: "arrow.counterclockwise", label: "Start Over",
+                                      accessibilityLabelOverride: "Start over from the beginning") {
+                        Task { await startPlayback(playable, fromStart: true) }
                     }
                 }
+                if item.kind == .series {
+                    SiloLabeledAction(icon: "list.bullet.rectangle", label: "Episodes") {
+                        withAnimation(reduceMotion ? nil : .easeInOut) { proxy.scrollTo(DetailAnchor.episodes, anchor: .top) }
+                    }
+                }
+                if !castEntries.isEmpty {
+                    SiloLabeledAction(icon: "person.2", label: "Cast") {
+                        withAnimation(reduceMotion ? nil : .easeInOut) { proxy.scrollTo(DetailAnchor.cast, anchor: .top) }
+                    }
+                }
+                SiloLabeledAction(icon: "info.circle", label: "Details") {
+                    withAnimation(reduceMotion ? nil : .easeInOut) { proxy.scrollTo(DetailAnchor.details, anchor: .top) }
+                }
             }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private var primaryButton: some View {
+        if let playable = primaryPlayable {
+            let resuming = DetailPresentationPolicy.hasResumeProgress(playable)
+            let title = item.kind == .series
+                ? SiloDetailPresentation.episodePlayLabel(playable, isResuming: resuming)
+                : SiloDetailPresentation.itemPlayLabel(isResuming: resuming)
+            SiloPrimaryPillButton(icon: isPreparingPlayback ? "hourglass" : "play.fill",
+                                  title: isPreparingPlayback ? "Preparing…" : title,
+                                  action: { Task { await startPlayback(playable) } },
+                                  progress: resuming ? DetailPresentationPolicy.progressFraction(playable) : nil)
+                .disabled(isPreparingPlayback)
+                .accessibilityLabel([isPreparingPlayback ? "Preparing" : title,
+                                     item.kind == .series ? DetailPresentationPolicy.episodeActionTitle(playable) : nil]
+                    .compactMap { $0 }.joined(separator: ", "))
+                .accessibilityHint("Starts playback immediately")
+        } else {
+            let checking = librarySessionMatches && item.kind == .series && seriesPrimary == .unavailable(.checking)
+            SiloPrimaryPillButton(icon: "play.fill", title: checking ? "Loading episodes…" : "Play", action: {})
+                .disabled(true)
+                .opacity(0.55)
+        }
+    }
+
+    // MARK: - Below the fold
+
+    private enum DetailAnchor: Hashable { case episodes, cast, details }
+
+    private var belowFold: some View {
+        VStack(alignment: .leading, spacing: 36) {
+            if item.kind == .series { episodeSection.id(DetailAnchor.episodes) }
+            if !castEntries.isEmpty {
+                VStack(alignment: .leading, spacing: 14) {
+                    SiloDetailSectionHeader(title: "Cast & Crew").padding(.horizontal, SiloMetrics.safePadding)
+                    SiloCastRail(cast: castEntries, loader: .library(service), service: service)
+                }
+                .id(DetailAnchor.cast)
+            }
+            detailsSection.id(DetailAnchor.details)
+            if let relatedTMDBID, let kind = RelatedTitleOrder.kind(for: item.kind) {
+                RelatedTitlesSection(kind: kind, tmdbID: relatedTMDBID, title: item.title, service: service)
+                    .padding(.horizontal, SiloMetrics.safePadding)
+            }
+        }
+    }
+
+    private var castEntries: [SiloCastEntry] {
+        if !titleCredits.cast.isEmpty {
+            return titleCredits.cast.map { member in
+                SiloCastEntry(id: "tmdb-\(member.id)", name: member.name, role: member.role,
+                              portrait: .tmdb(path: member.profilePath), tmdbPersonID: member.id)
+            }
+        }
+        return item.cast.map { member in
+            SiloCastEntry(id: member.id, name: member.name, role: member.role,
+                          portrait: .server(member.imageURL), tmdbPersonID: nil)
+        }
+    }
+
+    @ViewBuilder private var detailsSection: some View {
+        let facts = SiloDetailPresentation.detailFacts(for: item, credits: creditNames, seasonCount: seasonCount)
+        if !facts.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                SiloDetailSectionHeader(title: "Details")
+                SiloDetailFactsList(facts: facts)
+            }
+            .padding(.horizontal, SiloMetrics.safePadding)
         }
     }
 
     private var episodeSection: some View {
-        let primaryID: String? = {
-            if case .play(let episode) = seriesPrimary { return episode.id }
-            return nil
-        }()
-        return SeriesEpisodesSection(
+        SeriesEpisodesSection(
             seasons: seasons, selectedSeasonID: selectedSeasonID, episodes: episodes,
-            primaryEpisodeID: primaryID, isLoading: isLoadingEpisodes,
-            isPreparingPlayback: isPreparingPlayback, service: service,
+            currentEpisodeID: currentEpisode?.id, currentIsViewerPick: currentIsViewerPick,
+            isLoading: isLoadingEpisodes, isLoadingSeasons: seasonPhase == .pending,
+            isPreparingPlayback: isPreparingPlayback, loader: .library(service),
+            seriesFallback: SiloArtworkPlan.seriesStillFallback(item),
             onSelectSeason: { season in Task { await loadEpisodes(for: season) } },
+            onSelectEpisode: { episode in
+                withAnimation(.easeOut(duration: 0.18)) { selectedEpisodeID = episode.id }
+            },
             onPlay: { episode in Task { await startPlayback(episode) } })
     }
 
@@ -459,7 +435,7 @@ struct MediaDetailView: View {
         }
     }
 
-    @MainActor private func startPlayback(_ playableItem: MediaItem) async {
+    @MainActor private func startPlayback(_ playableItem: MediaItem, fromStart: Bool = false) async {
         let sessionScope = service.artworkScope
         guard librarySessionMatches, itemSessionScope == sessionScope else { return }
         if playableItem.kind == .episode {
@@ -469,7 +445,7 @@ struct MediaDetailView: View {
             let openedEpisode = item.kind == .episode && item.id == playableItem.id
             guard fromNextUp || fromPremiere || fromList || openedEpisode else { return }
         }
-        if playback.isCurrent(itemID: playableItem.id) {
+        if playback.isCurrent(itemID: playableItem.id), !fromStart {
             playback.expand()
             return
         }
@@ -480,80 +456,10 @@ struct MediaDetailView: View {
             let source = try await service.playbackSource(for: playableItem)
             guard service.artworkScope == sessionScope,
                   requiredSessionScope == nil || requiredSessionScope == sessionScope else { return }
-            playback.start(source: source, itemID: playableItem.id, title: playableItem.title, item: playableItem)
+            // "Start Over" sends the same item with no saved position through the same path.
+            let started = fromStart ? playableItem.startingOver() : playableItem
+            playback.start(source: source, itemID: started.id, title: started.title, item: started)
         }
         catch { detailError = error.localizedDescription }
-    }
-}
-
-/// TMDB artwork is primary. When TMDB has no identity or no image for the title, the server's
-/// own backdrop (then poster) is used, through the same composition as discovery details.
-private struct HeroArtworkView: View {
-    let item: MediaItem
-    let service: LibraryService
-    let topInset: CGFloat
-    @State private var paths: TMDBArtworkPaths?
-    @State private var settledIdentity: String?
-
-    private var identity: String { "\(item.kind.rawValue):\(item.id):\(service.artworkScope)" }
-    private var kind: TrendingKind? {
-        switch item.kind { case .movie: .movie; case .series: .tv; default: nil }
-    }
-
-    var body: some View {
-        Group {
-            if let paths, paths.backdropPath != nil || paths.posterPath != nil {
-                TrendingHeroView(backdropPath: paths.backdropPath, posterPath: paths.posterPath, topInset: topInset)
-            } else if settledIdentity == identity {
-                ServerHeroArtworkView(item: item, service: service, topInset: topInset)
-            } else {
-                // Identity is still resolving: the composition's own quiet background.
-                LinearGradient(colors: [KyroTheme.burgundy.opacity(0.65), KyroTheme.background],
-                               startPoint: .top, endPoint: .bottom)
-            }
-        }
-        .task(id: identity) {
-            paths = nil
-            guard let kind, let id = await service.tmdbID(for: item) else {
-                guard !Task.isCancelled else { return }
-                settledIdentity = identity; return
-            }
-            var resolved = await TMDBArtworkCatalog.shared.paths(kind: kind, id: id)
-            if resolved == nil, !Task.isCancelled {
-                try? await Task.sleep(for: TMDBArtworkRetry.delay)
-                guard !Task.isCancelled else { return }
-                resolved = await TMDBArtworkCatalog.shared.paths(kind: kind, id: id)
-            }
-            guard !Task.isCancelled else { return }
-            paths = resolved
-            settledIdentity = identity
-        }
-    }
-}
-
-/// Server artwork for the hero, loaded through the authenticated library pipeline.
-private struct ServerHeroArtworkView: View {
-    let item: MediaItem
-    let service: LibraryService
-    let topInset: CGFloat
-    @State private var image: UIImage?
-    @State private var loadedID: String?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        GeometryReader { geometry in
-            DetailHeroComposition(sharp: loadedID == item.id ? image : nil, placeholder: nil,
-                                  size: geometry.size, topInset: topInset)
-        }
-        .task(id: item.id) {
-            for url in [item.backdropURL, item.thumbURL, item.imageURL].compactMap({ $0 }) {
-                if let loaded = await ArtworkDecoding.image(at: url, service: service, targetPixelWidth: 1200) {
-                    guard !Task.isCancelled else { return }
-                    withAnimation(reduceMotion ? nil : KyroTheme.Motion.artworkFade) { image = loaded; loadedID = item.id }
-                    return
-                }
-                guard !Task.isCancelled else { return }
-            }
-        }
     }
 }

@@ -145,7 +145,7 @@ final class PlaybackCoordinator {
         session = next
         next.onRemoteStateChange = { [weak self, weak next] in self?.publishNowPlaying(for: next) }
         next.onStartupFailed = { [weak self, weak next] err in
-            guard let self, self.session === next, !next.hasPlayed else { return }
+            guard let self, let next, self.session === next, !next.hasPlayed else { return }
             onStartupFailed?(err)
         }
         mediaCommandRouter.attach(next)

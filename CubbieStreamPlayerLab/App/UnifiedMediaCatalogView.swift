@@ -283,7 +283,7 @@ struct UnifiedMediaDetailView: View {
     @MainActor private func loadEpisodes() async {
         isLoadingEpisodes = true; defer { isLoadingEpisodes = false }
         do { episodes = try await runtime.episodes(for: item) }
-        catch { error = "Couldn’t load episodes from the available providers." }
+        catch { self.error = "Couldn’t load episodes from the available providers." }
     }
 
     @MainActor private func start(_ playable: UnifiedLibraryItem, override: UnifiedProviderID?) {
@@ -305,8 +305,7 @@ struct UnifiedMediaDetailView: View {
                     try await runtime.playbackSource(for: availability)
                 }
                 runtime.recordStart(providerID: availability.providerID, succeeded: true)
-                playback.start(source: source, itemID: itemModel.id, title: itemModel.title, item: itemModel) { [weak self] startupError in
-                    guard let self else { return }
+                playback.start(source: source, itemID: itemModel.id, title: itemModel.title, item: itemModel) { startupError in
                     self.runtime.recordStart(providerID: availability.providerID, succeeded: false)
                     switch controller.handleStartupFailure(error: startupError) {
                     case .start(let nextCandidate, _):

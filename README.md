@@ -1,9 +1,28 @@
-# CubbieStream for iPhone
+# Kyro X for iPhone
 
-CubbieStream is a native SwiftUI media app for iOS 18 and newer. Open
-`CubbieStreamPlayerLab.xcodeproj` and use the `CubbieStreamPlayerLab` scheme.
-The provisional display name is Kyro and the bundle identifier is
-`com.cubbiestream.app`. Target the iPhone 16 Plus or another compatible iPhone.
+Kyro X is an independent universal media player for iOS 18 and newer, built on the
+CubbieStream foundation. Open `CubbieStreamPlayerLab.xcodeproj` and use the
+`CubbieStreamPlayerLab` scheme. Display name **Kyro X**, bundle identifier
+`com.cubbiestream.kyrox` (installs beside CubbieStream and Kyro; no shared Keychain group or
+App Group). Development happens on branch `kyrox/universal-foundation`.
+
+## Kyro X foundation (Milestone 1)
+
+- `KyroXRootView` starts with local profiles (`ProfileSession` over `Packages/KyroXCore`'s
+  `KyroXProfiles`). No media server is required to launch; server tabs show a "connect a
+  source" prompt and Live TV works on its own.
+- Providers: Silo and Jellyfin are available (`MediaServerAdapterFactory`); Plex and Emby are
+  shown as planned only. Saved connections live in `ConnectionStore` (several per provider);
+  switching connections rebuilds `LibraryService` with that provider's adapter.
+- Jellyfin uses the shared MediaBrowser-protocol client (`JellyfinAPIClient`) with genuine
+  `Authorization: MediaBrowser Client=…, DeviceId=…, Token=…`, AetherEngine's broad direct-play
+  profile and reverse-proxy-safe URLs. Silo keeps its existing wire format.
+- Protected design: the cinematic loading overlay and the Nuvio-inspired player controls
+  (see `AGENTS.md`). Playback is `PlaybackSource → PlaybackCoordinator → AetherEngine`.
+- `Packages/KyroXCore` is vendored Kyro-original code (see its `PROVENANCE.md`); run
+  `swift test -j 2` there. App host tests: `scripts/run-host-tests.sh`.
+
+The sections below describe the inherited CubbieStream architecture.
 
 ## Architecture
 
@@ -45,7 +64,7 @@ On macOS with Xcode installed, from the project directory run:
 
 The script executes a Release `xcodebuild` for `generic/platform=iOS` with
 `CODE_SIGNING_ALLOWED=NO`, stages `Payload/CubbieStream.app`, and creates
-`~/Downloads/CubbieStream.ipa`. It checks that the app is unsigned and the IPA
+`~/Downloads/KyroX.ipa`. It checks that the app is unsigned and the IPA
 contains the app, embedded playback frameworks, and third-party notices. It
 uses `/tmp/CubbieStreamDerivedData` by default. To reuse a different build
 cache, set `CUBBIE_DERIVED_DATA` before running the script.

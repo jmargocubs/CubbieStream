@@ -3,7 +3,7 @@ set -euo pipefail
 
 project_root="$(cd "$(dirname "$0")/.." && pwd)"
 derived_data="${CUBBIE_DERIVED_DATA:-/tmp/CubbieStreamDerivedData}"
-output_ipa="$HOME/Downloads/CubbieStream.ipa"
+output_ipa="$HOME/Downloads/KyroX.ipa"
 staging_dir="$(mktemp -d)"
 trap 'rm -rf "$staging_dir"' EXIT
 
@@ -44,9 +44,9 @@ mkdir -p "$staging_dir/Payload"
 ditto "$source_app" "$staging_dir/Payload/CubbieStream.app"
 test -f "$staging_dir/Payload/CubbieStream.app/Legal/THIRD_PARTY_NOTICES.txt"
 test -d "$staging_dir/Payload/CubbieStream.app/Frameworks"
-(cd "$staging_dir" && zip -qry CubbieStream.ipa Payload)
+(cd "$staging_dir" && zip -qry KyroX.ipa Payload)
 mkdir -p "$HOME/Downloads"
-mv "$staging_dir/CubbieStream.ipa" "$output_ipa"
+mv "$staging_dir/KyroX.ipa" "$output_ipa"
 
 archive_contents="$(unzip -Z -1 "$output_ipa")"
 grep -Fq 'Payload/CubbieStream.app/Info.plist' <<< "$archive_contents"

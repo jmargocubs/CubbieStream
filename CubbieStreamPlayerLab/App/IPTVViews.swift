@@ -58,7 +58,8 @@ struct LiveTVView: View {
         VStack(spacing: 0) {
             header
             if let progress = service.importProgress {
-                IPTVSetupProgressView(progress: progress, compact: progress.canExplore && contentState == .ready) {
+                IPTVSetupProgressView(progress: progress, compact: progress.canExplore
+                                      && (mode == .home ? homeContentState == .ready : contentState == .ready)) {
                     service.dismissImportProgress()
                 }
             }
@@ -126,6 +127,15 @@ struct LiveTVView: View {
             errorMessage: service.errorMessage, channelCount: channelCount, visibleCount: visible)
     }
 
+    private var homeContentState: IPTVHomeContentState {
+        let channelCount = catalogMatchesProvider ? model.catalog.channels.count : 0
+        let building = model.isBuildingCatalog || (!catalogMatchesProvider && !service.channels.isEmpty)
+        return IPTVHomeContentState.resolve(hasProviders: !service.providers.isEmpty,
+                                            isLoading: service.isLoading || building,
+                                            errorMessage: service.errorMessage,
+                                            channelCount: channelCount)
+    }
+
     private var selectedProvider: IPTVProvider? {
         service.providers.first { $0.id == service.selectedProviderID }
     }
@@ -166,7 +176,11 @@ struct LiveTVView: View {
     // MARK: Content
 
     @ViewBuilder private var content: some View {
-        switch contentState {
+        if mode == .home && homeContentState != .ready {
+            home
+        } else {
+        // A saved Guide filter with zero matches cannot turn a ready Home into Guide's empty state.
+        switch mode == .home ? IPTVGuideContentState.ready : contentState {
         case .setup:
             ScrollView { emptyProviderState.padding(.top, 8) }.scrollIndicators(.hidden)
         case .loading:
@@ -202,6 +216,7 @@ struct LiveTVView: View {
                     }
                 }
             }
+        }
         }
     }
 
@@ -468,23 +483,42 @@ struct LiveTVView: View {
                                                    now: context.date) { service.programs(for: $0) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26) {
-                    quickAccess
-                    if sections.continueWatching.isEmpty && sections.favorites.isEmpty {
-                        homeWelcome
+                    if homeContentState == .ready {
+                        quickAccess
+                        if sections.continueWatching.isEmpty && sections.favorites.isEmpty {
+                            homeWelcome
+                        }
+                        homeRail("Continue Watching", symbol: "play.circle.fill",
+                                 cards: sections.continueWatching, source: .recents)
+                        homeUpNext(sections.upNext, hasFavorites: !sections.favorites.isEmpty)
+                        homeRail("Favorites", symbol: "star.fill", cards: sections.favorites, source: .favorites)
+                        homeRail("Recently Watched", symbol: "clock.fill",
+                                 cards: sections.recentlyWatched, source: .recents)
+                        homeCategories
+                    } else {
+                        homeStatus
                     }
-                    homeRail("Continue Watching", symbol: "play.circle.fill",
-                             cards: sections.continueWatching, source: .recents)
-                    homeUpNext(sections.upNext, hasFavorites: !sections.favorites.isEmpty)
-                    homeRail("Favorites", symbol: "star.fill", cards: sections.favorites, source: .favorites)
-                    homeRail("Recently Watched", symbol: "clock.fill",
-                             cards: sections.recentlyWatched, source: .recents)
-                    homeCategories
                 }
                 .padding(.vertical, 10).padding(.bottom, 32)
             }
             .scrollPosition($homePosition)
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("iptv.home")
+        }
+    }
+
+    @ViewBuilder private var homeStatus: some View {
+        switch homeContentState {
+        case .setup:
+            emptyProviderState.accessibilityIdentifier("iptv.home.setup")
+        case .loading:
+            loadingState.accessibilityIdentifier("iptv.home.loading")
+        case .failed(let message):
+            failedState(message).accessibilityIdentifier("iptv.home.failed")
+        case .noChannels:
+            noChannelsState.accessibilityIdentifier("iptv.home.noChannels")
+        case .ready:
+            EmptyView()
         }
     }
 

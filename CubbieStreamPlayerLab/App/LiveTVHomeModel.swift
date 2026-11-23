@@ -4,6 +4,27 @@ import Foundation
 // LiveTV/Home/LiveTVUpNext.swift. Re-expressed over Kyro X IPTVChannel/EPGProgram, not copied.
 // Home only inspects bounded recent/favorite previews; IPTVService remains the sole catalog/EPG owner.
 
+enum IPTVHomeContentState: Equatable {
+    case setup
+    case loading
+    case failed(String)
+    case noChannels
+    case ready
+
+    /// Home does not depend on Guide's filtered row count: a saved empty search/category must
+    /// never hide the Home rails or its setup/error state.
+    static func resolve(hasProviders: Bool, isLoading: Bool, errorMessage: String?,
+                        channelCount: Int) -> Self {
+        guard hasProviders else { return .setup }
+        guard channelCount > 0 else {
+            if isLoading { return .loading }
+            if let errorMessage { return .failed(errorMessage) }
+            return .noChannels
+        }
+        return .ready
+    }
+}
+
 struct IPTVHomeCard: Identifiable {
     let channel: IPTVChannel
     let current: EPGProgram?

@@ -8,6 +8,21 @@ private func check(_ condition: @autoclosure () -> Bool, _ message: String) {
 @main
 struct LiveTVHomeModelTests {
     static func main() {
+        check(IPTVHomeContentState.resolve(hasProviders: false, isLoading: true,
+                                           errorMessage: "ignored", channelCount: 0) == .setup,
+              "unconfigured Home shows setup before loading")
+        check(IPTVHomeContentState.resolve(hasProviders: true, isLoading: true,
+                                           errorMessage: nil, channelCount: 0) == .loading,
+              "Home shows import/loading state")
+        check(IPTVHomeContentState.resolve(hasProviders: true, isLoading: false,
+                                           errorMessage: "offline", channelCount: 0) == .failed("offline"),
+              "Home shows recoverable error")
+        check(IPTVHomeContentState.resolve(hasProviders: true, isLoading: false,
+                                           errorMessage: nil, channelCount: 0) == .noChannels,
+              "empty provider has an explicit Home state")
+        check(IPTVHomeContentState.resolve(hasProviders: true, isLoading: true,
+                                           errorMessage: "refresh failed", channelCount: 1) == .ready,
+              "cached channels keep Home usable during refresh errors")
         let provider = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
         let other = UUID(uuidString: "22222222-2222-2222-2222-222222222222")!
         let now = Date(timeIntervalSince1970: 1_704_110_400)

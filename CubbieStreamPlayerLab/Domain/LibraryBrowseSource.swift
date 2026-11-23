@@ -22,6 +22,18 @@ protocol LibraryBrowseDataSource: AnyObject {
     func availableGenres(for kind: MediaKind) -> [String]
     /// Loads one page. `reset` restarts from the first page for `query`; otherwise the next page.
     func loadPage(_ query: LibraryBrowseQuery, reset: Bool) async
+    /// The sort, watch-state and genre controls this catalog can serve for `kind`. Defaults to
+    /// `.full`; a source with fewer capabilities overrides it so the screen hides the rest.
+    func browseCapabilities(for kind: MediaKind) -> LibraryBrowseCapabilities
+    /// Names what the screen is browsing (account/session, provider, kind, search/category). The
+    /// screen reloads from the first page when this or the query changes, and never because a
+    /// load started or finished. Must not change while pages load. Empty when nothing varies.
+    var browseIdentity: String { get }
+}
+
+extension LibraryBrowseDataSource {
+    func browseCapabilities(for kind: MediaKind) -> LibraryBrowseCapabilities { .full }
+    var browseIdentity: String { "" }
 }
 
 /// Persisted per-kind sort / genre / watch-state choice for Movies and TV Shows.

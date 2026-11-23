@@ -33,6 +33,7 @@ struct MediaDetailView: View {
     @State private var titleCredits = TMDBTitleCredits.empty
     @State private var showsNavigationBar = false
     @State private var relatedTMDBID: Int?
+    @State private var seasonRequests = SeriesSeasonRequestGuard()
 
     private var librarySessionMatches: Bool {
         itemSessionScope == service.artworkScope &&
@@ -92,6 +93,7 @@ struct MediaDetailView: View {
             premiereEpisodes = []
             premiereScope = nil
             episodeListScope = nil
+            seasonRequests.cancel()
             seasons = []
             episodes = []
             selectedSeasonID = nil
@@ -130,17 +132,22 @@ struct MediaDetailView: View {
                 premierePhase = .failed
                 isLoadingEpisodes = false
                 detailError = error.localizedDescription
-            case .success(let loaded):
+            case .success(let rawSeasons):
+                let loaded = SeriesSeasonPresentation.ordered(rawSeasons)
                 seasons = loaded
                 seasonPhase = .ready
-                if let premiere = loaded.first(where: { $0.seasonNumber == 1 }) {
+                // Open the season holding the viewer's next episode, else the first season.
+                let initial = SeriesSeasonPresentation.initialSeason(in: loaded, preferredNumber: fetchedNextUp?.seasonNumber)
+                let premiere = loaded.first(where: { $0.seasonNumber == 1 })
+                if let premiere {
                     do {
                         let loadedEpisodes = try await service.episodes(for: item, season: premiere)
                         guard !Task.isCancelled, service.artworkScope == scope, librarySessionMatches else { return }
                         premiereEpisodes = loadedEpisodes
                         premierePhase = .ready
                         premiereScope = scope
-                        if loaded.first?.id == premiere.id {
+                        if initial?.id == premiere.id {
+                            seasonRequests.begin(premiere.id)
                             episodes = loadedEpisodes
                             selectedSeasonID = premiere.id
                             episodeListScope = scope
@@ -156,10 +163,8 @@ struct MediaDetailView: View {
                     premiereEpisodes = []
                     premierePhase = .ready
                 }
-                if let first = loaded.first, first.seasonNumber != 1 {
-                    await loadEpisodes(for: first)
-                } else if loaded.first?.seasonNumber == 1 {
-                    isLoadingEpisodes = false
+                if let initial, initial.id != premiere?.id {
+                    await loadEpisodes(for: initial)
                 } else {
                     isLoadingEpisodes = false
                 }
@@ -210,7 +215,10 @@ struct MediaDetailView: View {
                 HStack(spacing: 8) {
                     if let year = item.year { Text(DetailPresentationPolicy.year(year)) }
                     if let minutes = item.runtimeMinutes { Text("\(minutes) min") }
-                    if item.kind == .series { Text("TV Series") }
+                    if item.kind == .series {
+                        Text("TV Series")
+                        if let count = SeriesSeasonPresentation.seasonCountText(seasons) { Text(count) }
+                    }
                 }
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(KyroTheme.textSecondary)
@@ -353,6 +361,7 @@ struct MediaDetailView: View {
                 detailValue("Year", item.year.map(DetailPresentationPolicy.year))
                 detailValue("Rating", item.rating.map { String(format: "%.1f / 10", $0) })
                 detailValue("Runtime", item.runtimeMinutes.map { "\($0) min" })
+                if item.kind == .series { detailValue("Seasons", SeriesSeasonPresentation.seasonCountText(seasons)) }
                 detailValue("Genres", item.genres.isEmpty ? nil : item.genres.prefix(2).joined(separator: " · "))
             }
         }
@@ -405,63 +414,16 @@ struct MediaDetailView: View {
     }
 
     private var episodeSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("Episodes").font(.title3.weight(.bold))
-                Spacer()
-                if seasons.count > 1 {
-                    Menu {
-                        ForEach(seasons) { season in
-                            Button(season.title) { Task { await loadEpisodes(for: season) } }
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(seasons.first(where: { $0.id == selectedSeasonID })?.title ?? "Season")
-                            Image(systemName: "chevron.down").font(.caption.weight(.bold))
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(KyroTheme.textPrimary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(KyroTheme.surface, in: Capsule())
-                    }
-                }
-            }
-            if isLoadingEpisodes {
-                ProgressView("Loading episodes…").tint(KyroTheme.textPrimary)
-            } else if episodes.isEmpty {
-                Text("No episodes available.").foregroundStyle(KyroTheme.textSecondary)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    // Lazy, so the visible episode stills are requested before offscreen ones.
-                    LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(episodes) { episode in
-                            Button { Task { await startPlayback(episode) } } label: {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    ArtworkView(item: episode, service: service, wide: true, targetPixelWidth: 440)
-                                        .frame(width: 220, height: 124)
-                                        .clipped()
-                                    Text(episode.subtitle).font(.caption.weight(.medium)).foregroundStyle(KyroTheme.textSecondary)
-                                    HStack {
-                                        Text(episode.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                                        if episode.isPlayed { Image(systemName: "checkmark.circle.fill").foregroundStyle(KyroTheme.highlight) }
-                                    }
-                                    if let overview = episode.overview, !overview.isEmpty {
-                                        Text(overview)
-                                            .font(.caption)
-                                            .foregroundStyle(KyroTheme.textSecondary)
-                                            .lineLimit(3)
-                                    }
-                                }
-                                .frame(width: 220, alignment: .leading)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                .contentMargins(.trailing, 22)
-            }
-        }
+        let primaryID: String? = {
+            if case .play(let episode) = seriesPrimary { return episode.id }
+            return nil
+        }()
+        return SeriesEpisodesSection(
+            seasons: seasons, selectedSeasonID: selectedSeasonID, episodes: episodes,
+            primaryEpisodeID: primaryID, isLoading: isLoadingEpisodes,
+            isPreparingPlayback: isPreparingPlayback, service: service,
+            onSelectSeason: { season in Task { await loadEpisodes(for: season) } },
+            onPlay: { episode in Task { await startPlayback(episode) } })
     }
 
     private func fetchNextUpResult() async -> Result<MediaItem?, Error> {
@@ -474,19 +436,27 @@ struct MediaDetailView: View {
         catch { return .failure(error) }
     }
 
+    /// Loads a season's episodes. The latest choice wins: a slower response for a season the
+    /// viewer has already left never replaces the list for the season they chose last.
     @MainActor private func loadEpisodes(for season: MediaItem) async {
         let scope = service.artworkScope
         guard librarySessionMatches, itemSessionScope == scope else { return }
+        seasonRequests.begin(season.id)
         selectedSeasonID = season.id
+        episodes = []
         isLoadingEpisodes = true
-        defer { isLoadingEpisodes = false }
+        defer { if seasonRequests.accepts(season.id) { isLoadingEpisodes = false } }
         do {
             let loaded = try await service.episodes(for: item, season: season)
-            guard service.artworkScope == scope, librarySessionMatches, itemSessionScope == scope else { return }
+            guard service.artworkScope == scope, librarySessionMatches, itemSessionScope == scope,
+                  seasonRequests.accepts(season.id) else { return }
             episodes = loaded
             episodeListScope = scope
+        } catch {
+            guard !Task.isCancelled, seasonRequests.accepts(season.id) else { return }
+            detailError = error.localizedDescription
+            episodes = []
         }
-        catch { detailError = error.localizedDescription; episodes = [] }
     }
 
     @MainActor private func startPlayback(_ playableItem: MediaItem) async {

@@ -24,8 +24,10 @@ supersedes the earlier "no AGPL code before approval" gate in `AGENTS.md` and
 | `App/HomeFeedViews.swift` | `HomeFeedKit.swift` (`HomeSectionHeader`, `HomeStillCard`, `HomePosterCard`), `HomeFeedRow.swift`; `Screens/Browse/BrowseView.swift`, `CatalogGrid.swift` | row/header/card hierarchy, progress rail, control bar → active-filter chips → 3-up poster grid, "Clear filters" empty state |
 | `App/AppViews.swift` (Home, `MediaGridView`) | `HomeView.swift` | no hero; compact header then resume-first rows |
 | `Domain/LibraryBrowseSource.swift` | — | Kyro X original (seam/protocol, preferences); concept only |
-Not used: Silo networking, models (`SectionItem`, `ResolvedSection`), DB, player, theme types, logos.
-`MediaDetailView.swift` was not changed (already has seasons/episodes and detail navigation).
+| `App/SeriesDetailViews.swift`, `App/SeriesDetailPresentation.swift`, `App/MediaDetailView.swift` (episodes section) | `Screens/Detail/Phone/PhoneSeasonChips.swift`, `PhoneEpisodeRail.swift`, `PhoneEpisodeCarousel.swift`, `PhoneEpisodeRailSkeleton.swift`, `PhoneSectionHeader.swift`, `PhoneEpisodeFormatting.swift`; `Components/EpisodeCardCaption.swift`; `Screens/Detail/SeriesEpisodeWindow.swift` (`orderedSeasons`), `SeriesSeasonSelection.swift` | filled/outlined season chips that scroll to the selection, "Season N Episodes" header with trailing count, 240pt 16:9 episode stills with progress rail / watched badge / play affordance / up-next tag, "S01E02 · Title" + year/runtime captions, specials-last season order, latest-season-choice-wins loading rule |
+| `App/HomeCardPresentation.swift`, watched check + labels in `App/HomeFeedViews.swift` | `Screens/Home/Feed/HomeFeedKit.swift` (`HomeWatchedCheck`, card accessibility), `Components/EpisodeCardCaption.swift` (spoken label) | watched check on finished cards, one spoken label per card with season/episode context |
+Not used from the donor: Silo networking, models (`SectionItem`, `ResolvedSection`, `Season`, `EpisodeListItem`, `ItemDetail`), DB, player, theme types, logos, watch-party / personal-state menus, spoiler preferences, machine-translation labels.
+Series details: the hero, primary Play/Continue control, cast, related titles and playback path of `MediaDetailView` are Kyro X's own and unchanged; only the season/episode section and the season-loading rule were replaced.
 
 ## Notices preserved in the app
 `Legal/Silo/{LICENSE,APPSTORE-EXCEPTION.md,NOTICE.txt}` and a paragraph in
@@ -61,8 +63,18 @@ provenance headers are in the adapted Swift files. Kyro X branding is unchanged.
   contributors" per APPSTORE-EXCEPTION.md only.
 
 ## Browse seam for other catalogs (e.g. paginated IPTV VOD)
+(Capabilities, `browseIdentity` and `Domain/LibraryBrowseCapabilities.swift` are Kyro X original; no Silo code.)
 `Domain/LibraryBrowseSource.swift` defines `LibraryBrowseDataSource` (page-oriented: loaded items,
 server total, `loadPage(query, reset:)`, genres) and `App/HomeFeedViews.swift` defines
 `LibraryBrowseScreen(title:kind:source:card:)`. A VOD bridge conforms an adapter to the protocol
 (mapping pages to `MediaItem`) and supplies its own card closure; screens never need the whole
 catalog in memory (next page requested ~6 cards from the end). `LibraryService` conforms today.
+
+### Capabilities and reload identity
+A source may override `browseCapabilities(for:)` (default `.full`) so the screen shows only the
+sort / watch-state / genre-or-category controls it can serve, restores no other provider's saved
+choices, and never sends an unsupported choice (`LibraryBrowseQuery.constrained(by:)`).
+`LibraryBrowseCapabilities.titleOrderOnly(categories: true)` is the Xtream VOD profile (categories
+for movies *and* series). `browseIdentity` (default `""`; `LibraryService` uses its session scope)
+names what is browsed; the screen reloads page one when it or the query changes, never because
+`isLoading` flipped. An IPTV source should return provider/kind/category/search there.

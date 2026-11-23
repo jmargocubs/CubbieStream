@@ -38,5 +38,23 @@ Kyro-original donor material, not Silo-derived, and no Silo UI, logo or wordmark
   layer and guide engine; the contract forbids a competing catalog.
 - `LiveTVPlayerView`, `LiveTVWatch*`, `LiveTVInlinePlayerChrome`, `LiveTVPictureInPicture`: own a
   separate AetherEngine session; Kyro X has one coordinator/session/engine and protected player UI.
-- `LiveTVHome*`, `Guide/*`, `LiveTVCategoryBrowser`, `Kyro/LiveTVNavigation/*`: large UI bound to the
-  donor service/models. Candidates for a later, separately reviewed migration on top of `IPTVService`.
+- The donor's complete `LiveTVHome*`, `LiveTVCategoryBrowser` and
+  `Kyro/LiveTVNavigation/*` screens are not copied: they depend on the donor service and shell.
+  The guide grid and category picker have already been adapted onto `IPTVService` (see the
+  `IPTVGuide*` file headers).
+
+## Build 5 presentation/navigation completion
+
+The existing Kyro X guide grid, browse rails, category picker, provider selector, search,
+favorites/recents and channel-detail playback were retained, not duplicated. The missing
+navigation destinations were re-expressed in `App/IPTVViews.swift`:
+
+| Kyro-original donor at the commit above | Kyro X adaptation |
+| --- | --- |
+| `Home/LiveTVHomeContent.swift` `LiveTVHomeQuickDestination` and category tiles | Browse quick access for Guide, All Channels and Favorite Channels, plus category-to-channel-list routing through the existing Live TV mode and guide filters; no second navigation stack |
+| `Guide/LiveTVGuideView.swift` watch-screen `channelList` and `Guide/LiveTVGuideListSupport.swift` | A channel-list representation of the existing filtered guide rows; the shared `IPTVGuidePager` bounds rendered rows, and taps use the existing channel-detail/coordinator route |
+| `LiveTVBrowsingContext.swift` / donor guide's position retention | Existing `IPTVGuideModel` provider-scoped filter/time/channel context and mounted grid remain; Browse and Channels retain local `ScrollPosition` across mode switches and channel-detail navigation, with list offsets cleared on provider switch |
+
+This adapts Kyro-original behavior only, not donor styling, data services, player code, or
+third-party/Silo-derived code. XMLTV, import, refresh/retry and playback backends were unchanged.
+Full Home and watch-screen parity is not claimed; physical-device acceptance remains required.

@@ -52,6 +52,12 @@ enum MediaServerAdapterFactory {
         do {
             info = try await client.publicServerInfo()
         } catch JellyfinAPIError.requestFailed(let status) where status == 404 || status == 405 {
+            if provider == .silo {
+                if let native = await SiloNativeAPIProbe.detect(serverURL: serverURL, session: session) {
+                    return ProbeResult(serverName: nil, version: native.version, productName: "Silo native API",
+                                       warning: SiloNativeAPIProbe.compatibilityMessage)
+                }
+            }
             // Typical when a Silo server's native API/web port is entered instead of its
             // Jellyfin-compatible listener, or a reverse-proxy subpath is missing.
             throw JellyfinAPIError.signInRouteMissing(status)

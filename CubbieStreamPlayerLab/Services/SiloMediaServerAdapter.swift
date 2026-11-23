@@ -38,9 +38,26 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
     }
 
     func authenticate(serverURL: URL, username: String, password: String) async throws -> MediaServerSession {
-        let response = try await JellyfinAPIClient(serverURL: serverURL, clientIdentity: clientIdentity,
+        if flavor == .silo,
+           await SiloNativeAPIProbe.detect(serverURL: serverURL, session: httpSession) != nil {
+            // Identify a native listener using a public request before placing a password in any
+            // request body. The endpoint is informational and same-origin validated by the probe.
+            throw SiloEndpointError.nativeAPIRequiresCompatibleListener
+        }
+        let response: JellyfinAuthResponse
+        do {
+            response = try await JellyfinAPIClient(serverURL: serverURL, clientIdentity: clientIdentity,
                                                    session: httpSession)
-            .authenticate(username: username, password: password)
+                .authenticate(username: username, password: password)
+        } catch JellyfinAPIError.signInRouteMissing(let status) where flavor == .silo {
+            // A 404/405 on the MediaBrowser sign-in route can mean the native Silo listener was
+            // entered. Probe only its public, credential-free system-info endpoint; never try
+            // native authentication or replay the password against an inferred route.
+            if await SiloNativeAPIProbe.detect(serverURL: serverURL, session: httpSession) != nil {
+                throw SiloEndpointError.nativeAPIRequiresCompatibleListener
+            }
+            throw JellyfinAPIError.signInRouteMissing(status)
+        }
         return MediaServerSession(serverURL: serverURL, userID: response.user.id,
                                   userName: response.user.name, credential: response.accessToken)
     }
@@ -60,6 +77,7 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
     }
 
     func isAuthenticationFailure(_ error: Error) -> Bool {
+        if error is SiloEndpointError { return false }
         if case JellyfinAPIError.unauthorized = error { return true }
         if case MediaServerError.unauthorized = error { return true }
         return false
@@ -205,6 +223,7 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
     /// never a URL or response body.
     static func errorKind(_ error: Error) -> String {
         switch error {
+        case SiloEndpointError.nativeAPIRequiresCompatibleListener: "native_api_requires_compatibility"
         case JellyfinAPIError.unauthorized: "unauthorized"
         case JellyfinAPIError.forbidden: "forbidden"
         case JellyfinAPIError.requestFailed(let status): "http_\(status)"

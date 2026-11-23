@@ -273,8 +273,9 @@ struct RelatedTitlesSection: View {
     var body: some View {
         Group {
             VStack(alignment: .leading, spacing: 12) {
-                Text(kind == .movie ? "Similar Movies" : "Similar Shows")
-                    .font(.title3.weight(.bold)).foregroundStyle(KyroTheme.textPrimary)
+                // Silo PhoneSimilarRail header ("More Like This", PhoneSectionHeader type). Adapted from Silo
+                // (AGPL-3.0-or-later), Copyright (C) 2026 Silo Media L.L.C. and contributors.
+                SiloDetailSectionHeader(title: "More Like This")
                 if isLoading {
                     ProgressView().tint(KyroTheme.highlight).frame(maxWidth: .infinity, minHeight: 48)
                 } else if requestFailed {

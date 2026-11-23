@@ -148,9 +148,17 @@ struct CubbieStreamRootView: View {
     }
 }
 
+// Home adapted from Silo (AGPL-3.0-or-later), Copyright (C) 2026 Silo Media L.L.C. and contributors.
+// Donor: jmargocubs/Kyro @ ae62d49 iosApp/iosApp/Screens/Home/HomeView.swift (floating header over a
+// clear runway, resume-first LazyVStack feed, PosterRowsSkeleton / ErrorView / EmptyStateView states,
+// pull to refresh) and Feed/HomeFeedRow.swift. Modified for Kyro X: rows come from Kyro X's
+// provider-neutral discovery rows; Kyro X wordmark; Silo router, profile menu and requests omitted.
 struct HomeView: View {
     let model: AppViewModel
     @Binding var path: [HomeSelection]
+    @Environment(PlaybackCoordinator.self) private var playback
+    @State private var scrolled = false
+    @State private var playError: String?
     private var service: LibraryService { model.libraryService }
     /// Home's shelves and their order. Fixed until Settings offers Home customization.
     private let rowConfiguration = HomeRowConfiguration.standard
@@ -168,37 +176,39 @@ struct HomeView: View {
         path.append(next)
     }
 
-    /// Silo-style resume-first feed: a compact header, then Continue Watching and Next Up stills,
-    /// then poster shelves. There is no hero; everything comes from the active server's library.
+    /// Silo-style resume-first feed: a floating header over a clear runway, then Continue Watching
+    /// and Next Up stills, then poster shelves. There is no hero.
     var body: some View {
         let sections = HomeFeedPlanner.sections(rows: service.discoveryRows, nextUp: service.nextUpEpisodes,
                                                 configuration: rowConfiguration)
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: HomeFeedMetrics.sectionSpacing) {
-                homeToolbar
+        ZStack(alignment: .top) {
+            SiloColor.background.ignoresSafeArea()
+            Group {
                 if !sections.isEmpty {
-                    ForEach(sections) { section in
-                        HomeFeedSectionView(section: section, service: service) { select(.library($0)) }
-                    }
-                    if service.isLoading { ProgressView("Finding more to watch…").frame(maxWidth: .infinity) }
+                    feed(sections)
                 } else if service.isLoading {
-                    KyroWordmark()
-                        .frame(maxWidth: .infinity, minHeight: 250)
-                        .padding(.top, 40)
-                        .accessibilityLabel("Loading your library")
+                    ScrollView { SiloPosterRowsSkeleton().padding(.top, Self.runway) }
+                        .scrollDisabled(true)
+                } else if let message = service.errorMessage {
+                    SiloErrorView(message: message, onRetry: model.connect)
+                        .frame(maxHeight: .infinity)
                 } else {
-                    VStack(spacing: 14) {
-                        EmptyState(title: "Your library is empty", message: service.errorMessage ?? "Refresh your library to check for media.", icon: "film.stack")
-                        Button("Refresh library", action: model.connect).buttonStyle(.borderedProminent)
-                    }.padding(.horizontal, 20).padding(.top, 60)
+                    VStack(spacing: 18) {
+                        SiloEmptyStateView(icon: "play.rectangle.on.rectangle", title: "Nothing to watch yet",
+                                           subtitle: "Add media to your libraries or start watching to see it here.")
+                        Button("Refresh library", action: model.connect)
+                            .buttonStyle(SiloSecondaryButtonStyle()).frame(width: 220)
+                    }
+                    .frame(maxHeight: .infinity)
                 }
             }
-            .padding(.bottom, 30)
-            .kyroBottomClearance(base: 0)
+            header
         }
-        .background(AppPalette.background)
-        .scrollIndicators(.hidden)
         .toolbar(.hidden, for: .navigationBar)
+        .alert("Couldn’t start playback", isPresented: Binding(get: { playError != nil },
+                                                             set: { if !$0 { playError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(playError ?? "") }
         .navigationDestination(for: HomeSelection.self) { selected in
             switch selected {
             case .library(let item): MediaDetailView(item: item, service: service)
@@ -214,33 +224,80 @@ struct HomeView: View {
         }
     }
 
-    /// Floating brand and navigation controls sit over the featured artwork without a toolbar fill.
-    private var homeToolbar: some View {
-        HStack(spacing: 12) {
-            KyroWordmark(height: 30)
-            Spacer()
-            Button { model.selectedTab = .settings } label: {
-                Image(systemName: "gearshape")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-                    .background(.ultraThinMaterial, in: Circle())
+    /// Header height plus its padding: the first row starts below it.
+    private static let runway: CGFloat = SiloMetrics.topBarIconHitSize + SiloMetrics.smallPadding * 2 + 8
+
+    private func feed(_ sections: [HomeFeedSection]) -> some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            LazyVStack(alignment: .leading, spacing: HomeFeedMetrics.sectionSpacing) {
+                Color.clear.frame(height: Self.runway - HomeFeedMetrics.sectionSpacing)
+                ForEach(sections) { section in
+                    SiloFeedRow(
+                        title: section.title, icon: section.icon, items: section.items,
+                        usesStills: section.style == .still, loader: .library(service),
+                        showsProgress: section.kind == .continueWatching,
+                        hasMore: section.hasMore,
+                        onLoadMore: { Task { await service.loadMoreDiscovery(section.kind) } },
+                        onAppearItem: { index in
+                            ArtworkPrefetch.prefetch(items: section.items, around: index, service: service,
+                                                     wide: section.style == .still,
+                                                     targetPixelWidth: section.style == .still ? 720 : 360)
+                        },
+                        onSelect: { select(.library($0)) },
+                        onPlay: section.style == .still ? { item in Task { await play(item) } } : nil)
+                }
+                if service.isLoading {
+                    ProgressView().tint(SiloColor.onSurface).frame(maxWidth: .infinity)
+                }
             }
-            .accessibilityLabel("Settings")
-            .accessibilityHint("Opens appearance and app settings")
+            .padding(.bottom, HomeFeedMetrics.bottomRunway)
+            .kyroBottomClearance(base: 0)
+        }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 6 } action: { _, value in
+            withAnimation(.easeOut(duration: SiloMetrics.normalDuration)) { scrolled = value }
+        }
+        .refreshable { await service.refreshLibraries() }
+    }
+
+    /// Wordmark pinned with the utilities; a glass strip appears once rows scroll underneath.
+    private var header: some View {
+        HStack(alignment: .center, spacing: SiloMetrics.topBarIconSpacing) {
+            KyroWordmark(height: 26)
+                .frame(height: SiloMetrics.topBarIconHitSize)
+            Spacer(minLength: 8)
             Button { model.selectedTab = .discover } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .contentShape(Circle())
+                Image(systemName: "magnifyingglass").font(.system(size: 19, weight: .semibold))
+                    .frame(width: SiloMetrics.topBarIconHitSize, height: SiloMetrics.topBarIconHitSize)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Discover movies and TV shows")
             .accessibilityHint("Opens Discover to search and browse trending titles")
+            Button { model.selectedTab = .settings } label: {
+                Image(systemName: "gearshape").font(.system(size: 19, weight: .semibold))
+                    .frame(width: SiloMetrics.topBarIconHitSize, height: SiloMetrics.topBarIconHitSize)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Settings")
+            .accessibilityHint("Opens appearance and app settings")
         }
-        .padding(.horizontal, HomeFeedMetrics.gutter)
-        .padding(.top, 8)
+        .foregroundStyle(SiloColor.onSurface)
+        .padding(.horizontal, SiloMetrics.padding - 6)
+        .padding(.top, SiloMetrics.smallPadding)
+        .padding(.bottom, SiloMetrics.smallPadding)
+        .background {
+            ZStack {
+                LinearGradient(colors: [.black.opacity(0.7), .clear], startPoint: .top, endPoint: .bottom)
+                Rectangle().fill(.ultraThinMaterial).opacity(scrolled ? 1 : 0)
+            }
+            .ignoresSafeArea(edges: .top)
+        }
+    }
+
+    /// Direct playback from a resume still: the same source → coordinator path as detail pages.
+    @MainActor private func play(_ item: MediaItem) async {
+        guard item.kind == .movie || item.kind == .episode else { select(.library(item)); return }
+        do { try await SiloDirectPlayback.play(item, service: service, playback: playback) }
+        catch { playError = error.localizedDescription }
     }
 }
 
@@ -266,21 +323,26 @@ struct TrendingRouteDestination: View {
     }
 }
 
-/// Movies / TV Shows library screen. Provider-neutral browsing lives in `LibraryBrowseScreen`;
+/// Movies / TV Shows "Library" tab. Provider-neutral browsing lives in `LibraryBrowseScreen`;
 /// this wrapper only binds it to the signed-in `LibraryService` and opens library detail.
 struct MediaGridView: View {
     let title: String
     let kind: MediaKind
     let service: LibraryService
+    var pageControls: AnyView? = nil
 
     var body: some View {
         LibraryBrowseScreen(title: title, kind: kind, source: service,
-                            emptyIcon: kind == .movie ? "film" : "tv") { item, index in
-            MediaCard(item: item, service: service)
-                .onAppear {
-                    ArtworkPrefetch.prefetch(items: service.loadedItems(for: kind), around: index,
-                                             service: service, wide: false, targetPixelWidth: 480)
-                }
+                            emptyIcon: kind == .movie ? "film" : "tv", pageControls: pageControls,
+                            onRefresh: { await service.refreshLibraries() }) { item, index in
+            NavigationLink(value: HomeSelection.library(item)) {
+                SiloGridPosterCard(item: item, loader: .library(service))
+            }
+            .buttonStyle(.plain)
+            .onAppear {
+                ArtworkPrefetch.prefetch(items: service.loadedItems(for: kind), around: index,
+                                         service: service, wide: false, targetPixelWidth: 480)
+            }
         }
     }
 }
@@ -841,35 +903,6 @@ private struct LibraryHeading: View {
     }
 }
 
-struct MediaCard: View {
-    let item: MediaItem
-    let service: LibraryService
-
-    var body: some View {
-        NavigationLink(destination: MediaDetailView(item: item, service: service)) {
-        VStack(alignment: .leading, spacing: 8) {
-            ArtworkView(item: item, service: service)
-                .aspectRatio(2 / 3, contentMode: .fit)
-                .overlay(alignment: .topTrailing) {
-                    if item.isPlayed {
-                        Image(systemName: "checkmark.circle.fill")
-                            .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.7))
-                            .padding(8).accessibilityLabel("Watched")
-                    } else if let count = item.unplayedItemCount, count > 0 {
-                        Text("\(count)").font(.caption.bold()).padding(7)
-                            .background(KyroTheme.highlight, in: Circle()).foregroundStyle(KyroTheme.background)
-                            .padding(7).accessibilityLabel("\(count) unwatched episodes")
-                    }
-                }
-            Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-            Text(item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .buttonStyle(.plain)
-        }
-    }
-
-}
 struct ArtworkView: View {
     let item: MediaItem
     let service: LibraryService

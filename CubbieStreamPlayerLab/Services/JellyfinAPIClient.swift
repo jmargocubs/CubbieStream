@@ -7,11 +7,19 @@ enum JellyfinAPIError: LocalizedError {
     case decodingFailed(endpoint: String, details: String)
     case invalidResponse(String)
     case invalidPlayback(String)
+    /// HTTP 403 on an already signed-in request: the account lacks a permission (playback,
+    /// transcoding, a library). Deliberately not `.unauthorized`, which signs the user out.
+    case forbidden
+    /// `Users/AuthenticateByName` is absent (HTTP 404/405): the address is not a
+    /// MediaBrowser-compatible listener, for example Silo's native API port.
+    case signInRouteMissing(Int)
 
     var errorDescription: String? {
         switch self {
         case .invalidServerURL: "Enter a valid server URL."
         case .unauthorized: "Authentication was rejected by the server."
+        case .forbidden: "The server refused this request for this account (HTTP 403). Check the account's playback and library permissions."
+        case .signInRouteMissing(let status): "This address does not answer as a Jellyfin-compatible server (HTTP \(status)). For Silo, use the Jellyfin-compatible address (port 8096 by default), not the Silo web/API port."
         case .requestFailed(let status): "The server returned HTTP \(status)."
         case .decodingFailed(let endpoint, let details): "Could not decode \(endpoint): \(details)"
         case .invalidResponse(let message), .invalidPlayback(let message): message
@@ -100,7 +108,10 @@ struct JellyfinAPIClient {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw JellyfinAPIError.decodingFailed(endpoint: "POST /Users/AuthenticateByName", details: "Missing HTTP response.") }
         guard (200..<300).contains(http.statusCode) else {
-            if http.statusCode == 401 { throw JellyfinAPIError.unauthorized }
+            // At sign-in, 403 means the credentials or account were refused (disabled user,
+            // proxy auth), so it is reported as a rejected sign-in.
+            if http.statusCode == 401 || http.statusCode == 403 { throw JellyfinAPIError.unauthorized }
+            if http.statusCode == 404 || http.statusCode == 405 { throw JellyfinAPIError.signInRouteMissing(http.statusCode) }
             throw JellyfinAPIError.requestFailed(http.statusCode)
         }
         return try decode(JellyfinAuthResponse.self, from: data, endpoint: "POST /Users/AuthenticateByName")
@@ -304,8 +315,7 @@ struct JellyfinAPIClient {
         let endpoint = "POST /Items/\(itemID)/PlaybackInfo"
         guard let http = response as? HTTPURLResponse else { throw JellyfinAPIError.decodingFailed(endpoint: endpoint, details: "Missing HTTP response.") }
         guard (200..<300).contains(http.statusCode) else {
-            if http.statusCode == 401 { throw JellyfinAPIError.unauthorized }
-            throw JellyfinAPIError.requestFailed(http.statusCode)
+            throw Self.failure(forStatus: http.statusCode)
         }
         return try decode(JellyfinPlaybackInfo.self, from: data, endpoint: endpoint)
     }
@@ -340,8 +350,7 @@ struct JellyfinAPIClient {
         let (_, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw JellyfinAPIError.requestFailed(0) }
         guard (200..<300).contains(http.statusCode) else {
-            if http.statusCode == 401 { throw JellyfinAPIError.unauthorized }
-            throw JellyfinAPIError.requestFailed(http.statusCode)
+            throw Self.failure(forStatus: http.statusCode)
         }
     }
 
@@ -417,8 +426,7 @@ struct JellyfinAPIClient {
         let endpoint = "GET /\(path.components(separatedBy: "?").first ?? path)"
         guard let http = response as? HTTPURLResponse else { throw JellyfinAPIError.decodingFailed(endpoint: endpoint, details: "Missing HTTP response.") }
         guard (200..<300).contains(http.statusCode) else {
-            if http.statusCode == 401 { throw JellyfinAPIError.unauthorized }
-            throw JellyfinAPIError.requestFailed(http.statusCode)
+            throw Self.failure(forStatus: http.statusCode)
         }
         return try decode(T.self, from: data, endpoint: endpoint)
     }
@@ -437,6 +445,17 @@ struct JellyfinAPIClient {
         request.setValue("KyroX/1.0", forHTTPHeaderField: "X-Application")
         if let header = authorizationHeader { request.setValue(header.value, forHTTPHeaderField: header.name) }
         return request
+    }
+
+    /// Maps a non-2xx status of a signed-in request. Only 401 means the token is invalid or
+    /// expired and triggers return-to-sign-in; 403 is a per-account permission refusal (Jellyfin
+    /// uses it for, e.g., playback or remote-access policy) and must not sign the user out.
+    static func failure(forStatus status: Int) -> JellyfinAPIError {
+        switch status {
+        case 401: .unauthorized
+        case 403: .forbidden
+        default: .requestFailed(status)
+        }
     }
 }
 

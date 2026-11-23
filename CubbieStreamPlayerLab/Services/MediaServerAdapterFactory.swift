@@ -48,7 +48,14 @@ enum MediaServerAdapterFactory {
     static func probe(provider: MediaServerProvider, serverURL: URL,
                       session: URLSession = .shared) async throws -> ProbeResult {
         let client = JellyfinAPIClient(serverURL: serverURL, session: session)
-        let info = try await client.publicServerInfo()
+        let info: JellyfinServerInfo
+        do {
+            info = try await client.publicServerInfo()
+        } catch JellyfinAPIError.requestFailed(let status) where status == 404 || status == 405 {
+            // Typical when a Silo server's native API/web port is entered instead of its
+            // Jellyfin-compatible listener, or a reverse-proxy subpath is missing.
+            throw JellyfinAPIError.signInRouteMissing(status)
+        }
         return ProbeResult(serverName: info.serverName, version: info.version, productName: info.productName,
                            warning: warning(for: provider, productName: info.productName))
     }

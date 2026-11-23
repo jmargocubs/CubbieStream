@@ -28,8 +28,21 @@ enum IPTVCatalogLimits {
     static let maximumPlaylistBytes = 40 * 1024 * 1024
     static let maximumCategoryBytes = 5 * 1024 * 1024
     static let maximumAccountBytes = 1024 * 1024
-    static let maximumGuideBytes = 50 * 1024 * 1024
-    static let maximumPrograms = 100_000
+    // Build 3: VOD lists and XMLTV guides are streamed from disk and reduced while scanning, so
+    // their download caps are disk/network bounds, not memory bounds. These are separate from the
+    // 40,000 live-channel target above.
+    /// Xtream `get_vod_streams` / `get_series` downloads (stream-scanned, never decoded whole).
+    static let maximumCatalogListBytes = 512 * 1024 * 1024
+    /// Slim VOD entries kept in the on-disk index per kind (movies, series).
+    static let maximumVODEntries = 400_000
+    /// XMLTV download cap. A 26k-channel guide is far larger than the old 50 MiB cap.
+    static let maximumGuideDownloadBytes = 768 * 1024 * 1024
+    /// Programmes kept: only the window below, only for imported channels.
+    static let maximumPrograms = 300_000
+    static let maximumProgramsPerChannel = 64
+    static let guideWindowPast: TimeInterval = 6 * 3600
+    static let guideWindowFuture: TimeInterval = 36 * 3600
+    static let maximumSynopsisCharacters = 280
 }
 
 enum IPTVProviderKind: String, Codable, CaseIterable, Identifiable {
@@ -242,8 +255,12 @@ struct M3UPlaylist: Hashable {
 }
 
 enum IPTVError: LocalizedError {
+    fileprivate static func megabytes(_ bytes: Int64) -> Int { Int((bytes + 1_048_575) / 1_048_576) }
+
     case invalidSource
     case sourceTooLarge
+    /// A download passed its cap. Carries only the stage label and byte counts, never a URL.
+    case sourceExceedsLimit(what: String, limitBytes: Int64, observedBytes: Int64?)
     case noChannels
     case requestFailed(Int)
     case invalidCredentials
@@ -255,6 +272,12 @@ enum IPTVError: LocalizedError {
         switch self {
         case .invalidSource: "The IPTV source could not be read."
         case .sourceTooLarge: "The IPTV source exceeds Kyro X's safe import limit."
+        case .sourceExceedsLimit(let what, let limit, let observed):
+            if let observed {
+                "The \(what) is \(Self.megabytes(observed)) MB, over Kyro X's \(Self.megabytes(limit)) MB download limit for it."
+            } else {
+                "The \(what) is over Kyro X's \(Self.megabytes(limit)) MB download limit for it."
+            }
         case .noChannels: "No playable channels were found."
         case .requestFailed(let status): "The IPTV provider returned HTTP \(status)."
         case .invalidCredentials: "The IPTV provider rejected these credentials."

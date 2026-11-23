@@ -11,13 +11,20 @@ final class IPTVService {
     private(set) var isLoading = false
     private(set) var errorMessage: String?
     private(set) var importProgress: IPTVImportProgress?
+    /// Last guide import per provider: programmes kept versus seen, and whether it was cut short.
+    private(set) var lastGuideSummary: [UUID: IPTVGuideSummary] = [:]
     private(set) var lastImportMetrics: IPTVImportMetrics?
+    /// Latest size-bounded download per stage ("live channel list", "movie list", "program guide"…):
+    /// limit, observed bytes, attempts. Holds no URLs or credentials.
+    private(set) var downloadDiagnostics: [String: IPTVDownloadDiagnostics] = [:]
     var selectedProviderID: UUID?
 
     private let keychain: any SessionStorage
     private let session: URLSession
     private let defaults: UserDefaults
     private let cacheDirectory: URL
+    private let retryDelays: [Duration]
+    @ObservationIgnored private var vodStores: [String: IPTVVODStore] = [:]
     private var guideAliases: [String: String] = [:]
     private var channelImportTasks: [UUID: Task<Void, Never>] = [:]
     private var optionalLoadTasks: [UUID: Task<Void, Never>] = [:]
@@ -35,12 +42,14 @@ final class IPTVService {
     private static let favoriteKey = "iptv.favorites.v1"
     private static let recentKey = "iptv.recents.v1"
     private static let maxPlaylistBytes = IPTVCatalogLimits.maximumPlaylistBytes
-    private static let maxGuideBytes = IPTVCatalogLimits.maximumGuideBytes
+    private static let maxGuideBytes = IPTVCatalogLimits.maximumGuideDownloadBytes
     private static let maxChannels = IPTVCatalogLimits.maximumChannels
     private static let maxPrograms = IPTVCatalogLimits.maximumPrograms
 
     init(keychain: any SessionStorage = KeychainStore(), session: URLSession = .shared,
-         defaults: UserDefaults = .standard, cacheDirectory: URL? = nil) {
+         defaults: UserDefaults = .standard, cacheDirectory: URL? = nil,
+         retryDelays: [Duration] = IPTVFileDownloader.defaultRetryDelays) {
+        self.retryDelays = retryDelays
         self.keychain = keychain
         self.session = session
         self.defaults = defaults
@@ -232,7 +241,7 @@ final class IPTVService {
             case .m3uURL:
                 guard let value = secret.playlistURL, let url = URL(string: value) else { throw IPTVError.invalidSource }
                 let networkStart = Date.now
-                let data = try await boundedData(from: url, maxBytes: Self.maxPlaylistBytes)
+                let data = try await boundedData(from: url, maxBytes: Self.maxPlaylistBytes, what: "playlist")
                 phaseMetrics.networkLatency = Date.now.timeIntervalSince(networkStart)
                 let decodeStart = Date.now
                 let channelLimit = Self.maxChannels
@@ -427,35 +436,152 @@ final class IPTVService {
     }
 
     private func loadOptionalXtreamCatalogs(providerID: UUID, secret: IPTVProviderSecret?) async {
-        guard let secret, let server = secret.serverURL,
-              let username = secret.username, let password = secret.password else { return }
-        guard let moviesURL = IPTVXtream.apiURL(server: server, username: username,
-                                                password: password, action: "get_vod_streams"),
-              let seriesURL = IPTVXtream.apiURL(server: server, username: username,
-                                                password: password, action: "get_series") else { return }
-        async let moviesData = boundedData(from: moviesURL, maxBytes: Self.maxPlaylistBytes)
-        async let seriesData = boundedData(from: seriesURL, maxBytes: Self.maxPlaylistBytes)
-        do {
-            let moviePayload = try await moviesData
-            let movieCount = try await Task.detached(priority: .utility) {
-                try Self.jsonArrayCount(data: moviePayload)
-            }.value
-            markStage(providerID, key: .movies, state: .ready, count: movieCount, message: nil)
-        } catch is CancellationError {
-            return
-        } catch {
-            markStage(providerID, key: .movies, state: .failed, count: nil, message: error.localizedDescription)
+        guard let secret, secret.serverURL != nil else { return }
+        // Movies and series are independent: one failing never hides the other.
+        await withTaskGroup(of: Void.self) { group in
+            for kind in IPTVVODKind.allCases {
+                group.addTask { @MainActor in await self.loadVODCatalog(providerID: providerID, secret: secret, kind: kind) }
+            }
         }
+    }
+
+    private func vodStore(providerID: UUID, kind: IPTVVODKind) -> IPTVVODStore {
+        let key = "\(providerID.uuidString)-\(kind.rawValue)"
+        if let store = vodStores[key] { return store }
+        let store = IPTVVODStore(directory: cacheDirectory, providerID: providerID, kind: kind)
+        vodStores[key] = store
+        return store
+    }
+
+    /// Downloads the list to disk (network-side capped), then stream-scans it into the slim index.
+    /// Nothing larger than one list entry is ever held in memory.
+    private func loadVODCatalog(providerID: UUID, secret: IPTVProviderSecret, kind: IPTVVODKind) async {
+        let key: ProgressKey = kind == .movie ? .movies : .series
+        let label = kind == .movie ? "movie list" : "series list"
+        guard let server = secret.serverURL, let username = secret.username, let password = secret.password,
+              let listURL = IPTVXtream.apiURL(server: server, username: username, password: password, action: kind.action)
+        else { return }
+        let store = vodStore(providerID: providerID, kind: kind)
         do {
-            let seriesPayload = try await seriesData
-            let seriesCount = try await Task.detached(priority: .utility) {
-                try Self.jsonArrayCount(data: seriesPayload)
-            }.value
-            markStage(providerID, key: .series, state: .ready, count: seriesCount, message: nil)
+            let file = try await downloadFile(from: listURL, maxBytes: IPTVCatalogLimits.maximumCatalogListBytes, what: label)
+            defer { try? FileManager.default.removeItem(at: file) }
+            let categoryURL = IPTVXtream.apiURL(server: server, username: username, password: password, action: kind.categoryAction)
+            if let categoryURL,
+               let data = try? await boundedData(from: categoryURL, maxBytes: IPTVCatalogLimits.maximumCategoryBytes, what: "\(label) categories"),
+               let names = try? IPTVXtream.categories(from: data) { store.saveCategories(names) }
+            let summary = try await Self.runDetached { try store.build(from: file, kind: kind) }
+            guard providers.contains(where: { $0.id == providerID }) else { throw CancellationError() }
+            var note: String?
+            if summary.hitEntryLimit { note = "Showing the first \(IPTVCatalogLimits.maximumVODEntries.formatted()) entries." }
+            else if !summary.sourceComplete { note = "The provider response was cut off; showing what was received." }
+            markStage(providerID, key: key, state: .ready, count: summary.entries, message: note)
         } catch is CancellationError {
             return
         } catch {
-            markStage(providerID, key: .series, state: .failed, count: nil, message: error.localizedDescription)
+            markStage(providerID, key: key, state: .failed, count: nil, message: error.localizedDescription)
+        }
+    }
+
+    /// Runs blocking work off the main actor and forwards cancellation to it.
+    private nonisolated static func runDetached<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        let task = Task.detached(priority: .utility) { try work() }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
+
+    // MARK: VOD (provider-neutral pages)
+
+    /// Movies or series for one provider as a `MediaServerPage`. `limit` is clamped to 1...200.
+    /// Item IDs are stable: `iptv-vod:<providerUUID>:movie|series:<xtream id>`.
+    func vodPage(providerID: UUID, kind: IPTVVODKind, startIndex: Int, limit: Int = 60,
+                 query: String? = nil, categoryID: String? = nil) async throws -> MediaServerPage {
+        let store = vodStore(providerID: providerID, kind: kind)
+        let size = max(1, min(200, limit))
+        let start = max(0, startIndex)
+        let page = try await Self.runDetached { try store.page(startIndex: start, limit: size, query: query, categoryID: categoryID) }
+        let names = store.categories()
+        let items = page.records.map {
+            IPTVVODMapper.mediaItem($0, providerID: providerID, kind: kind, categoryName: $0.categoryID.flatMap { names[$0] })
+        }
+        return MediaServerPage(items: items, totalCount: page.total)
+    }
+
+    func vodCategories(providerID: UUID, kind: IPTVVODKind) -> [IPTVCategory] {
+        vodStore(providerID: providerID, kind: kind).categories()
+            .map { IPTVCategory(id: $0.key, name: $0.value, channelCount: 0) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    func vodCount(providerID: UUID, kind: IPTVVODKind) -> Int {
+        (try? vodStore(providerID: providerID, kind: kind).count()) ?? 0
+    }
+
+    func vodItem(id: String) async -> MediaItem? {
+        guard let parsed = IPTVVODItemID.parse(id), parsed.part != .episode, let numeric = Int(parsed.key) else { return nil }
+        let kind: IPTVVODKind = parsed.part == .movie ? .movie : .series
+        let store = vodStore(providerID: parsed.providerID, kind: kind)
+        guard let record = try? await Self.runDetached({ try store.record(id: numeric) }) else { return nil }
+        return IPTVVODMapper.mediaItem(record, providerID: parsed.providerID, kind: kind,
+                                       categoryName: record.categoryID.flatMap { store.categories()[$0] })
+    }
+
+    /// Episodes of a series item (`get_series_info`, bounded to 8 MiB), ordered by season/episode.
+    func seriesEpisodes(itemID: String) async throws -> [MediaItem] {
+        guard let parsed = IPTVVODItemID.parse(itemID), parsed.part == .series, let numeric = Int(parsed.key),
+              let secret = readSecret(providerID: parsed.providerID), let server = secret.serverURL,
+              let username = secret.username, let password = secret.password,
+              var components = IPTVXtream.apiURL(server: server, username: username, password: password,
+                                                 action: "get_series_info").flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) })
+        else { throw IPTVError.invalidSource }
+        components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "series_id", value: String(numeric))]
+        guard let url = components.url else { throw IPTVError.invalidSource }
+        let data = try await boundedData(from: url, maxBytes: 8 * 1024 * 1024, what: "series details")
+        let name = (await vodItem(id: itemID))?.title ?? "Series"
+        let providerID = parsed.providerID
+        return try await Self.runDetached {
+            try IPTVVODMapper.episodes(from: data, providerID: providerID, seriesItemID: itemID, seriesName: name)
+        }
+    }
+
+    /// Resolves a movie or episode item to a source for the shared `PlaybackCoordinator.start(source:...)`.
+    func vodPlaybackSource(itemID: String) async throws -> PlaybackSource {
+        guard let parsed = IPTVVODItemID.parse(itemID), parsed.part != .series,
+              let secret = readSecret(providerID: parsed.providerID), let server = secret.serverURL,
+              let username = secret.username, let password = secret.password else { throw IPTVError.invalidSource }
+        var key = parsed.key
+        if parsed.part == .movie {
+            guard let numeric = Int(key) else { throw IPTVError.invalidSource }
+            let store = vodStore(providerID: parsed.providerID, kind: .movie)
+            let record = try? await Self.runDetached { try store.record(id: numeric) }
+            let ext = record?.ext ?? "mp4"
+            key = "\(numeric).\(ext)"
+        }
+        guard let url = IPTVXtream.vodURL(server: server, username: username, password: password,
+                                          part: parsed.part, key: key) else { throw IPTVError.invalidSource }
+        let ext = url.pathExtension.lowercased()
+        return PlaybackSource(url: url, httpHeaders: [:], mode: .directPlay, container: ext.isEmpty ? "VOD" : ext,
+                              videoCodec: "—", audioCodec: "—", resolution: "—", isLive: false)
+    }
+
+    /// Re-runs one optional stage after a failure (the setup card's Retry).
+    func retryImportStage(providerID: UUID, movies: Bool = false, series: Bool = false, guide: Bool = false) {
+        guard providers.contains(where: { $0.id == providerID }), optionalLoadTasks[providerID] == nil else { return }
+        let secret = readSecret(providerID: providerID)
+        optionalLoadTasks[providerID] = Task { [weak self] in
+            guard let self else { return }
+            defer { self.optionalLoadTasks[providerID] = nil }
+            if movies, let secret { self.markStage(providerID, key: .movies, state: .loading, count: nil, message: nil)
+                await self.loadVODCatalog(providerID: providerID, secret: secret, kind: .movie) }
+            if series, let secret { self.markStage(providerID, key: .series, state: .loading, count: nil, message: nil)
+                await self.loadVODCatalog(providerID: providerID, secret: secret, kind: .series) }
+            if guide {
+                self.markStage(providerID, key: .guide, state: .loading, count: nil, message: nil)
+                let url = secret?.epgURL.flatMap(URL.init(string:)) ?? secret.flatMap { s in
+                    s.serverURL.flatMap { server in
+                        IPTVXtream.apiURL(server: server, username: s.username ?? "", password: s.password ?? "", file: "xmltv.php")
+                    }
+                }
+                await self.loadOptionalGuide(providerID: providerID, url: url)
+            }
         }
     }
 
@@ -473,13 +599,6 @@ final class IPTVService {
             progress.guide = state; progress.guideCount = count; progress.guideMessage = message
         }
         importProgress = progress
-    }
-
-    private nonisolated static func jsonArrayCount(data: Data) throws -> Int {
-        guard let array = try JSONSerialization.jsonObject(with: data) as? [Any] else {
-            throw IPTVError.invalidCredentials
-        }
-        return array.count
     }
 
     func refreshSelectedGuide() async {
@@ -515,6 +634,7 @@ final class IPTVService {
         keychain.delete(account: secretAccount(id))
         try? FileManager.default.removeItem(at: channelCacheURL(id))
         try? FileManager.default.removeItem(at: guideCacheURL(id))
+        for kind in IPTVVODKind.allCases { vodStore(providerID: id, kind: kind).remove() }
         if selectedProviderID == id { selectedProviderID = providers.first?.id }
         saveProviders()
         loadCachedGuides()
@@ -568,12 +688,12 @@ final class IPTVService {
         // Authenticate first so bad credentials or an expired account report themselves instead of
         // surfacing as an empty or undecodable channel list. Panels that answer in a non-standard
         // shape are not rejected here; the stream list decides.
-        let accountData = try await boundedData(from: accountURL, maxBytes: IPTVCatalogLimits.maximumAccountBytes)
+        let accountData = try await boundedData(from: accountURL, maxBytes: IPTVCatalogLimits.maximumAccountBytes, what: "account response")
         let outputFormats = try IPTVXtream.account(from: accountData)
         let authenticationLatency = Date.now.timeIntervalSince(networkStart)
         // Categories only label channels; a failure there must not block the catalog.
-        async let categoryData = try? boundedData(from: categoryURL, maxBytes: IPTVCatalogLimits.maximumCategoryBytes)
-        async let streamData = boundedData(from: streamURL, maxBytes: Self.maxPlaylistBytes)
+        async let categoryData = try? boundedData(from: categoryURL, maxBytes: IPTVCatalogLimits.maximumCategoryBytes, what: "channel categories")
+        async let streamData = boundedData(from: streamURL, maxBytes: Self.maxPlaylistBytes, what: "live channel list")
         let streamPayload = try await streamData
         let categoryPayload = await categoryData
         let networkLatency = Date.now.timeIntervalSince(networkStart)
@@ -600,19 +720,26 @@ final class IPTVService {
     }
 
     private func refreshGuide(providerID: UUID, url: URL) async throws {
-        let data = try await boundedData(from: url, maxBytes: Self.maxGuideBytes)
-        let programLimit = Self.maxPrograms
+        let file = try await downloadFile(from: url, maxBytes: Self.maxGuideBytes, what: "program guide")
+        defer { try? FileManager.default.removeItem(at: file) }
         let prefix = providerID.uuidString + ":"
-        // Parsing up to 100,000 programmes runs off the main actor.
-        let parsed = try await Task.detached(priority: .utility) {
-            let result = try XMLTVParser.parse(data: data, limit: programLimit)
+        // Only this provider's channels matter; matching by XMLTV id, then by normalized name.
+        let mine = channels.filter { $0.providerID == providerID }
+        let ids = Set(mine.compactMap(\.guideID))
+        let names = Set(mine.map { IPTVGuideMatching.normalize($0.name) })
+        let options = IPTVGuideOptions.catalog(guideIDs: ids, names: names)
+        let parsed = try await Self.runDetached { () -> ([EPGProgram], [String: String], IPTVGuideResult) in
+            let result = try XMLTVParser.parse(fileURL: file, options: options)
             let tagged = result.programs.map {
                 EPGProgram(id: prefix + $0.id, channelID: $0.channelID, title: $0.title,
                            startDate: $0.startDate, endDate: $0.endDate, synopsis: $0.synopsis)
             }
-            return (tagged, result.aliases)
-        }.value
+            return (tagged, result.aliases, result)
+        }
         guard providers.contains(where: { $0.id == providerID }) else { throw CancellationError() }
+        lastGuideSummary[providerID] = IPTVGuideSummary(kept: parsed.0.count, seen: parsed.2.programmesSeen,
+                                                        hitProgramLimit: parsed.2.hitProgramLimit,
+                                                        sourceTruncated: parsed.2.sourceTruncated)
         programs.removeAll { $0.id.hasPrefix(prefix) }
         programs.append(contentsOf: parsed.0)
         guideAliases.merge(parsed.1) { _, new in new }
@@ -626,20 +753,18 @@ final class IPTVService {
         }
     }
 
-    /// Downloads to disk, checks the size and reads the file. The former implementation iterated
-    /// `URLSession.bytes` one byte at a time on the main actor, which stalled the UI for seconds on a
-    /// 25 MB playlist. Request timeouts still come from `IPTVRequestPolicy` (30 seconds).
-    private func boundedData(from url: URL, maxBytes: Int) async throws -> Data {
-        guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host != nil else {
-            throw IPTVError.invalidSource
+    private func downloadFile(from url: URL, maxBytes: Int, what: String) async throws -> URL {
+        try await IPTVFileDownloader.download(session: session, url: url, maxBytes: Int64(maxBytes), what: what,
+                                              retryDelays: retryDelays) { [weak self] diagnostics in
+            Task { @MainActor in self?.downloadDiagnostics[diagnostics.what] = diagnostics }
         }
-        let request = IPTVRequestPolicy.request(for: url)
-        let (file, response) = try await session.download(for: request)
+    }
+
+    /// Small bodies (account, categories, M3U, series details): downloaded to disk with the same
+    /// network-side cap and retry, then read.
+    private func boundedData(from url: URL, maxBytes: Int, what: String = "provider response") async throws -> Data {
+        let file = try await downloadFile(from: url, maxBytes: maxBytes, what: what)
         defer { try? FileManager.default.removeItem(at: file) }
-        guard let http = response as? HTTPURLResponse else { throw IPTVError.invalidSource }
-        guard (200..<300).contains(http.statusCode) else { throw IPTVError.requestFailed(http.statusCode) }
-        let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        if size > maxBytes { throw IPTVError.sourceTooLarge }
         return try await Task.detached(priority: .userInitiated) { try Data(contentsOf: file) }.value
     }
 
@@ -739,7 +864,7 @@ final class IPTVService {
             guard let data = try? Data(contentsOf: guideCacheURL(provider.id)),
                   let cache = try? JSONDecoder().decode(GuideCache.self, from: data),
                   cache.fetchedAt >= cutoff else { continue }
-            programs.append(contentsOf: cache.programs.prefix(Self.maxPrograms - programs.count))
+            programs.append(contentsOf: cache.programs.prefix(max(0, Self.maxPrograms - programs.count)))
             guideAliases.merge(cache.aliases) { _, new in new }
         }
         rebuildGuideIndex()
@@ -868,101 +993,11 @@ enum M3UParser {
     }
 }
 
-final class XMLTVParser: NSObject, XMLParserDelegate {
-    private(set) var programs: [EPGProgram] = []
-    private(set) var aliases: [String: String] = [:]
-    private let limit: Int
-    private var currentChannelID: String?
-    private var currentProgram: (channel: String, start: Date, end: Date, title: String?, synopsis: String?)?
-    private var text = ""
-    private var currentElement = ""
-
-    init(limit: Int) { self.limit = limit }
-
-    static func parse(data: Data, limit: Int) throws -> (programs: [EPGProgram], aliases: [String: String]) {
-        let delegate = XMLTVParser(limit: limit)
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        guard parser.parse() else { throw parser.parserError ?? IPTVError.invalidSource }
-        return (delegate.programs, delegate.aliases)
-    }
-
-    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
-                qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
-        currentElement = elementName
-        text = ""
-        if elementName == "channel" { currentChannelID = attributeDict["id"] }
-        if elementName == "programme", programs.count < limit,
-           let channel = attributeDict["channel"],
-           let start = Self.date(attributeDict["start"]),
-           let end = Self.date(attributeDict["stop"]) {
-            currentProgram = (channel, start, end, nil, nil)
-        }
-    }
-
-    func parser(_ parser: XMLParser, foundCharacters string: String) { text += string }
-
-    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?,
-                qualifiedName qName: String?) {
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if elementName == "display-name", let id = currentChannelID, aliases[id] == nil { aliases[id] = value }
-        if elementName == "title", currentProgram != nil { currentProgram?.title = value }
-        if elementName == "desc", currentProgram != nil { currentProgram?.synopsis = value.nilIfBlank }
-        if elementName == "programme", let item = currentProgram, let title = item.title?.nonempty {
-            programs.append(EPGProgram(id: "\(item.channel):\(item.start.timeIntervalSince1970)",
-                                       channelID: item.channel, title: title,
-                                       startDate: item.start, endDate: item.end, synopsis: item.synopsis))
-            currentProgram = nil
-        }
-        if elementName == "channel" { currentChannelID = nil }
-        currentElement = ""
-        text = ""
-    }
-
-    /// `yyyyMMdd[HHmm[ss]][ ±hhmm]`. Parsed by hand: building a `DateFormatter` per timestamp
-    /// (up to four per value) dominated import time for a 100,000-programme guide.
-    static func date(_ value: String?) -> Date? {
-        guard let value else { return nil }
-        let bytes = Array(value.utf8)
-        var index = 0
-        func digits(_ count: Int) -> Int? {
-            guard index + count <= bytes.count else { return nil }
-            var number = 0
-            for byte in bytes[index..<index + count] {
-                guard (48...57).contains(byte) else { return nil }
-                number = number * 10 + Int(byte - 48)
-            }
-            index += count
-            return number
-        }
-        guard let year = digits(4), let month = digits(2), let day = digits(2),
-              (1...12).contains(month), (1...31).contains(day) else { return nil }
-        let hour = digits(2) ?? 0
-        let minute = digits(2) ?? 0
-        let second = digits(2) ?? 0
-        guard hour < 24, minute < 60, second <= 60 else { return nil }
-        while index < bytes.count, bytes[index] == 0x20 { index += 1 }
-        var offset = 0
-        if index < bytes.count {
-            let sign: Int
-            switch bytes[index] {
-            case 0x2B: sign = 1
-            case 0x2D: sign = -1
-            default: return nil
-            }
-            index += 1
-            guard let offsetHours = digits(2), let offsetMinutes = digits(2), offsetMinutes < 60 else { return nil }
-            offset = sign * (offsetHours * 3600 + offsetMinutes * 60)
-        }
-        // Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's algorithm).
-        let y = month <= 2 ? year - 1 : year
-        let era = (y >= 0 ? y : y - 399) / 400
-        let yearOfEra = y - era * 400
-        let dayOfYear = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
-        let dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
-        let days = era * 146_097 + dayOfEra - 719_468
-        return Date(timeIntervalSince1970: TimeInterval(days * 86_400 + hour * 3600 + minute * 60 + second - offset))
-    }
+struct IPTVGuideSummary: Equatable, Sendable {
+    let kept: Int
+    let seen: Int
+    let hitProgramLimit: Bool
+    let sourceTruncated: Bool
 }
 
 private struct GuideCache: Codable {

@@ -2723,6 +2723,8 @@ final class PlaybackViewModel: MediaCommandTarget {
     /// Called when transport state, position, or duration may have changed, so the
     /// coordinator can keep system Now Playing current. Cleared when the session is replaced.
     @ObservationIgnored var onRemoteStateChange: (() -> Void)?
+    @ObservationIgnored var onStartupFailed: ((String) -> Void)?
+    private var didNotifyStartupFailure = false
     var acceptsRemoteCommands: Bool { !isTerminated }
     var supportsRemoteSeeking: Bool { diagnostics.duration > 0 }
     /// Single source of truth for the cinematic loading surface, shared by every
@@ -2871,6 +2873,10 @@ final class PlaybackViewModel: MediaCommandTarget {
             diagnostics.lastError = safeError
             diagnostics.state = .failed(safeError)
             errorMessage = safeError + " Check diagnostics or try another media version."
+            if !hasPlayed && !didNotifyStartupFailure {
+                didNotifyStartupFailure = true
+                onStartupFailed?(safeError)
+            }
         }
     }
 
@@ -2971,6 +2977,11 @@ final class PlaybackViewModel: MediaCommandTarget {
         }
         switch updated.state {
         case .ready, .playing, .paused: hasPlayed = true
+        case .failed(let message):
+            if !hasPlayed && !didNotifyStartupFailure {
+                didNotifyStartupFailure = true
+                onStartupFailed?(message)
+            }
         default: break
         }
         if didStartTransport {

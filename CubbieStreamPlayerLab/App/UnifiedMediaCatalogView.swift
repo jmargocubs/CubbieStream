@@ -287,44 +287,54 @@ struct UnifiedMediaDetailView: View {
     }
 
     @MainActor private func start(_ playable: UnifiedLibraryItem, override: UnifiedProviderID?) {
-        guard let decision = UnifiedSourceSelectionPolicy.decide(among: playable.availability, preferences: preferences) else {
-            error = "No playable source is available."; return
+        let isManual = (override != nil) || (preferences.mode == .ask)
+        let controller = UnifiedPlaybackFallbackController(playable: playable, preferences: preferences, isManualSelection: isManual)
+        guard let primary = controller.initialSelection(override: override) else {
+            pendingPlayable = playable
+            asksForSource = true
+            return
         }
-        if override == nil, case .ask = decision { pendingPlayable = playable; asksForSource = true; return }
-        if override == nil, case .preferredUnavailable = decision { pendingPlayable = playable; asksForSource = true; return }
-        let primary: UnifiedAvailability?
-        switch decision {
-        case .ask(let scores):
-            primary = scores.first(where: { $0.providerID == override }).flatMap { score in playable.availability.first { $0.providerID == score.providerID } }
-        case .selected(let score, _):
-            primary = override.flatMap { id in UnifiedSourceSelectionPolicy.manualOverride(providerID: id, among: playable.availability) }
-                ?? playable.availability.first { $0.providerID == score.providerID }
-        case .preferredUnavailable(_, let scores):
-            primary = override.flatMap { id in UnifiedSourceSelectionPolicy.manualOverride(providerID: id, among: playable.availability) }
-                ?? scores.first.flatMap { score in playable.availability.first { $0.providerID == score.providerID } }
-        }
-        guard let primary else { error = "No playable source is available."; return }
-        let candidates = playable.availability
-        let fallback = UnifiedSourceSelectionPolicy.fallback(afterFailedProvider: primary.providerID,
-                                                               among: candidates, preferences: preferences)
-        let itemModel = runtime.mediaItem(playable, availability: primary)
+        launchPlayback(controller: controller, availability: primary)
+    }
+
+    @MainActor private func launchPlayback(controller: UnifiedPlaybackFallbackController, availability: UnifiedAvailability) {
+        let itemModel = runtime.mediaItem(controller.playable, availability: availability)
         Task {
-            var resolvedProvider = primary.providerID
             do {
                 let source = try await playback.prepareSource(for: itemModel) {
-                    do { return try await runtime.playbackSource(for: primary) }
-                    catch {
-                        runtime.recordStart(providerID: primary.providerID, succeeded: false)
-                        guard let fallback, fallback.providerID != primary.providerID else { throw error }
-                        resolvedProvider = fallback.providerID
-                        return try await runtime.playbackSource(for: fallback)
+                    try await runtime.playbackSource(for: availability)
+                }
+                runtime.recordStart(providerID: availability.providerID, succeeded: true)
+                playback.start(source: source, itemID: itemModel.id, title: itemModel.title, item: itemModel) { [weak self] startupError in
+                    guard let self else { return }
+                    self.runtime.recordStart(providerID: availability.providerID, succeeded: false)
+                    switch controller.handleStartupFailure(error: startupError) {
+                    case .start(let nextCandidate, _):
+                        self.launchPlayback(controller: controller, availability: nextCandidate)
+                    case .manualPrompt(let reason):
+                        self.error = reason
+                        self.pendingPlayable = controller.playable
+                        self.asksForSource = true
+                    case .exhausted(let lastError):
+                        self.error = "All available playback sources failed: \(lastError)"
+                        self.pendingPlayable = controller.playable
+                        self.asksForSource = true
                     }
                 }
-                runtime.recordStart(providerID: resolvedProvider, succeeded: true)
-                playback.start(source: source, itemID: itemModel.id, title: itemModel.title, item: itemModel)
             } catch {
-                if resolvedProvider != primary.providerID { runtime.recordStart(providerID: resolvedProvider, succeeded: false) }
-                self.error = "Couldn’t start playback from the available sources."
+                runtime.recordStart(providerID: availability.providerID, succeeded: false)
+                switch controller.handleStartupFailure(error: error.localizedDescription) {
+                case .start(let nextCandidate, _):
+                    launchPlayback(controller: controller, availability: nextCandidate)
+                case .manualPrompt(let reason):
+                    self.error = reason
+                    self.pendingPlayable = controller.playable
+                    self.asksForSource = true
+                case .exhausted(let lastError):
+                    self.error = "Could not resolve playback source: \(lastError)"
+                    self.pendingPlayable = controller.playable
+                    self.asksForSource = true
+                }
             }
         }
     }

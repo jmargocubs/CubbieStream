@@ -73,11 +73,13 @@ final class PlaybackCoordinator {
         state.mediaID == itemID && session != nil
     }
 
-    func start(source: PlaybackSource, itemID: String, title: String, item: MediaItem? = nil) {
+    func start(source: PlaybackSource, itemID: String, title: String, item: MediaItem? = nil,
+               onStartupFailed: (@MainActor (String) -> Void)? = nil) {
         preparingItem = nil
         currentLiveChannel = nil
         liveChannels = []
-        startSession(source: source, itemID: itemID, title: title, item: item, presentation: .fullscreen)
+        startSession(source: source, itemID: itemID, title: title, item: item,
+                     presentation: .fullscreen, onStartupFailed: onStartupFailed)
         PlaybackStartupTrace.event("coordinator_start_requested")
     }
 
@@ -116,7 +118,8 @@ final class PlaybackCoordinator {
     }
 
     private func startSession(source: PlaybackSource, itemID: String, title: String,
-                              item: MediaItem?, presentation: PlaybackPresentation) {
+                              item: MediaItem?, presentation: PlaybackPresentation,
+                              onStartupFailed: (@MainActor (String) -> Void)? = nil) {
         if isCurrent(itemID: itemID) {
             if presentation == .inline { state.restoreInlineIfMinimized() } else { expand() }
             return
@@ -141,6 +144,10 @@ final class PlaybackCoordinator {
         let next = PlaybackViewModel(source: source, mediaItem: item, reportQueue: playbackReportQueue)
         session = next
         next.onRemoteStateChange = { [weak self, weak next] in self?.publishNowPlaying(for: next) }
+        next.onStartupFailed = { [weak self, weak next] err in
+            guard let self, self.session === next, !next.hasPlayed else { return }
+            onStartupFailed?(err)
+        }
         mediaCommandRouter.attach(next)
         self.title = title
         self.currentItem = item
@@ -150,6 +157,9 @@ final class PlaybackCoordinator {
             guard let self, self.state.accepts(generation: token), self.session === next else {
                 next.stop()
                 return
+            }
+            if case .failed(let err) = next.diagnostics.state, !next.hasPlayed {
+                onStartupFailed?(err)
             }
         }
     }

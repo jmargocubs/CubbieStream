@@ -14,17 +14,34 @@ struct UnifiedLibraryRefreshResult: Sendable {
     var kind: UnifiedMediaKind
 }
 
+enum UnifiedLibraryIndexError: Error, Equatable {
+    case providerPageDidNotAdvance
+    case providerDisconnected
+}
+
 /// Per-provider JSONL snapshots avoid a tens-of-thousands-item in-memory catalog. Import is an
 /// explicit operation (or can be requested once after connect); querying never re-imports.
 actor UnifiedLibraryIndex {
     private let directory: URL
     private var sources: [UnifiedProviderID: any UnifiedLibraryProviderSource] = [:]
+    private var sourceGeneration: [UnifiedProviderID: UInt64] = [:]
     private var importsInFlight = Set<String>()
     private let pageSize = 250
 
     init(directory: URL) { self.directory = directory }
 
-    func register(_ source: any UnifiedLibraryProviderSource) { sources[source.providerID] = source }
+    func register(_ source: any UnifiedLibraryProviderSource) {
+        sources[source.providerID] = source
+        sourceGeneration[source.providerID, default: 0] &+= 1
+    }
+
+    /// Removes a disconnected provider from live queries while retaining its disk snapshot for a
+    /// later reconnect. Callers must re-register the provider before its snapshot is visible again.
+    func unregister(providerID: UnifiedProviderID) {
+        sources[providerID] = nil
+        sourceGeneration[providerID, default: 0] &+= 1
+        importsInFlight = importsInFlight.filter { !$0.hasPrefix("\(providerID.rawValue)|") }
+    }
 
     func hasIndex(providerID: UnifiedProviderID, kind: UnifiedMediaKind) -> Bool {
         FileManager.default.fileExists(atPath: fileURL(providerID: providerID, kind: kind).path)
@@ -34,6 +51,7 @@ actor UnifiedLibraryIndex {
     /// reused by default, preventing full imports on tab switches.
     func refresh(providerID: UnifiedProviderID, kind: UnifiedMediaKind, force: Bool = false) async throws -> UnifiedLibraryRefreshResult? {
         guard let source = sources[providerID] else { return nil }
+        let generation = sourceGeneration[providerID, default: 0]
         let destination = fileURL(providerID: providerID, kind: kind)
         if !force && FileManager.default.fileExists(atPath: destination.path) {
             return UnifiedLibraryRefreshResult(importedRecords: 0, providerID: providerID, kind: kind)
@@ -44,6 +62,7 @@ actor UnifiedLibraryIndex {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let temporary = destination.appendingPathExtension("partial")
         try? FileManager.default.removeItem(at: temporary)
+        defer { try? FileManager.default.removeItem(at: temporary) }
         FileManager.default.createFile(atPath: temporary.path, contents: nil)
         let handle = try FileHandle(forWritingTo: temporary)
         defer { try? handle.close() }
@@ -59,10 +78,13 @@ actor UnifiedLibraryIndex {
                 guard let data = try? encoder.encode(item) else { continue }
                 try handle.write(contentsOf: data); try handle.write(contentsOf: Data([0x0a])); count += 1
             }
-            offset += page.items.count
-            if page.items.isEmpty || page.nextOffset == nil { break }
+            guard let nextOffset = page.nextOffset else { break }
+            guard nextOffset > offset, !page.items.isEmpty else { throw UnifiedLibraryIndexError.providerPageDidNotAdvance }
+            offset = nextOffset
         }
         try handle.synchronize(); try handle.close()
+        guard sourceGeneration[providerID, default: 0] == generation,
+              sources[providerID] != nil else { throw UnifiedLibraryIndexError.providerDisconnected }
         if FileManager.default.fileExists(atPath: destination.path) { _ = try FileManager.default.replaceItemAt(destination, withItemAt: temporary) }
         else { try FileManager.default.moveItem(at: temporary, to: destination) }
         return UnifiedLibraryRefreshResult(importedRecords: count, providerID: providerID, kind: kind)

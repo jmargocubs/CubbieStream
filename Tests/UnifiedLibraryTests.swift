@@ -41,6 +41,23 @@ private struct FixtureUnifiedSource: UnifiedLibraryProviderSource {
         try expect(UnifiedLibraryIdentity.reconcile([titleOnlyA, titleOnlyB, titleOnlyC]).count == 1,
                    "unambiguous title/year matches should merge across all distinct providers")
 
+        let mappedSource = UnifiedProviderMapping.mediaServerID(connectionID: "saved-connection")
+        try expect(mappedSource == UnifiedProviderID("media-server:saved-connection"),
+                   "saved media-server identity must not depend on its display name")
+        let xtreamUUID = UUID(uuidString: "00000000-0000-0000-0000-000000000123")!
+        let xtreamSource = UnifiedProviderMapping.iptvID(providerID: xtreamUUID)
+        let xtreamItemID = IPTVVODItemID.make(providerID: xtreamUUID, part: .movie, key: "42")
+        let xtreamItem = MediaItem(id: xtreamItemID, title: "VOD Film", subtitle: "", kind: .movie,
+                                   imageURL: nil, accent: "orange", year: 2021,
+                                   resumePositionTicks: 25_000_000)
+        let mapped = UnifiedProviderMapping.item(xtreamItem, providerID: xtreamSource)
+        try expect(mapped?.availability.first?.providerItemID == xtreamItemID,
+                   "unified mapping must retain the exact Xtream provider item ID")
+        try expect(mapped?.availability.first?.progress?.positionSeconds == 2.5,
+                   "reported provider progress should be mapped without changing its ownership")
+        try expect(mapped?.availability.first?.isPlayable == true,
+                   "movies should remain playable through their original provider")
+
         let epMissing = item("Pilot", provider: one, key: "e1", tmdb: nil, year: nil, kind: .episode)
         let epComplete = item("Pilot", provider: one, key: "e2", tmdb: nil, year: nil, kind: .episode,
                               episode: UnifiedEpisodeIdentity(parentSeriesID: "series:tvdb:7", seasonNumber: 1, episodeNumber: 1))
@@ -67,6 +84,11 @@ private struct FixtureUnifiedSource: UnifiedLibraryProviderSource {
         try expect(filtered.items.allSatisfy { $0.availability.contains(where: { $0.providerID == two }) }, "provider filter should limit availability")
         let reused = try await index.refresh(providerID: one, kind: .movie)
         try expect(reused?.importedRecords == 0, "tab/query reuse must not repeat provider imports")
+        await index.unregister(providerID: two)
+        let afterDisconnect = try await index.query(UnifiedLibraryQuery(kind: .movie, limit: 10))
+        try expect(afterDisconnect.items
+            .allSatisfy { !$0.availability.contains(where: { $0.providerID == two }) },
+                   "disconnected providers must be excluded from live unified queries")
 
         let defaults = UserDefaults(suiteName: "UnifiedLibraryTests-\(UUID().uuidString)")!
         let storage = UserDefaultsUnifiedSourcePreferenceStorage(defaults: defaults)

@@ -1,0 +1,135 @@
+import Foundation
+
+/// Stable provider identity is deliberately independent of server display names and URLs.
+struct UnifiedProviderID: Codable, Hashable, Sendable, Identifiable, CustomStringConvertible {
+    let rawValue: String
+    var id: String { rawValue }
+    var description: String { rawValue }
+    init(_ rawValue: String) { self.rawValue = rawValue.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+enum UnifiedMediaKind: String, Codable, CaseIterable, Sendable { case movie, series, episode }
+
+struct UnifiedEpisodeIdentity: Codable, Hashable, Sendable {
+    let parentSeriesID: String
+    let seasonNumber: Int
+    let episodeNumber: Int
+    init?(parentSeriesID: String?, seasonNumber: Int?, episodeNumber: Int?) {
+        guard let parentSeriesID, !parentSeriesID.isEmpty, let seasonNumber, seasonNumber >= 0,
+              let episodeNumber, episodeNumber > 0 else { return nil }
+        self.parentSeriesID = parentSeriesID; self.seasonNumber = seasonNumber; self.episodeNumber = episodeNumber
+    }
+}
+
+struct UnifiedExternalIDs: Codable, Hashable, Sendable {
+    var tmdb: String?; var tvdb: String?; var imdb: String?
+    func identifiers(for kind: UnifiedMediaKind) -> [String] {
+        [tmdb.map { "tmdb:\($0.lowercased())" }, tvdb.map { "tvdb:\($0.lowercased())" }, imdb.map { "imdb:\($0.lowercased())" }].compactMap { $0 }
+            .map { "\(kind.rawValue):\($0)" }
+    }
+}
+
+struct UnifiedPlaybackProgress: Codable, Hashable, Sendable {
+    var positionSeconds: Double?
+    var isPlayed: Bool?
+}
+
+/// A provider availability is never collapsed into the canonical item: provider item IDs and
+/// progress stay exact and provider-owned.
+struct UnifiedAvailability: Codable, Hashable, Sendable, Identifiable {
+    var providerID: UnifiedProviderID
+    var providerItemID: String
+    var isPlayable: Bool
+    var progress: UnifiedPlaybackProgress?
+    var quality: UnifiedQuality?
+    var compatibility: UnifiedCompatibility?
+    var dataCost: UnifiedDataCost?
+    var id: String { "\(providerID.rawValue):\(providerItemID)" }
+}
+
+struct UnifiedQuality: Codable, Hashable, Sendable { var height: Int?; var bitrate: Int64? }
+struct UnifiedCompatibility: Codable, Hashable, Sendable { var directPlay: Bool?; var codecs: [String]? }
+struct UnifiedDataCost: Codable, Hashable, Sendable { var estimatedBytes: Int64? }
+
+struct UnifiedLibraryItem: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var title: String
+    var year: Int?
+    var kind: UnifiedMediaKind
+    var externalIDs: UnifiedExternalIDs
+    var episode: UnifiedEpisodeIdentity?
+    var availability: [UnifiedAvailability]
+    var normalizedTitle: String { UnifiedLibraryIdentity.normalize(title) }
+}
+
+struct UnifiedLibraryPage: Sendable {
+    var items: [UnifiedLibraryItem]
+    var totalCount: Int?
+    var nextOffset: Int?
+}
+
+struct UnifiedLibraryQuery: Sendable {
+    var kind: UnifiedMediaKind?
+    var providerID: UnifiedProviderID?
+    var searchText: String?
+    var offset: Int
+    var limit: Int
+    init(kind: UnifiedMediaKind? = nil, providerID: UnifiedProviderID? = nil, searchText: String? = nil, offset: Int = 0, limit: Int = 40) {
+        self.kind = kind; self.providerID = providerID; self.searchText = searchText
+        self.offset = max(0, offset); self.limit = min(100, max(1, limit))
+    }
+}
+
+enum UnifiedLibraryIdentity {
+    static func normalize(_ value: String) -> String {
+        value.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
+    }
+
+    static func stableID(kind: UnifiedMediaKind, externalIDs: UnifiedExternalIDs, title: String, year: Int?, episode: UnifiedEpisodeIdentity?, fallback: String) -> String {
+        if kind == .episode, let episode {
+            return "episode:\(episode.parentSeriesID):s\(episode.seasonNumber):e\(episode.episodeNumber)"
+        }
+        if let exact = externalIDs.identifiers(for: kind).sorted().first { return exact }
+        let titleKey = normalize(title)
+        if !titleKey.isEmpty, let year { return "\(kind.rawValue):title:\(titleKey):\(year)" }
+        return "\(kind.rawValue):provider:\(fallback)"
+    }
+
+    /// Matches exact external IDs first. Name matching is allowed only when both sides have a
+    /// year and each normalized (kind,title,year) bucket has exactly one member.
+    static func reconcile(_ records: [UnifiedLibraryItem]) -> [UnifiedLibraryItem] {
+        var parent = Array(records.indices)
+        func root(_ i: Int) -> Int { var n = i; while parent[n] != n { n = parent[n] }; return n }
+        func join(_ a: Int, _ b: Int) { let ra = root(a), rb = root(b); if ra != rb { parent[rb] = ra } }
+        var exactBuckets: [String: [Int]] = [:]
+        for (i, item) in records.enumerated() where item.kind != .episode {
+            for key in item.externalIDs.identifiers(for: item.kind) { exactBuckets[key, default: []].append(i) }
+        }
+        for ids in exactBuckets.values where ids.count > 1 { for i in ids.dropFirst() { join(ids[0], i) } }
+        var titleBuckets: [String: [Int]] = [:]
+        for (i, item) in records.enumerated() where item.kind != .episode && item.year != nil && !item.normalizedTitle.isEmpty {
+            titleBuckets["\(item.kind.rawValue)|\(item.normalizedTitle)|\(item.year!)", default: []].append(i)
+        }
+        for ids in titleBuckets.values where ids.count == 2 {
+            // Do not use weak title matching to override conflicting exact identifiers.
+            let a = records[ids[0]].externalIDs.identifiers(for: records[ids[0]].kind)
+            let b = records[ids[1]].externalIDs.identifiers(for: records[ids[1]].kind)
+            let providersA = Set(records[ids[0]].availability.map(\.providerID))
+            let providersB = Set(records[ids[1]].availability.map(\.providerID))
+            if providersA.isDisjoint(with: providersB) && Set(a).isDisjoint(with: b) { join(ids[0], ids[1]) }
+        }
+        var groups: [Int: [UnifiedLibraryItem]] = [:]
+        for i in records.indices { groups[root(i), default: []].append(records[i]) }
+        return groups.values.map { group in
+            guard group.count > 1 else { return group[0] }
+            var merged = group[0]
+            merged.availability = Dictionary(group.flatMap(\.availability).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }).values.sorted { $0.id < $1.id }
+            if merged.externalIDs.tmdb == nil { merged.externalIDs.tmdb = group.compactMap(\.externalIDs.tmdb).first }
+            if merged.externalIDs.tvdb == nil { merged.externalIDs.tvdb = group.compactMap(\.externalIDs.tvdb).first }
+            if merged.externalIDs.imdb == nil { merged.externalIDs.imdb = group.compactMap(\.externalIDs.imdb).first }
+            merged.id = group.flatMap { $0.externalIDs.identifiers(for: $0.kind) }.sorted().first ?? "\(merged.kind.rawValue):title:\(merged.normalizedTitle):\(merged.year ?? 0)"
+            return merged
+        }.sorted { $0.id < $1.id }
+    }
+}

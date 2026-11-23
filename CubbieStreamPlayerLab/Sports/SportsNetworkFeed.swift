@@ -1,0 +1,357 @@
+import Foundation
+
+/// A small, independent adaptation of the Kyro donor's ESPN scoreboard/detail
+/// and Sleeper NFL fallback. Neither source supplies a stream or proves rights.
+struct SportsFeedGame: Identifiable, Sendable {
+    let id: String
+    let league: SportsLeague
+    let away: String
+    let home: String
+    let start: Date
+    let state: State
+    let awayScore: String?
+    let homeScore: String?
+    let status: String?
+    let venue: String?
+    let broadcast: String?
+    let source: String
+    let channels: [IPTVChannel]
+
+    enum State: Sendable { case scheduled, live, final, postponed }
+    var title: String { "\(away) vs \(home)" }
+    var isLive: Bool { state == .live }
+
+    func withChannels(_ channels: [IPTVChannel]) -> Self {
+        Self(id: id, league: league, away: away, home: home, start: start,
+             state: state, awayScore: awayScore, homeScore: homeScore,
+             status: status, venue: venue, broadcast: broadcast, source: source, channels: channels)
+    }
+
+    /// Only a source-reported live game is eligible for the shared watch plan.
+    func watchEvent(now: Date = .now) -> SportsEvent? {
+        guard isLive, !channels.isEmpty else { return nil }
+        return SportsEvent(id: id, league: league, title: title, away: away, home: home,
+                           start: now.addingTimeInterval(-60), end: now.addingTimeInterval(4 * 3600),
+                           channels: channels)
+    }
+}
+
+struct SportsFeedDetail: Sendable {
+    struct Statistic: Sendable { let name: String; let away: String; let home: String }
+    struct Player: Sendable { let name: String; let team: String; let line: String }
+    struct Article: Sendable { let title: String; let url: URL? }
+    let statistics: [Statistic]
+    let players: [Player]
+    let news: [Article]
+}
+
+protocol SportsHTTPTransport: Sendable {
+    func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
+}
+
+struct SportsURLSessionTransport: SportsHTTPTransport {
+    func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let response = response as? HTTPURLResponse else { throw SportsFeedError.invalidResponse }
+        return (data, response)
+    }
+}
+
+enum SportsFeedError: Error, Sendable { case invalidResponse, unavailable }
+
+/// Bounded memory cache, per-key request coalescing, and a global request floor.
+/// Failed refreshes may use an earlier payload, explicitly marked as stale.
+actor SportsResponseCache {
+    struct Payload: Sendable { let data: Data; let stale: Bool }
+    private struct Entry { let data: Data; let etag: String?; let date: Date }
+    private var entries: [String: Entry] = [:]
+    private var inFlight: [String: Task<Payload, Error>] = [:]
+    private var lastRequest = Date.distantPast
+    private let transport: any SportsHTTPTransport
+    private let now: @Sendable () -> Date
+    private let minimumInterval: TimeInterval
+
+    init(transport: any SportsHTTPTransport = SportsURLSessionTransport(),
+         now: @escaping @Sendable () -> Date = { .now }, minimumInterval: TimeInterval = 0.5) {
+        self.transport = transport
+        self.now = now
+        self.minimumInterval = minimumInterval
+    }
+
+    func load(_ url: URL, ttl: TimeInterval, staleGrace: TimeInterval = 3600) async throws -> Payload {
+        guard url.scheme == "https", ["site.api.espn.com", "api.sleeper.app"].contains(url.host) else {
+            throw SportsFeedError.invalidResponse
+        }
+        let key = url.absoluteString
+        let saved = entries[key]
+        if let saved, now().timeIntervalSince(saved.date) < ttl { return Payload(data: saved.data, stale: false) }
+        if let task = inFlight[key] { return try await task.value }
+        let task = Task<Payload, Error> {
+            // Reserve a slot before suspension so concurrent keys cannot all
+            // wake and send at once after observing the same last-request time.
+            let slot = max(now(), lastRequest.addingTimeInterval(minimumInterval))
+            let delay = slot.timeIntervalSince(now())
+            lastRequest = slot
+            if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            if let etag = saved?.etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+            do {
+                let (data, response) = try await transport.data(for: request)
+                if response.statusCode == 304, let saved {
+                    entries[key] = Entry(data: saved.data, etag: saved.etag, date: now())
+                    return Payload(data: saved.data, stale: false)
+                }
+                guard (200...299).contains(response.statusCode), data.count <= 4 * 1024 * 1024 else {
+                    throw SportsFeedError.invalidResponse
+                }
+                entries[key] = Entry(data: data, etag: response.value(forHTTPHeaderField: "ETag"), date: now())
+                while entries.count > 48 || entries.values.reduce(0, { $0 + $1.data.count }) > 24 * 1024 * 1024 {
+                    guard let oldest = entries.min(by: { $0.value.date < $1.value.date })?.key else { break }
+                    entries.removeValue(forKey: oldest)
+                }
+                return Payload(data: data, stale: false)
+            } catch {
+                if let saved, now().timeIntervalSince(saved.date) < staleGrace {
+                    return Payload(data: saved.data, stale: true)
+                }
+                throw error
+            }
+        }
+        inFlight[key] = task
+        defer { inFlight[key] = nil }
+        return try await task.value
+    }
+}
+
+enum SportsFeedMapping {
+    static let paths: [(SportsLeague, String)] = [
+        (.nfl, "football/nfl"), (.nba, "basketball/nba"), (.nhl, "hockey/nhl"),
+        (.mlb, "baseball/mlb"), (.collegeFootball, "football/college-football"),
+        (.collegeBasketball, "basketball/mens-college-basketball"), (.soccer, "soccer/eng.1")
+    ]
+
+    static func path(for league: SportsLeague) -> String? { paths.first { $0.0 == league }?.1 }
+
+    static func games(_ data: Data, league: SportsLeague) throws -> [SportsFeedGame] {
+        let wire = try JSONDecoder().decode(Scoreboard.self, from: data)
+        return wire.events.prefix(300).compactMap { event in
+            guard let id = event.id, !id.isEmpty, let competition = event.competitions?.first,
+                  let home = competition.competitors?.first(where: { $0.homeAway == "home" }),
+                  let away = competition.competitors?.first(where: { $0.homeAway == "away" }),
+                  let homeName = home.team?.displayName ?? home.team?.name,
+                  let awayName = away.team?.displayName ?? away.team?.name,
+                  !homeName.isEmpty, !awayName.isEmpty,
+                  let rawDate = competition.date ?? event.date,
+                  let date = ISO8601DateFormatter().date(from: rawDate) else { return nil }
+            let status = competition.status ?? event.status
+            let state: SportsFeedGame.State
+            switch status?.type?.state {
+            case "in": state = .live
+            case "post": state = .final
+            case "pre": state = .scheduled
+            default: state = .postponed
+            }
+            let scored = state == .live || state == .final
+            return SportsFeedGame(id: "espn|\(league.rawValue)|\(id)", league: league,
+                away: awayName, home: homeName, start: date, state: state,
+                awayScore: scored ? away.score?.value : nil, homeScore: scored ? home.score?.value : nil,
+                status: status?.type?.shortDetail, venue: competition.venue?.fullName,
+                broadcast: competition.broadcasts?.flatMap { $0.names ?? [] }.first,
+                source: "ESPN", channels: [])
+        }
+    }
+
+    /// Donor ESPN summary fields are optional; missing data is not fabricated.
+    static func detail(_ data: Data, expectedID: String) throws -> SportsFeedDetail {
+        let wire = try JSONDecoder().decode(Summary.self, from: data)
+        guard wire.header?.id == expectedID else { throw SportsFeedError.invalidResponse }
+        let teams = wire.boxscore?.teams ?? []
+        let away = teams.first { $0.homeAway == "away" }?.statistics ?? []
+        let home = teams.first { $0.homeAway == "home" }?.statistics ?? []
+        let homeByName = Dictionary(home.compactMap { stat -> (String, String)? in
+            guard let name = stat.name, let value = stat.displayValue else { return nil }
+            return (name, value)
+        }, uniquingKeysWith: { first, _ in first })
+        let stats = away.compactMap { stat -> SportsFeedDetail.Statistic? in
+            guard let key = stat.name, let label = stat.label, let value = stat.displayValue,
+                  let home = homeByName[key] else { return nil }
+            return .init(name: label, away: value, home: home)
+        }
+        let players = (wire.boxscore?.players ?? []).flatMap { group in
+            (group.statistics ?? []).flatMap { section in
+                (section.athletes ?? []).compactMap { athlete -> SportsFeedDetail.Player? in
+                    guard let name = athlete.athlete?.displayName,
+                          let line = athlete.stats?.joined(separator: " · "), !line.isEmpty else { return nil }
+                    return .init(name: name, team: group.team?.displayName ?? "", line: line)
+                }
+            }
+        }
+        let news = (wire.news?.articles ?? []).compactMap { article -> SportsFeedDetail.Article? in
+            guard let title = article.headline, !title.isEmpty else { return nil }
+            return .init(title: title, url: article.links?.web?.href.flatMap { URL(string: $0) })
+        }
+        return .init(statistics: Array(stats.prefix(20)), players: Array(players.prefix(30)), news: Array(news.prefix(10)))
+    }
+
+    private struct Scalar: Decodable { let value: String
+        init(from decoder: Decoder) throws {
+            let box = try decoder.singleValueContainer()
+            if let text = try? box.decode(String.self) { value = text }
+            else if let number = try? box.decode(Int.self) { value = String(number) }
+            else { throw SportsFeedError.invalidResponse }
+        }
+    }
+    private struct Scoreboard: Decodable { let events: [Event] }
+    private struct Event: Decodable { let id: String?; let date: String?; let status: Status?; let competitions: [Competition]? }
+    private struct Competition: Decodable {
+        let date: String?; let status: Status?; let competitors: [Competitor]?
+        let venue: Venue?; let broadcasts: [Broadcast]?
+    }
+    private struct Competitor: Decodable { let homeAway: String?; let score: Scalar?; let team: Team? }
+    private struct Team: Decodable { let displayName: String?; let name: String? }
+    private struct Status: Decodable { let type: StatusType? }
+    private struct StatusType: Decodable { let state: String?; let shortDetail: String? }
+    private struct Venue: Decodable { let fullName: String? }
+    private struct Broadcast: Decodable { let names: [String]? }
+    private struct Summary: Decodable { let header: Header?; let boxscore: Boxscore?; let news: News? }
+    private struct Header: Decodable { let id: String? }
+    private struct Boxscore: Decodable { let teams: [BoxTeam]?; let players: [PlayerGroup]? }
+    private struct BoxTeam: Decodable { let homeAway: String?; let statistics: [Statistic]? }
+    private struct Statistic: Decodable { let name: String?; let label: String?; let displayValue: String? }
+    private struct PlayerGroup: Decodable { let team: Team?; let statistics: [PlayerSection]? }
+    private struct PlayerSection: Decodable { let athletes: [AthleteLine]? }
+    private struct AthleteLine: Decodable { let athlete: Athlete?; let stats: [String]? }
+    private struct Athlete: Decodable { let displayName: String? }
+    private struct News: Decodable { let articles: [Article]? }
+    private struct Article: Decodable { let headline: String?; let links: Links? }
+    private struct Links: Decodable { let web: Web? }
+    private struct Web: Decodable { let href: String? }
+}
+
+/// Sleeper's keyless NFL state/scores/teams shape, used only if ESPN NFL fails.
+/// Scores are restricted to the selected local day, never merged by guessed ID.
+enum SportsSleeperMapping {
+    struct State: Decodable { let week: Int?; let season: String? }
+    struct Team: Decodable {
+        let team: String?; let metadata: Metadata?
+        struct Metadata: Decodable {
+            let fullName: String?
+            enum CodingKeys: String, CodingKey { case fullName = "full_name" }
+        }
+    }
+    struct Score: Decodable {
+        let gameID: String?; let startTime: Double?; let status: String?; let metadata: Metadata?
+        enum CodingKeys: String, CodingKey {
+            case gameID = "game_id", startTime = "start_time", status, metadata
+        }
+        struct Metadata: Decodable {
+            let homeTeam: String?; let awayTeam: String?
+            let homeScore: Int?; let awayScore: Int?
+            let isInProgress: Bool?; let isOver: Bool?; let channel: String?
+            let quarter: String?; let timeRemaining: String?
+            enum CodingKeys: String, CodingKey {
+                case homeTeam = "home_team", awayTeam = "away_team"
+                case homeScore = "home_score", awayScore = "away_score"
+                case isInProgress = "is_in_progress", isOver = "is_over"
+                case channel, quarter, timeRemaining = "time_remaining"
+            }
+        }
+    }
+
+    static func games(_ data: Data, teams: Data, on date: Date) throws -> [SportsFeedGame] {
+        let scores = try JSONDecoder().decode([Score].self, from: data)
+        let names = Dictionary(try JSONDecoder().decode([Team].self, from: teams).compactMap {
+            guard let key = $0.team, let name = $0.metadata?.fullName else { return nil }
+            return (key, name)
+        }, uniquingKeysWith: { first, _ in first })
+        return scores.prefix(100).compactMap { score in
+            guard let id = score.gameID, let millis = score.startTime,
+                  let homeKey = score.metadata?.homeTeam, let awayKey = score.metadata?.awayTeam,
+                  let home = names[homeKey], let away = names[awayKey] else { return nil }
+            let start = Date(timeIntervalSince1970: millis / 1000)
+            guard Calendar.current.isDate(start, inSameDayAs: date) else { return nil }
+            let state: SportsFeedGame.State
+            if score.metadata?.isOver == true || score.status == "complete" { state = .final }
+            else if score.metadata?.isInProgress == true || score.status == "in_progress" { state = .live }
+            else if score.status == "pre_game" { state = .scheduled }
+            else { state = .postponed }
+            let scored = state == .live || state == .final
+            return SportsFeedGame(id: "sleeper|NFL|\(id)", league: .nfl, away: away, home: home,
+                start: start, state: state,
+                awayScore: scored ? score.metadata?.awayScore.map(String.init) : nil,
+                homeScore: scored ? score.metadata?.homeScore.map(String.init) : nil,
+                status: score.metadata?.quarter, venue: nil, broadcast: score.metadata?.channel,
+                source: "Sleeper", channels: [])
+        }
+    }
+}
+
+/// Strict event matching: only guide or channel titles naming both opponents.
+/// Broadcaster metadata is display context, never proof of a playable event.
+enum SportsFeedMatcher {
+    static func channels(for game: SportsFeedGame, listings: [SportsListing], now: Date = .now) -> [IPTVChannel] {
+        guard game.isLive else { return [] }
+        func normalized(_ text: String) -> String {
+            text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                .lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+        let away = normalized(game.away), home = normalized(game.home)
+        guard away.count >= 4, home.count >= 4 else { return [] }
+        var found: [IPTVChannel] = []
+        for listing in listings.prefix(SportsHubCatalog.maximumChannels) where listing.channel.streamURL != nil {
+            let titles = [listing.channel.name] + listing.programs.prefix(40)
+                .filter { $0.startDate <= now && now < $0.endDate }
+                .map(\.title)
+            guard titles.contains(where: { title in
+                if let parsed = SportsHubCatalog.parse(title, channel: listing.channel),
+                   parsed.league != game.league { return false }
+                let key = normalized(title)
+                return key.contains(away) && key.contains(home)
+                    && !["replay", "highlights", "preview", "pregame"].contains(where: { key.contains($0) })
+            }) else { continue }
+            found.append(listing.channel)
+            if found.count == 12 { break }
+        }
+        return found
+    }
+}
+
+actor SportsFeedClient {
+    private let cache: SportsResponseCache
+    init(cache: SportsResponseCache = SportsResponseCache()) { self.cache = cache }
+
+    func games(for league: SportsLeague, date: Date = .now) async throws -> (games: [SportsFeedGame], stale: Bool) {
+        guard let path = SportsFeedMapping.path(for: league) else { throw SportsFeedError.unavailable }
+        let day = DateFormatter()
+        day.dateFormat = "yyyyMMdd"
+        day.timeZone = TimeZone(identifier: "America/New_York")
+        let value = day.string(from: date)
+        let url = URL(string: "https://site.api.espn.com/apis/site/v2/sports/\(path)/scoreboard?dates=\(value)")!
+        do {
+            let payload = try await cache.load(url, ttl: 60, staleGrace: 15 * 60)
+            return (try SportsFeedMapping.games(payload.data, league: league), payload.stale)
+        } catch {
+            guard league == .nfl else { throw error }
+            let stateURL = URL(string: "https://api.sleeper.app/v1/state/nfl")!
+            let statePayload = try await cache.load(stateURL, ttl: 60, staleGrace: 600)
+            let state = try JSONDecoder().decode(SportsSleeperMapping.State.self, from: statePayload.data)
+            guard let season = state.season, let week = state.week, (1...22).contains(week),
+                  season.allSatisfy(\.isNumber) else { throw SportsFeedError.unavailable }
+            let scoresURL = URL(string: "https://api.sleeper.app/scores/nfl/regular/\(season)/\(week)")!
+            let teamsURL = URL(string: "https://api.sleeper.app/teams/nfl")!
+            let scores = try await cache.load(scoresURL, ttl: 60, staleGrace: 15 * 60)
+            let teams = try await cache.load(teamsURL, ttl: 24 * 3600, staleGrace: 7 * 86400)
+            return (try SportsSleeperMapping.games(scores.data, teams: teams.data, on: date),
+                    statePayload.stale || scores.stale || teams.stale)
+        }
+    }
+
+    func detail(for game: SportsFeedGame) async throws -> (SportsFeedDetail, Bool) {
+        guard game.source == "ESPN", let path = SportsFeedMapping.path(for: game.league),
+              let id = game.id.split(separator: "|").last else { throw SportsFeedError.unavailable }
+        let url = URL(string: "https://site.api.espn.com/apis/site/v2/sports/\(path)/summary?event=\(id)")!
+        let payload = try await cache.load(url, ttl: game.isLive ? 60 : 3600, staleGrace: 3600)
+        return (try SportsFeedMapping.detail(payload.data, expectedID: String(id)), payload.stale)
+    }
+}

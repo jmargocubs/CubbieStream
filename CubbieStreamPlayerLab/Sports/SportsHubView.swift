@@ -7,9 +7,15 @@ struct SportsHubView: View {
     @Environment(PlaybackCoordinator.self) private var playback
     @State private var store = SportsHubStore()
     @State private var selectedEventID: String?
+    @State private var selectedFeedID: String?
     @State private var now = Date.now
 
     private var selectedEvent: SportsEvent? { store.events.first { $0.id == selectedEventID } }
+    private var selectedFeedGame: SportsFeedGame? { store.feedGames.first { $0.id == selectedFeedID } }
+
+    private var listings: [SportsListing] {
+        service.visibleChannels.map { SportsListing(channel: $0, programs: service.programs(for: $0)) }
+    }
 
     private var catalogRevision: String {
         "\(service.selectedProviderID?.uuidString ?? "none"):\(service.channels.count):\(service.programs.count)"
@@ -19,20 +25,20 @@ struct SportsHubView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
                 header
+                if let game = selectedFeedGame { feedWatching(game) }
                 if let event = selectedEvent { watching(event) }
-                if service.providers.isEmpty {
-                    ContentUnavailableView("No IPTV provider", systemImage: "sportscourt",
-                        description: Text("Add an IPTV provider in Live TV to see guide-backed sports events."))
-                } else {
-                    filters
+                filters
+                feedSection
+                if !service.providers.isEmpty {
                     if store.isShowingCachedGuide {
                         Label("Showing earlier guide listings while the schedule updates", systemImage: "clock.arrow.circlepath")
                             .font(.caption).foregroundStyle(KyroTheme.textSecondary)
                     }
                     if store.visibleEvents.isEmpty {
-                        ContentUnavailableView("No games in the guide", systemImage: "calendar",
-                            description: Text("Sports events appear when your selected IPTV provider supplies matchup listings. Scores and external sports feeds are not available."))
+                        Text("No additional matchups in your IPTV guide.")
+                            .font(.subheadline).foregroundStyle(KyroTheme.textSecondary)
                     } else {
+                        Text("FROM YOUR GUIDE").font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
                         ForEach(store.visibleEvents) { event in
                             eventCard(event)
                         }
@@ -45,6 +51,9 @@ struct SportsHubView: View {
         .background(KyroTheme.background)
         .navigationTitle("Sports")
         .task(id: catalogRevision) { refresh() }
+        .task(id: "\(catalogRevision)|\(store.selectedLeague?.rawValue ?? "all")") {
+            await store.loadFeed(listings: listings)
+        }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
@@ -52,8 +61,17 @@ struct SportsHubView: View {
                 now = .now
             }
         }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(120))
+                if Task.isCancelled { break }
+                await store.loadFeed(listings: listings)
+            }
+        }
         .onChange(of: service.selectedProviderID) { _, _ in
             selectedEventID = nil
+            selectedFeedID = nil
+            store.clearDetail()
             if playback.presentation == .inline { playback.minimize() }
         }
         .onDisappear {
@@ -67,11 +85,131 @@ struct SportsHubView: View {
             Text("SPORTS HUB")
                 .font(KyroTheme.TypeScale.eyebrow).tracking(2)
                 .foregroundStyle(KyroTheme.highlight)
-            Text("Games in your guide").font(.largeTitle.bold())
-            Text("From your selected IPTV provider · No separate sports account or stream catalog")
+            Text("Scores & live games").font(.largeTitle.bold())
+            Text("Free sports data · Streams only from your selected IPTV provider")
                 .font(.subheadline).foregroundStyle(KyroTheme.textSecondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var feedSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("SCOREBOARD").font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
+            if store.feedLoading && store.feedGames.isEmpty { ProgressView("Loading games") }
+            if store.feedStale {
+                Label("Saved scores; live status may have changed", systemImage: "clock.arrow.circlepath")
+                    .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+            }
+            if let error = store.feedError {
+                Text(error).font(.caption).foregroundStyle(KyroTheme.textSecondary)
+            }
+            if store.visibleFeedGames.isEmpty && !store.feedLoading {
+                Text("No reported games for this day. Your IPTV guide may still have events.")
+                    .font(.subheadline).foregroundStyle(KyroTheme.textSecondary)
+            }
+            ForEach(store.visibleFeedGames) { game in feedCard(game) }
+        }
+    }
+
+    private func feedCard(_ game: SportsFeedGame) -> some View {
+        Button {
+            selectedEventID = nil
+            selectedFeedID = game.id
+            Task { await store.loadDetail(for: game) }
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(game.league.rawValue.uppercased()).font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
+                    Spacer()
+                    Text(game.status ?? game.start.formatted(date: .abbreviated, time: .shortened))
+                        .font(.caption).foregroundStyle(game.isLive && !store.feedStale ? .red : KyroTheme.textSecondary)
+                }
+                HStack {
+                    Text(game.away).font(.headline)
+                    Spacer()
+                    if let score = game.awayScore { Text(score).font(.headline.monospacedDigit()) }
+                }
+                HStack {
+                    Text(game.home).font(.headline)
+                    Spacer()
+                    if let score = game.homeScore { Text(score).font(.headline.monospacedDigit()) }
+                }
+                if game.isLive && !store.feedStale {
+                    Text(game.channels.isEmpty ? "No verified event stream in your guide" : "\(game.channels.count) matching stream(s)")
+                        .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                }
+            }
+            .foregroundStyle(KyroTheme.textPrimary)
+            .padding(16)
+            .background(KyroTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func feedWatching(_ game: SportsFeedGame) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(game.title).font(.title3.bold())
+                Spacer()
+                Button {
+                    selectedFeedID = nil
+                    store.clearDetail()
+                    if playback.presentation == .inline { playback.minimize() }
+                } label: { Image(systemName: "xmark.circle.fill") }
+                .accessibilityLabel("Close game details")
+            }
+            if let event = game.watchEvent(now: now), !store.feedStale {
+                inlinePlayer(for: event)
+                ForEach(event.channels) { channel in
+                    Button { watch(channel, in: event) } label: {
+                        Label("Watch on \(channel.name)", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.borderedProminent).tint(KyroTheme.accent)
+                }
+            } else if game.isLive {
+                Text("No event-specific stream verified. Browse your IPTV guide for channels.")
+                    .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+            }
+            if let venue = game.venue { Label(venue, systemImage: "mappin") }
+            if let broadcast = game.broadcast { Text("Listed broadcaster: \(broadcast)") }
+            Text("Game data: \(game.source)").font(.caption).foregroundStyle(KyroTheme.textSecondary)
+            if store.detailLoading { ProgressView("Loading game details") }
+            if store.detailStale { Text("Showing saved game details").font(.caption) }
+            if let error = store.detailError {
+                Text(error).font(.caption).foregroundStyle(KyroTheme.textSecondary)
+            }
+            if let detail = store.detail {
+                if !detail.statistics.isEmpty {
+                    Text("TEAM STATISTICS").font(.headline)
+                    ForEach(detail.statistics, id: \.name) { stat in
+                        HStack { Text(stat.away); Spacer(); Text(stat.name); Spacer(); Text(stat.home) }
+                            .font(.caption)
+                    }
+                }
+                if !detail.players.isEmpty {
+                    Text("PLAYER BOX SCORE").font(.headline)
+                    ForEach(detail.players.indices, id: \.self) { index in
+                        VStack(alignment: .leading) {
+                            Text("\(detail.players[index].name) · \(detail.players[index].team)").font(.subheadline)
+                            Text(detail.players[index].line).font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                        }
+                    }
+                }
+                if !detail.news.isEmpty {
+                    Text("NEWS").font(.headline)
+                    ForEach(detail.news.indices, id: \.self) { index in
+                        if let url = detail.news[index].url { Link(detail.news[index].title, destination: url) }
+                        else { Text(detail.news[index].title) }
+                    }
+                }
+                if detail.statistics.isEmpty && detail.players.isEmpty && detail.news.isEmpty {
+                    Text("No statistics or news reported for this game.")
+                        .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                }
+            }
+        }
+        .padding(16)
+        .background(KyroTheme.surface, in: RoundedRectangle(cornerRadius: 18))
     }
 
     private var filters: some View {
@@ -252,9 +390,6 @@ struct SportsHubView: View {
     }
 
     private func refresh() {
-        let listings = service.visibleChannels.map { channel in
-            SportsListing(channel: channel, programs: service.programs(for: channel))
-        }
         store.update(providerID: service.selectedProviderID, listings: listings)
         if let selectedEventID, !store.events.contains(where: { $0.id == selectedEventID }) {
             self.selectedEventID = nil

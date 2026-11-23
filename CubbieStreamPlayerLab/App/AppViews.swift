@@ -139,8 +139,8 @@ struct CubbieStreamRootView: View {
     @ViewBuilder private func destination(for tab: AppTab) -> some View {
         switch tab {
         case .home: HomeView(model: model, path: $homePath)
-        case .movies: MediaGridView(title: "Movies", items: model.libraryService.movies, service: model.libraryService)
-        case .shows: MediaGridView(title: "TV Shows", items: model.libraryService.shows, service: model.libraryService)
+        case .movies: MediaGridView(title: "Movies", kind: .movie, service: model.libraryService)
+        case .shows: MediaGridView(title: "TV Shows", kind: .series, service: model.libraryService)
         case .live: LiveTVView(service: iptv)
         case .discover: DiscoverView(model: model, path: $discoverPath)
         case .settings: SettingsView(model: model)
@@ -168,52 +168,33 @@ struct HomeView: View {
         path.append(next)
     }
 
+    /// Silo-style resume-first feed: a compact header, then Continue Watching and Next Up stills,
+    /// then poster shelves. There is no hero; everything comes from the active server's library.
     var body: some View {
-        GeometryReader { geometry in
-            let heroHeight = HomeHeroLayout.height(width: geometry.size.width, topInset: geometry.safeAreaInsets.top)
-            ZStack(alignment: .topTrailing) {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 38) {
-                        // Featured, then the library shelves. Everything on Home comes from the
-                        // active server's library; TMDB discovery lives in the Discover tab.
-                        let rows = HomeRowPlanner.rows(from: service.discoveryRows, configuration: rowConfiguration)
-                        let overlapRow = service.featuredItems.isEmpty ? nil : rows.first
-                        if !service.featuredItems.isEmpty {
-                            // One composition: the first shelf is drawn over the hero's faded lower
-                            // edge. The hero keeps its controls and page dots above that band.
-                            VStack(alignment: .leading, spacing: 0) {
-                                FeaturedCarousel(items: service.featuredItems, service: service,
-                                                 width: geometry.size.width, height: heroHeight,
-                                                 isActive: model.selectedTab == .home, onSelect: select)
-                                if let overlapRow {
-                                    DiscoveryContentRow(row: overlapRow, service: service, onSelect: select)
-                                        .padding(.top, -HomeHeroLayout.rowOverlap)
-                                }
-                            }
-                        } else if service.isLoading {
-                            KyroWordmark()
-                                .frame(maxWidth: .infinity, minHeight: 250)
-                                .padding(.top, 80)
-                                .accessibilityLabel("Loading your library")
-                        } else {
-                            VStack(spacing: 14) {
-                                EmptyState(title: "Your library is empty", message: service.errorMessage ?? "Refresh your library to check for media.", icon: "film.stack")
-                                Button("Refresh library", action: model.connect).buttonStyle(.borderedProminent)
-                            }.padding(.horizontal, 20).padding(.top, 80)
-                        }
-                        ForEach(rows.filter { $0.kind != overlapRow?.kind }) { row in
-                            DiscoveryContentRow(row: row, service: service, onSelect: select)
-                        }
-                        if service.discoveryRows.isEmpty && service.isLoading && !service.featuredItems.isEmpty {
-                            ProgressView("Finding more to watch…").frame(maxWidth: .infinity)
-                        }
-                    }
-                    .padding(.bottom, 30)
-                }
-                .ignoresSafeArea(edges: .top)
-                .kyroBottomClearance(base: 0)
+        let sections = HomeFeedPlanner.sections(rows: service.discoveryRows, nextUp: service.nextUpEpisodes,
+                                                configuration: rowConfiguration)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: HomeFeedMetrics.sectionSpacing) {
                 homeToolbar
+                if !sections.isEmpty {
+                    ForEach(sections) { section in
+                        HomeFeedSectionView(section: section, service: service) { select(.library($0)) }
+                    }
+                    if service.isLoading { ProgressView("Finding more to watch…").frame(maxWidth: .infinity) }
+                } else if service.isLoading {
+                    KyroWordmark()
+                        .frame(maxWidth: .infinity, minHeight: 250)
+                        .padding(.top, 40)
+                        .accessibilityLabel("Loading your library")
+                } else {
+                    VStack(spacing: 14) {
+                        EmptyState(title: "Your library is empty", message: service.errorMessage ?? "Refresh your library to check for media.", icon: "film.stack")
+                        Button("Refresh library", action: model.connect).buttonStyle(.borderedProminent)
+                    }.padding(.horizontal, 20).padding(.top, 60)
+                }
             }
+            .padding(.bottom, 30)
+            .kyroBottomClearance(base: 0)
         }
         .background(AppPalette.background)
         .scrollIndicators(.hidden)
@@ -258,7 +239,7 @@ struct HomeView: View {
             .accessibilityLabel("Discover movies and TV shows")
             .accessibilityHint("Opens Discover to search and browse trending titles")
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, HomeFeedMetrics.gutter)
         .padding(.top, 8)
     }
 }
@@ -285,85 +266,22 @@ struct TrendingRouteDestination: View {
     }
 }
 
+/// Movies / TV Shows library screen. Provider-neutral browsing lives in `LibraryBrowseScreen`;
+/// this wrapper only binds it to the signed-in `LibraryService` and opens library detail.
 struct MediaGridView: View {
-    let title: String; let items: [MediaItem]; let service: LibraryService
-    @State private var sort: LibrarySort = .title
-    @State private var genre = LibraryBrowseQuery.allGenres
-    @State private var watchFilter: LibraryWatchFilter = .all
-    private var kind: MediaKind { title == "Movies" ? .movie : .series }
-    private var total: Int { kind == .movie ? service.movieTotal : service.showTotal }
-    private var isLoadingMore: Bool { kind == .movie ? service.isLoadingMoreMovies : service.isLoadingMoreShows }
-    private var query: LibraryBrowseQuery {
-        LibraryBrowseQuery(kind: kind, sort: sort, genreSelection: genre, watchFilter: watchFilter)
-    }
-    private var queryKey: String { query.key }
+    let title: String
+    let kind: MediaKind
+    let service: LibraryService
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                LibraryHeading(title: title, count: total)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        Menu {
-                            Picker("Sort", selection: $sort) {
-                                ForEach(LibrarySort.allCases) { option in Text(option.rawValue).tag(option) }
-                            }
-                        } label: { FilterPill(title: sort.rawValue, icon: "arrow.up.arrow.down") }
-                        if query.offersGenreFilter {
-                            Menu {
-                                Button(LibraryBrowseQuery.allGenres) { genre = LibraryBrowseQuery.allGenres }
-                                ForEach(service.availableMovieGenres, id: \.self) { option in
-                                    Button(option) { genre = option }
-                                }
-                            } label: { FilterPill(title: genre, icon: "square.grid.2x2") }
-                        }
-                        Menu {
-                            Picker("Watched", selection: $watchFilter) {
-                                ForEach(LibraryWatchFilter.allCases) { option in Text(option.rawValue).tag(option) }
-                            }
-                        } label: { FilterPill(title: watchFilter.rawValue, icon: "eye") }
-                    }
+        LibraryBrowseScreen(title: title, kind: kind, source: service,
+                            emptyIcon: kind == .movie ? "film" : "tv") { item, index in
+            MediaCard(item: item, service: service)
+                .onAppear {
+                    ArtworkPrefetch.prefetch(items: service.loadedItems(for: kind), around: index,
+                                             service: service, wide: false, targetPixelWidth: 480)
                 }
-                if items.isEmpty {
-                    if service.isLoading || isLoadingMore {
-                        ProgressView("Loading \(title.lowercased())…").frame(maxWidth: .infinity, minHeight: 220)
-                    } else {
-                        EmptyState(title: "Nothing here yet", message: service.errorMessage ?? "Try another filter or refresh your library.", icon: "rectangle.stack")
-                    }
-                } else {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 24) {
-                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                            MediaCard(item: item, service: service)
-                                .onAppear {
-                                    ArtworkPrefetch.prefetch(
-                                        items: items, around: index, service: service,
-                                        wide: false, targetPixelWidth: 480)
-                                    if item.id == items.last?.id && items.count < total {
-                                        Task { await loadNext() }
-                                    }
-                                }
-                        }
-                    }
-                    if isLoadingMore { ProgressView().frame(maxWidth: .infinity) }
-                }
-            }.padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 30)
         }
-        .id(queryKey)
-        .background(AppPalette.background)
-        .scrollIndicators(.hidden)
-        .toolbar(.hidden, for: .navigationBar)
-        .task(id: queryKey) { await loadPage(reset: true) }
-        .onChange(of: service.isLoading) { _, loading in
-            // The startup load covers the default query; only a filtered one reloads after it.
-            if !loading && !query.isDefault { Task { await loadPage(reset: true) } }
-        }
-    }
-
-    private func loadNext() async { await loadPage(reset: false) }
-
-    private func loadPage(reset: Bool) async {
-        let query = query
-        await service.loadLibraryPage(kind: query.kind, sort: query.sort, genre: query.genre,
-                                      watchFilter: query.watchFilter, reset: reset)
     }
 }
 
@@ -923,82 +841,6 @@ private struct LibraryHeading: View {
     }
 }
 
-private struct FilterPill: View {
-    let title: String
-    let icon: String
-    var body: some View {
-        Label(title, systemImage: icon)
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(AppPalette.surface, in: Capsule())
-            .overlay(Capsule().stroke(KyroTheme.surfaceBorder))
-    }
-}
-
-private struct DiscoveryContentRow: View {
-    let row: DiscoveryRow
-    let service: LibraryService
-    let onSelect: (HomeSelection) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            HStack {
-                Text(row.kind.rawValue).font(.title2.bold())
-                Spacer()
-                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.white.opacity(0.4))
-            }.padding(.horizontal, 20)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(Array(row.items.enumerated()), id: \.element.id) { index, item in
-                        DiscoveryCard(item: item, service: service, showsProgress: row.kind == .continueWatching) {
-                            onSelect(.library(item))
-                        }
-                        .onAppear {
-                            ArtworkPrefetch.prefetch(
-                                items: row.items, around: index, service: service,
-                                wide: true, targetPixelWidth: 720)
-                        }
-                    }
-                    if row.hasMore {
-                        ProgressView()
-                            .frame(width: 50, height: 165)
-                            .onAppear { Task { await service.loadMoreDiscovery(row.kind) } }
-                    }
-                }.padding(.horizontal, 20)
-            }
-        }
-    }
-}
-
-private struct DiscoveryCard: View {
-    let item: MediaItem
-    let service: LibraryService
-    let showsProgress: Bool
-    let open: () -> Void
-    private var progress: Double {
-        guard let minutes = item.runtimeMinutes, minutes > 0 else { return 0 }
-        return min(1, Double(item.resumePositionTicks) / Double(minutes * 60 * 10_000_000))
-    }
-    var body: some View {
-        Button(action: open) {
-            VStack(alignment: .leading, spacing: 8) {
-                ArtworkView(item: item, service: service, wide: true, targetPixelWidth: 720)
-                    .frame(width: 245, height: 138).clipped()
-                    .overlay(alignment: .bottom) {
-                        if showsProgress && progress > 0 {
-                            GeometryReader { geometry in
-                                Rectangle().fill(KyroTheme.highlight)
-                                    .frame(width: geometry.size.width * progress, height: 3)
-                            }.frame(height: 3)
-                        }
-                    }
-                Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(item.subtitle).font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
-            }.frame(width: 245, alignment: .leading)
-        }
-        .buttonStyle(.plain)
-    }
-}
 struct MediaCard: View {
     let item: MediaItem
     let service: LibraryService

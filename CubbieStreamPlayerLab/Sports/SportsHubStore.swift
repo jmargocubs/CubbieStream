@@ -16,6 +16,7 @@ final class SportsHubStore {
     private(set) var detailError: String?
     private var feedGeneration = 0
     private var detailGeneration = 0
+    var selectedSoccerKey = "eng.1"
     private(set) var events: [SportsEvent] = []
     private(set) var isShowingCachedGuide = false
     private var providerID: UUID?
@@ -31,7 +32,13 @@ final class SportsHubStore {
 
     var visibleFeedGames: [SportsFeedGame] {
         guard let selectedLeague else { return feedGames }
-        return feedGames.filter { $0.league == selectedLeague }
+        return feedGames.filter { game in
+            guard game.league == selectedLeague else { return false }
+            if selectedLeague == .soccer {
+                return game.competition == SportsSoccerRegistry.verified.first(where: { $0.key == selectedSoccerKey })?.name
+            }
+            return true
+        }
     }
 
     func loadFeed(listings: [SportsListing], now: Date = .now) async {
@@ -39,7 +46,7 @@ final class SportsHubStore {
         let generation = feedGeneration
         feedLoading = true
         feedError = nil
-        let leagues = selectedLeague.map { [$0] } ?? SportsFeedMapping.paths.map { $0.0 }
+        let leagues = selectedLeague.map { [$0] } ?? (SportsFeedMapping.paths.map { $0.0 } + [.soccer])
         var games: [SportsFeedGame] = []
         var stale = false
         var failures = 0
@@ -47,7 +54,8 @@ final class SportsHubStore {
         for league in leagues {
             if Task.isCancelled || generation != feedGeneration { break }
             do {
-                let result = try await feed.games(for: league, date: now)
+                let result = try await feed.games(for: league, date: now,
+                    competitionKey: league == .soccer ? selectedSoccerKey : nil)
                 games += result.games.map { $0.withChannels(SportsFeedMatcher.channels(for: $0, listings: listings, now: now)) }
                 stale = stale || result.stale
             } catch { failures += 1 }
@@ -80,7 +88,9 @@ final class SportsHubStore {
             detailStale = false
             detailError = game.source == "Sleeper"
                 ? "Sleeper does not provide this game's box score or news."
-                : "Game details are unavailable from ESPN right now."
+                : (game.league == .atp || game.league == .wta)
+                    ? "ESPN does not publish a match summary for tennis. Set scores remain on the scoreboard."
+                    : "Game details are unavailable from ESPN right now."
         }
         detailLoading = false
     }

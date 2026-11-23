@@ -90,3 +90,4 @@ struct SportsHubTests {
 // host-test-extra: CubbieStreamPlayerLab/Sports/SportsHubCatalog.swift
 // host-test-extra: CubbieStreamPlayerLab/Sports/SportsHubStore.swift
 // host-test-extra: CubbieStreamPlayerLab/Sports/SportsNetworkFeed.swift
+// host-test-extra: CubbieStreamPlayerLab/Sports/SportsSoccerRegistry.swift

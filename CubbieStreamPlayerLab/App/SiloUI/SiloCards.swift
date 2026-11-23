@@ -215,6 +215,8 @@ struct SiloFeedRow: View {
     var hasMore = false
     var onLoadMore: (() -> Void)? = nil
     var onAppearItem: ((Int) -> Void)? = nil
+    var itemTaskID: ((MediaItem) -> String?)? = nil
+    var onItemTask: ((MediaItem) async -> Void)? = nil
     let onSelect: (MediaItem) -> Void
     var onPlay: ((MediaItem) -> Void)? = nil
 
@@ -236,6 +238,7 @@ struct SiloFeedRow: View {
                             }
                         }
                         .onAppear { onAppearItem?(index) }
+                        .task(id: itemTaskID?(item)) { await onItemTask?(item) }
                     }
                     if hasMore, let onLoadMore {
                         ProgressView().tint(SiloColor.onSurface)

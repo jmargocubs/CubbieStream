@@ -19,17 +19,39 @@ import UIKit
 enum SiloArtworkLoader {
     case library(LibraryService)
     case publicURL
+    case homeProvider(UnifiedLibraryRuntime, UnifiedProviderID)
+
+    static func home(_ runtime: UnifiedLibraryRuntime, item: UnifiedLibraryItem) -> Self {
+        guard let provider = runtime.displayAvailability(for: item)?.providerID else { return .publicURL }
+        return provider.rawValue.hasPrefix("xtream:") ? .publicURL : .homeProvider(runtime, provider)
+    }
 
     var scope: String {
         switch self {
         case .library(let service): service.artworkScope
         case .publicURL: "public"
+        case .homeProvider(let runtime, let provider): "home|\(provider.rawValue)|\(runtime.catalogGeneration)"
         }
     }
 
     var service: LibraryService? {
         if case .library(let service) = self { return service }
         return nil
+    }
+
+    func image(at url: URL, width: CGFloat) async -> UIImage? {
+        switch self {
+        case .library(let service):
+            await ArtworkDecoding.image(at: url, service: service, targetPixelWidth: width)
+        case .publicURL:
+            await SiloPublicImageLoader.shared.image(at: url, maxPixel: width)
+        case .homeProvider(let runtime, let provider):
+            if let data = await runtime.homeArtworkData(at: url, providerID: provider), !Task.isCancelled {
+                await Task.detached(priority: .userInitiated) {
+                    ArtworkDecoding.decode(data: data, targetPixelWidth: Int(width))
+                }.value
+            } else { nil }
+        }
     }
 }
 
@@ -88,13 +110,7 @@ struct SiloURLArtwork: View {
         .task(id: identity) {
             if loadedIdentity != identity { image = nil }
             for url in candidates {
-                let loaded: UIImage?
-                switch loader {
-                case .library(let service):
-                    loaded = await ArtworkDecoding.image(at: url, service: service, targetPixelWidth: targetPixelWidth)
-                case .publicURL:
-                    loaded = await SiloPublicImageLoader.shared.image(at: url, maxPixel: targetPixelWidth)
-                }
+                let loaded = await loader.image(at: url, width: targetPixelWidth)
                 guard !Task.isCancelled else { return }
                 if let loaded {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: SiloMetrics.slowDuration)) {

@@ -179,7 +179,7 @@ enum ArtworkDecoding {
         }
     }
 
-    nonisolated private static func decode(data: Data, targetPixelWidth: Int) -> UIImage? {
+    nonisolated static func decode(data: Data, targetPixelWidth: Int) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
         let width = (properties?[kCGImagePropertyPixelWidth as String] as? NSNumber)?.doubleValue ?? 1

@@ -228,11 +228,7 @@ struct SiloLogoTitle: View {
         .task(id: urls.map(\.absoluteString).joined(separator: "|") + loader.scope) {
             image = nil
             for url in urls {
-                let loaded: UIImage?
-                switch loader {
-                case .library(let service): loaded = await ArtworkDecoding.image(at: url, service: service, targetPixelWidth: 900)
-                case .publicURL: loaded = await SiloPublicImageLoader.shared.image(at: url, maxPixel: 900)
-                }
+                let loaded = await loader.image(at: url, width: 900)
                 guard !Task.isCancelled else { return }
                 if let loaded { withAnimation(.easeOut(duration: SiloMetrics.slowDuration)) { image = loaded }; return }
             }

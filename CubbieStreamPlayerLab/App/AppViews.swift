@@ -180,7 +180,15 @@ struct HomeView: View {
     @Environment(PlaybackCoordinator.self) private var playback
     @State private var scrolled = false
     @State private var playError: String?
+    @State private var indexed = UnifiedHomeData()
+    @State private var progress = UnifiedHomeData()
+    @State private var loadedProviders: [UnifiedProviderID]?
+    @State private var progressProviders: [UnifiedProviderID]?
+    @State private var artwork: [String: MediaItem] = [:]
+    @State private var selectedUnified: UnifiedLibraryItem?
+    @State private var progressRefresh = 0
     private var service: LibraryService { model.libraryService }
+    private var runtime: UnifiedLibraryRuntime { model.unifiedLibrary }
     /// Home's shelves and their order. Fixed until Settings offers Home customization.
     private let rowConfiguration = HomeRowConfiguration.standard
 
@@ -200,24 +208,41 @@ struct HomeView: View {
     /// Silo-style resume-first feed: a floating header over a clear runway, then Continue Watching
     /// and Next Up stills, then poster shelves. There is no hero.
     var body: some View {
-        let sections = HomeFeedPlanner.sections(rows: service.discoveryRows, nextUp: service.nextUpEpisodes,
+        let providers = runtime.providers.map(\.id)
+        let active = model.activeConnectionID.map(UnifiedProviderMapping.mediaServerID(connectionID:))
+        let catalog = loadedProviders == providers ? indexed : UnifiedHomeData()
+        let personal = progressProviders == providers ? progress : UnifiedHomeData()
+        let resumes = HomeFeedPlanner.additions(personal.continueWatching,
+            excluding: service.discoveryRows.first { $0.kind == .continueWatching }?.items ?? [], providerID: active)
+        let nextUp = HomeFeedPlanner.additions(personal.nextUp, excluding: service.nextUpEpisodes, providerID: active)
+        let useCatalog = providers.count > 1 || !service.isAuthenticated || service.discoveryRows.isEmpty
+        let movies = useCatalog ? HomeFeedPlanner.additions(catalog.movies,
+            excluding: service.discoveryRows.first { $0.kind == .recentMovies }?.items ?? [], providerID: active) : []
+        let series = useCatalog ? catalog.series : []
+        let sources = [DiscoveryKind.continueWatching.id: resumes, DiscoveryKind.nextUp.id: nextUp,
+                       "Movies": movies, "TV Shows": series]
+        let sections = HomeFeedPlanner.sections(rows: service.discoveryRows,
+                                                nextUp: service.nextUpEpisodes + cards(nextUp),
+                                                supplementalRows: [.continueWatching: cards(resumes)],
+                                                catalogMovies: cards(movies), catalogSeries: cards(series),
                                                 configuration: rowConfiguration)
         ZStack(alignment: .top) {
             SiloColor.background.ignoresSafeArea()
             Group {
-                if !sections.isEmpty || model.unifiedLibrary.isPreparing || !model.unifiedLibrary.providers.isEmpty {
-                    feed(sections)
-                } else if service.isLoading {
+                if !sections.isEmpty {
+                    feed(sections, sources: sources)
+                } else if service.isLoading || runtime.isPreparing || loadedProviders != providers
+                            || progressProviders != providers {
                     ScrollView { SiloPosterRowsSkeleton().padding(.top, Self.runway) }
                         .scrollDisabled(true)
-                } else if let message = service.errorMessage {
-                    SiloErrorView(message: message, onRetry: model.connect)
+                } else if let message = runtime.preparationError ?? service.errorMessage {
+                    SiloErrorView(message: message, onRetry: { Task { await refreshHome() } })
                         .frame(maxHeight: .infinity)
                 } else {
                     VStack(spacing: 18) {
                         SiloEmptyStateView(icon: "play.rectangle.on.rectangle", title: "Nothing to watch yet",
                                            subtitle: "Add media to your libraries or start watching to see it here.")
-                        Button("Refresh library", action: model.connect)
+                        Button("Refresh library") { Task { await refreshHome() } }
                             .buttonStyle(SiloSecondaryButtonStyle()).frame(width: 220)
                     }
                     .frame(maxHeight: .infinity)
@@ -226,6 +251,24 @@ struct HomeView: View {
             header
         }
         .toolbar(.hidden, for: .navigationBar)
+        .task(id: runtime.catalogGeneration) {
+            let data = await runtime.homeCatalog()
+            guard !Task.isCancelled else { return }
+            indexed = data
+            loadedProviders = providers
+        }
+        .task(id: "\(runtime.catalogGeneration)|\(progressRefresh)") {
+            let data = await runtime.homeProgress()
+            guard !Task.isCancelled else { return }
+            progress = data
+            progressProviders = providers
+        }
+        .onChange(of: runtime.catalogGeneration) { _, _ in artwork = [:] }
+        .onChange(of: progressRefresh) { _, _ in artwork = [:] }
+        .sheet(item: $selectedUnified) { item in
+            UnifiedMediaDetailView(item: item, runtime: runtime, artworkService: service,
+                                   usesHomeProviderArtwork: true)
+        }
         .alert("Couldn’t start playback", isPresented: Binding(get: { playError != nil },
                                                              set: { if !$0 { playError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -248,20 +291,48 @@ struct HomeView: View {
     /// Header height plus its padding: the first row starts below it.
     private static let runway: CGFloat = SiloMetrics.topBarIconHitSize + SiloMetrics.smallPadding * 2 + 8
 
-    private func feed(_ sections: [HomeFeedSection]) -> some View {
+    private func cards(_ items: [UnifiedLibraryItem]) -> [MediaItem] {
+        items.map { source in
+            artwork[artworkKey(source)] ?? runtime.mediaItem(source)
+        }
+    }
+
+    private func artworkKey(_ item: UnifiedLibraryItem) -> String {
+        let source = runtime.displayAvailability(for: item)
+        return "\(runtime.catalogGeneration)|\(progressRefresh)|\(source?.id ?? "")|\(item.id)|\(source?.progress?.positionSeconds ?? 0)|\(source?.progress?.isPlayed == true)"
+    }
+
+    private func feed(_ sections: [HomeFeedSection], sources: [String: [UnifiedLibraryItem]]) -> some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: HomeFeedMetrics.sectionSpacing) {
                 Color.clear.frame(height: Self.runway - HomeFeedMetrics.sectionSpacing)
                 ForEach(sections) { section in
+                    let sources = Dictionary((sources[section.id] ?? []).map { ($0.id, $0) },
+                                             uniquingKeysWith: { first, _ in first })
                     SiloFeedRow(title: section.title, icon: section.icon, items: section.items,
                                 usesStills: section.style == .still, loader: .library(service),
+                                loaderForItem: { card in
+                                    guard let source = sources[card.id] else { return .library(service) }
+                                    return .home(runtime, item: source)
+                                },
                                 showsProgress: section.kind == .continueWatching, hasMore: section.hasMore,
-                                onLoadMore: { Task { await service.loadMoreDiscovery(section.kind) } },
-                                onSelect: { select(.library($0)) },
-                                onPlay: section.style == .still ? { item in Task { await play(item) } } : nil)
-                }
-                if sections.isEmpty || model.unifiedLibrary.providers.count > 1 || !service.isAuthenticated {
-                    UnifiedHomeShelf(runtime: model.unifiedLibrary, artworkService: service) { model.selectedTab = .movies }
+                                onLoadMore: section.kind.map { kind in
+                                    { Task { await service.loadMoreDiscovery(kind) } }
+                                },
+                                itemTaskID: { card in sources[card.id].map(artworkKey) },
+                                onItemTask: { card in
+                                    guard let source = sources[card.id] else { return }
+                                    let key = artworkKey(source)
+                                    guard artwork[key] == nil else { return }
+                                    let resolved = await runtime.displayMediaItem(source)
+                                    guard !Task.isCancelled, key == artworkKey(source) else { return }
+                                    artwork[key] = resolved
+                                },
+                                onSelect: { open($0, sources: sources) },
+                                onPlay: section.style == .still ? { item in
+                                    if let source = sources[item.id] { selectedUnified = source }
+                                    else { Task { await play(item) } }
+                                } : nil)
                 }
             }
             .padding(.bottom, HomeFeedMetrics.bottomRunway)
@@ -270,10 +341,19 @@ struct HomeView: View {
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 6 } action: { _, value in
             withAnimation(.easeOut(duration: SiloMetrics.normalDuration)) { scrolled = value }
         }
-        .refreshable {
-            await service.refreshLibraries()
-            await model.unifiedLibrary.refreshAll()
-        }
+        .refreshable { await refreshHome() }
+    }
+
+    private func open(_ card: MediaItem, sources: [String: UnifiedLibraryItem]) {
+        if let source = sources[card.id] { selectedUnified = source }
+        else { select(.library(card)) }
+    }
+
+    private func refreshHome() async {
+        async let active: Void = service.refreshLibraries()
+        await runtime.refreshAll()
+        await active
+        progressRefresh &+= 1
     }
 
     /// Wordmark pinned with the utilities; a glass strip appears once rows scroll underneath.

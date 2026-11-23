@@ -147,6 +147,12 @@ struct HomeDiscoverTests {
         }
         precondition(home.contains("HomeFeedPlanner.sections(rows: service.discoveryRows"),
                      "Home's shelves come from the library rows")
+        precondition(!home.lowercased().contains("text(\"your libraries\")") && !home.contains("UnifiedHomeShelf"),
+                     "Home must not mount a second library feed")
+        precondition(home.components(separatedBy: "SiloFeedRow(").count == 2,
+                     "Home uses one renderer for its planned shelves")
+        precondition(home.contains(".task(id: runtime.catalogGeneration)") && home.contains("await runtime.homeCatalog()"),
+                     "Catalog generation changes must reread the Home index")
         precondition(home.contains("HomeNavigation.selectFromHome"), "Home opens library titles only")
 
         let discover = declaration("DiscoverView", in: views)

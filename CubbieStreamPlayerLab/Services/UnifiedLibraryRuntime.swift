@@ -160,6 +160,15 @@ final class UnifiedLibraryRuntime {
     /// Bounded Home surfaces: provider-reported Continue Watching / Next Up are fetched from every
     /// saved authenticated server; the main movie and series shelves are unified index pages.
     func homeData() async -> UnifiedHomeData {
+        async let catalog = homeCatalog()
+        var value = await homeProgress()
+        let indexed = await catalog
+        value.movies = indexed.movies
+        value.series = indexed.series
+        return value
+    }
+
+    func homeProgress() async -> UnifiedHomeData {
         var value = UnifiedHomeData()
         for (providerID, (adapter, session)) in serverSessions {
             if let page = try? await adapter.discoveryPage(session: session, kind: .continueWatching, startIndex: 0) {
@@ -171,6 +180,12 @@ final class UnifiedLibraryRuntime {
         }
         value.continueWatching = UnifiedLibraryIdentity.reconcile(value.continueWatching)
         value.nextUp = UnifiedLibraryIdentity.reconcile(value.nextUp)
+        return value
+    }
+
+    /// Disk-backed shelves can hydrate without waiting for any server's resume requests.
+    func homeCatalog() async -> UnifiedHomeData {
+        var value = UnifiedHomeData()
         value.movies = (try? await index.query(UnifiedLibraryQuery(kind: .movie, limit: 24)).items) ?? []
         value.series = (try? await index.query(UnifiedLibraryQuery(kind: .series, limit: 24)).items) ?? []
         return value
@@ -240,8 +255,8 @@ final class UnifiedLibraryRuntime {
 
     /// Resolve artwork only for a visible item. Provider URLs (which may contain credentials)
     /// never enter the persisted unified index; the exact provider ID is used at display time.
-    func displayMediaItem(_ item: UnifiedLibraryItem) async -> MediaItem {
-        guard let availability = displayAvailability(for: item) else { return mediaItem(item) }
+    func displayMediaItem(_ item: UnifiedLibraryItem, availability chosen: UnifiedAvailability? = nil) async -> MediaItem {
+        guard let availability = chosen ?? displayAvailability(for: item) else { return mediaItem(item) }
         let original: MediaItem?
         if let (adapter, session) = serverSessions[availability.providerID] {
             original = try? await adapter.item(session: session, id: availability.providerItemID)
@@ -257,10 +272,16 @@ final class UnifiedLibraryRuntime {
                              overview: fallback.overview, year: fallback.year, genres: fallback.genres,
                              runtimeMinutes: fallback.runtimeMinutes, rating: fallback.rating,
                              isPlayed: fallback.isPlayed, resumePositionTicks: fallback.resumePositionTicks,
+                             seriesName: original.seriesName, seriesID: item.episode?.parentSeriesID,
                              seasonNumber: fallback.seasonNumber, episodeNumber: fallback.episodeNumber,
                              tmdbID: fallback.tmdbID, tvdbID: fallback.tvdbID, imdbID: fallback.imdbID)
         }
         return mediaItem(item, availability: availability)
+    }
+
+    func homeArtworkData(at url: URL, providerID: UnifiedProviderID) async -> Data? {
+        guard let (adapter, session) = serverSessions[providerID] else { return nil }
+        return try? await adapter.artworkData(session: session, at: url)
     }
 
     func displayAvailability(for item: UnifiedLibraryItem) -> UnifiedAvailability? {

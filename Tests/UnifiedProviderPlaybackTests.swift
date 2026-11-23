@@ -7,6 +7,9 @@ private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked S
 
     var catalogItems: [MediaItem] = []
     var shouldFailCatalog = false
+    var shouldFailHome = false
+    var resumeItems: [MediaItem] = []
+    var nextUpItems: [MediaItem] = []
     var lastRequestedPlaybackItemID: String?
 
     func authenticate(serverURL: URL, username: String, password: String) async throws -> MediaServerSession {
@@ -29,14 +32,17 @@ private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked S
         return MediaServerPage(items: paged, totalCount: matching.count)
     }
     func discoveryPage(session: MediaServerSession, kind: DiscoveryKind, startIndex: Int) async throws -> MediaServerPage {
-        MediaServerPage(items: [], totalCount: 0)
+        if shouldFailHome { throw MediaServerError.unauthorized }
+        let items = kind == .continueWatching ? resumeItems : []
+        return MediaServerPage(items: items, totalCount: items.count)
     }
     func search(session: MediaServerSession, query: String, startIndex: Int) async throws -> MediaServerPage {
         MediaServerPage(items: [], totalCount: 0)
     }
     func genres(session: MediaServerSession) async throws -> [String] { [] }
     func nextUpPage(session: MediaServerSession, seriesID: String?, limit: Int) async throws -> MediaServerPage {
-        MediaServerPage(items: [], totalCount: 0)
+        if shouldFailHome { throw MediaServerError.unauthorized }
+        return MediaServerPage(items: nextUpItems, totalCount: nextUpItems.count)
     }
     func seasons(session: MediaServerSession, seriesID: String) async throws -> [MediaItem] { [] }
     func episodes(session: MediaServerSession, seriesID: String, seasonID: String) async throws -> [MediaItem] { [] }
@@ -55,7 +61,9 @@ private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked S
     func candidateProviderIDPage(session: MediaServerSession, kind: MediaKind, searchTerm: String, limit: Int) async throws -> MediaServerPage {
         MediaServerPage(items: [], totalCount: 0)
     }
-    func artworkData(session: MediaServerSession, at url: URL) async throws -> Data { Data() }
+    func artworkData(session: MediaServerSession, at url: URL) async throws -> Data {
+        Data("\(session.serverURL.host ?? "")|\(url.path)".utf8)
+    }
     func playbackSource(session: MediaServerSession, itemID: String) async throws -> PlaybackSource {
         lastRequestedPlaybackItemID = itemID
         return PlaybackSource(url: URL(string: "http://example.com/play/\(itemID)")!,
@@ -151,17 +159,33 @@ private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked S
         let page2 = try await runtime.query(UnifiedLibraryQuery(kind: .movie, providerID: provider1, limit: 10))
         try expect(page2.items.count == 3,
                    "User refresh must reload provider catalog and replace index atomically")
+        let seriesArt = URL(string: "https://srv2.local/art/series-9")!
         adapter2.catalogItems = [
             MediaItem(id: "series-9", title: "A Series", subtitle: "", kind: .series,
-                      imageURL: nil, accent: "purple", year: 2021)
+                      imageURL: seriesArt, accent: "purple", year: 2021)
         ]
         try await runtime.refresh(providerID: provider2)
         let shows = try await runtime.query(UnifiedLibraryQuery(kind: .series, limit: 10))
         try expect(shows.items.count == 1 && shows.items[0].availability[0].providerItemID == "series-9",
                    "TV browsing must retain the exact provider series ID")
+        adapter1.shouldFailHome = true
+        adapter2.resumeItems = [MediaItem(id: "resume-9", title: "Resumable movie", subtitle: "", kind: .movie,
+                                         imageURL: nil, accent: "purple", resumePositionTicks: 45_000_000)]
+        adapter2.nextUpItems = [MediaItem(id: "episode-9", title: "Pilot", subtitle: "", kind: .episode,
+                                         imageURL: nil, accent: "purple", seriesID: "series-9",
+                                         seasonNumber: 1, episodeNumber: 1)]
         let home = await runtime.homeData()
         try expect(home.movies.count == 3 && home.series.count == 1,
                    "Home shelves must use the same indexed movies and shows as catalog tabs")
+        try expect(home.continueWatching.first?.availability.first?.providerItemID == "resume-9"
+                   && home.nextUp.first?.availability.first?.providerItemID == "episode-9",
+                   "A healthy Jellyfin source supplies progress and Next Up without Silo or a second working server")
+        let displayed = await runtime.displayMediaItem(home.series[0])
+        try expect(displayed.id == home.series[0].id && displayed.imageURL == seriesArt,
+                   "Home resolves the source artwork without replacing the canonical card identity")
+        let artBytes = await runtime.homeArtworkData(at: seriesArt, providerID: provider2)
+        try expect(artBytes == Data("srv2.local|/art/series-9".utf8),
+                   "Authenticated artwork bytes are requested with the selected provider session")
         let searched = try await runtime.query(UnifiedLibraryQuery(kind: .movie, searchText: "Gamma", limit: 10))
         try expect(searched.items.count == 1 && searched.items[0].title == "Gamma Movie",
                    "unified search must match indexed browsing content")

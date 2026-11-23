@@ -42,21 +42,29 @@ enum HomeFeedCardStyle: Equatable {
 
 /// One Home shelf, ready to draw.
 struct HomeFeedSection: Identifiable {
-    let kind: DiscoveryKind
+    let kind: DiscoveryKind?
     let title: String
     let icon: String?
     let style: HomeFeedCardStyle
     let items: [MediaItem]
     var hasMore: Bool
-    var id: DiscoveryKind { kind }
+    var id: String { kind?.id ?? title }
 }
 
 /// Orders and shapes Home's shelves. Continue Watching leads, Next Up follows it, then the
 /// library shelves in the configured order. Nothing here starts a request or reads a provider.
 enum HomeFeedPlanner {
     static func sections(rows: [DiscoveryRow], nextUp: [MediaItem],
+                         supplementalRows: [DiscoveryKind: [MediaItem]] = [:],
+                         catalogMovies: [MediaItem] = [], catalogSeries: [MediaItem] = [],
                          configuration: HomeRowConfiguration = .standard) -> [HomeFeedSection] {
-        let planned = HomeRowPlanner.rows(from: rows, configuration: configuration)
+        let combined = configuration.visibleRows.map { id in
+            var row = rows.first { $0.kind == id.source }
+                ?? DiscoveryRow(kind: id.source, items: [], hasMore: false, nextStartIndex: 0)
+            row.items += supplementalRows[id.source] ?? []
+            return row
+        }
+        let planned = HomeRowPlanner.rows(from: combined, configuration: configuration)
         var result: [HomeFeedSection] = planned.map { row in
             let resume = row.kind == .continueWatching
             return HomeFeedSection(
@@ -70,7 +78,27 @@ enum HomeFeedPlanner {
             let index = result.first?.kind == .continueWatching ? 1 : 0
             result.insert(upNext, at: index)
         }
+        for (title, items) in [("Movies", catalogMovies), ("TV Shows", catalogSeries)] where !items.isEmpty {
+            result.append(HomeFeedSection(kind: nil, title: title, icon: nil, style: .poster,
+                                          items: items, hasMore: false))
+        }
         return result
+    }
+
+    /// Keep native cards and their detail/play actions. A canonical card already represented
+    /// by a native card must not be rendered again, even if it has more provider availabilities.
+    static func additions(_ catalog: [UnifiedLibraryItem], excluding native: [MediaItem],
+                          providerID: UnifiedProviderID?) -> [UnifiedLibraryItem] {
+        guard let providerID else { return catalog }
+        let nativeIDs = Set(native.map(\.id))
+        let nativeRecords = native.compactMap { UnifiedProviderMapping.item($0, providerID: providerID) }
+        let matches = Set(UnifiedLibraryIdentity.reconcile(nativeRecords + catalog)
+            .filter { $0.availability.contains { $0.providerID == providerID && nativeIDs.contains($0.providerItemID) } }
+            .flatMap(\.availability))
+        return catalog.filter { !$0.availability.contains(where: { availability in
+            (availability.providerID == providerID && nativeIDs.contains(availability.providerItemID))
+                || matches.contains(availability)
+        }) }
     }
 
     /// One Next Up card per series, in the provider's order, and never one already resuming above.

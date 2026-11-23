@@ -1,64 +1,5 @@
 import SwiftUI
 
-/// Unified, bounded Home shelves. Continue Watching and Next Up come from provider metadata;
-/// catalog shelves come from the persistent cross-provider index.
-struct UnifiedHomeShelf: View {
-    let runtime: UnifiedLibraryRuntime
-    let artworkService: LibraryService
-    let onBrowse: () -> Void
-    @State private var data = UnifiedHomeData()
-    @State private var selected: UnifiedLibraryItem?
-    @State private var artworkItems: [String: MediaItem] = [:]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Your libraries").font(.headline).foregroundStyle(SiloColor.onSurface)
-                Spacer()
-                Button("Browse", action: onBrowse)
-                    .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
-            }
-            if data.movies.isEmpty && data.series.isEmpty && data.continueWatching.isEmpty && data.nextUp.isEmpty {
-                Text(runtime.isPreparing ? "Preparing connected catalogs…" :
-                     (runtime.preparationError ?? "Connect or import a source to see your library."))
-                    .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
-                    .padding(.horizontal, SiloMetrics.padding)
-            } else {
-                row("Continue Watching", items: data.continueWatching, stills: true, progress: true)
-                row("Next Up", items: data.nextUp, stills: true, progress: false)
-                row("Movies", items: data.movies, stills: false, progress: false)
-                row("TV Shows", items: data.series, stills: false, progress: false)
-            }
-        }
-        .task(id: "\(runtime.providers.map { $0.id.rawValue }.joined(separator: "|"))|\(runtime.catalogGeneration)") {
-            data = await runtime.homeData()
-            artworkItems = [:]
-            // Home and Movies/TV use the same source identities. Resolve only bounded shelf
-            // artwork after the indexed data is visible; each result updates its card in place.
-            for item in (data.continueWatching + data.nextUp + data.movies + data.series).prefix(100) {
-                guard !Task.isCancelled else { return }
-                artworkItems[item.id] = await runtime.displayMediaItem(item)
-            }
-        }
-        .sheet(item: $selected) { item in UnifiedMediaDetailView(item: item, runtime: runtime, artworkService: artworkService) }
-    }
-
-    @ViewBuilder private func row(_ title: String, items: [UnifiedLibraryItem], stills: Bool, progress: Bool) -> some View {
-        if !items.isEmpty {
-            let cards = items.map { artworkItems[$0.id] ?? runtime.mediaItem($0, availability: runtime.displayAvailability(for: $0)) }
-            SiloFeedRow(title: title, items: cards, usesStills: stills, loader: .library(artworkService),
-                        loaderForItem: { card in
-                            guard let source = items.first(where: { $0.id == card.id }),
-                                  runtime.displayAvailability(for: source)?.providerID.rawValue.hasPrefix("xtream:") == true
-                            else { return .library(artworkService) }
-                            return .publicURL
-                        },
-                        showsProgress: progress, hasMore: false,
-                        onSelect: { card in selected = items.first { $0.id == card.id } })
-        }
-    }
-}
-
 /// Default Movies/TV catalog across every connected saved media server and Xtream account.
 /// Queries remain paged and provider scoped; search and filters never trigger re-imports.
 struct UnifiedMediaCatalogView: View {
@@ -225,6 +166,7 @@ struct UnifiedMediaDetailView: View {
     let item: UnifiedLibraryItem
     let runtime: UnifiedLibraryRuntime
     let artworkService: LibraryService
+    var usesHomeProviderArtwork = false
     @Environment(PlaybackCoordinator.self) private var playback
     @State private var episodes: [UnifiedLibraryItem] = []
     @State private var isLoadingEpisodes = false
@@ -241,7 +183,8 @@ struct UnifiedMediaDetailView: View {
             List {
                 Section {
                     SiloItemArtwork(item: artworkItem ?? runtime.mediaItem(item, availability: runtime.displayAvailability(for: item)),
-                                    loader: runtime.displayAvailability(for: item)?.providerID.rawValue.hasPrefix("xtream:") == true
+                                    loader: usesHomeProviderArtwork ? .home(runtime, item: item)
+                                        : runtime.displayAvailability(for: item)?.providerID.rawValue.hasPrefix("xtream:") == true
                                         ? .publicURL : .library(artworkService), style: .hero, targetPixelWidth: 1200)
                         .frame(height: 210).clipShape(RoundedRectangle(cornerRadius: 12))
                     Text(item.title).font(.title2.bold())

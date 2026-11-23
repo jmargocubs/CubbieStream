@@ -35,6 +35,12 @@ struct CubbieStreamRootView: View {
         model.libraryService.isAuthenticated && !startupFinished && !hasHomeContent
     }
 
+    private var unifiedSourcesKey: String {
+        let saved = model.connections.map { "\($0.id):\(model.connectionStore?.hasCredential(id: $0.id) == true)" }.joined(separator: ",")
+        let iptvIDs = iptv.providers.filter { $0.kind == .xtream }.map { $0.id.uuidString }.joined(separator: ",")
+        return "\(saved)|\(iptvIDs)|\(model.serviceGeneration)"
+    }
+
     var body: some View {
         Group {
         TabView(selection: $model.selectedTab) {
@@ -128,8 +134,9 @@ struct CubbieStreamRootView: View {
             ArtworkDiagnostics.recordFlash("scene phase=\(String(describing: phase)) \(ArtworkCacheMonitor.summary())")
 #endif
         }
-        .task {
+        .task(id: unifiedSourcesKey) {
             await model.libraryService.restoreSavedSessionIfNeeded()
+            await model.unifiedLibrary.prepare(iptv: iptv)
             startupFinished = true
             if !model.hasConnections && !sourcePrompted {
                 sourcePrompted = true
@@ -151,8 +158,8 @@ struct CubbieStreamRootView: View {
     @ViewBuilder private func destination(for tab: AppTab) -> some View {
         switch tab {
         case .home: HomeView(model: model, path: $homePath)
-        case .movies: MediaCatalogSourceView(title: "Movies", kind: .movie, model: model, iptv: iptv)
-        case .shows: MediaCatalogSourceView(title: "TV Shows", kind: .series, model: model, iptv: iptv)
+        case .movies: UnifiedMediaCatalogView(title: "Movies", kind: .movie, runtime: model.unifiedLibrary)
+        case .shows: UnifiedMediaCatalogView(title: "TV Shows", kind: .series, runtime: model.unifiedLibrary)
         case .live: LiveTVView(service: iptv)
         case .discover: DiscoverView(model: model, path: $discoverPath)
         case .settings: SettingsView(model: model, iptv: iptv)
@@ -196,7 +203,7 @@ struct HomeView: View {
         ZStack(alignment: .top) {
             SiloColor.background.ignoresSafeArea()
             Group {
-                if !sections.isEmpty {
+                if !sections.isEmpty || !model.unifiedLibrary.providers.isEmpty {
                     feed(sections)
                 } else if service.isLoading {
                     ScrollView { SiloPosterRowsSkeleton().padding(.top, Self.runway) }
@@ -243,6 +250,7 @@ struct HomeView: View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: HomeFeedMetrics.sectionSpacing) {
                 Color.clear.frame(height: Self.runway - HomeFeedMetrics.sectionSpacing)
+                UnifiedHomeShelf(runtime: model.unifiedLibrary) { model.selectedTab = .movies }
                 ForEach(sections) { section in
                     SiloFeedRow(
                         title: section.title, icon: section.icon, items: section.items,

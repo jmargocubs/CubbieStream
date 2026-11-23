@@ -20,8 +20,9 @@ enum UnifiedProviderMapping {
         default: return nil
         }
         let providerItemID = item.id
+        let parentID = item.seriesID
         let episode = kind == .episode
-            ? UnifiedEpisodeIdentity(parentSeriesID: item.seriesID, seasonNumber: item.seasonNumber,
+            ? UnifiedEpisodeIdentity(parentSeriesID: parentID, seasonNumber: item.seasonNumber,
                                      episodeNumber: item.episodeNumber)
             : nil
         if kind == .episode && episode == nil { return nil }

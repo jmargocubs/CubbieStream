@@ -18,10 +18,12 @@ final class AppViewModel {
     /// Reported after any successful sign-in (used to link the active profile).
     @ObservationIgnored var onAuthenticated: ((SavedConnection, MediaServerUser) -> Void)?
     @ObservationIgnored let connectionStore: ConnectionStore?
+    let unifiedLibrary: UnifiedLibraryRuntime
 
     init(connectionStore suppliedStore: ConnectionStore? = nil) {
         let store = suppliedStore ?? (try? ConnectionStore())
         connectionStore = store
+        unifiedLibrary = UnifiedLibraryRuntime(connectionStore: store)
         let provider = store?.activeConnection?.provider ?? .silo
         libraryService = Self.makeService(provider: provider, store: store)
 #if DEBUG
@@ -132,7 +134,7 @@ enum AppTab: String, CaseIterable, Identifiable {
     var icon: String {
         switch self { case .home: "house.fill"; case .movies: "film.fill"; case .shows: "tv.fill"; case .live: "dot.radiowaves.left.and.right"; case .discover: "sparkle.magnifyingglass"; case .settings: "gearshape.fill" }
     }
-    /// Destinations that require a connected media server. Movies and TV Shows can instead
-    /// browse the independent IPTV VOD catalog, so the tabs themselves must remain reachable.
-    var needsMediaServer: Bool { self == .home || self == .discover }
+    /// Home and Movies/TV stay reachable with any/no provider; Discover still requires the media
+    /// server-backed trending availability flow.
+    var needsMediaServer: Bool { self == .discover }
 }

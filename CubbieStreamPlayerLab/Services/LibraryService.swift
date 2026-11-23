@@ -29,7 +29,16 @@ final class LibraryService {
     private static let migrationLog = Logger(subsystem: "com.cubbiestream.app", category: "ConnectionMigration")
     private static let trendingLog = Logger(subsystem: "com.cubbiestream.app", category: "TrendingPerformance")
     private static let segmentLog = Logger(subsystem: "com.cubbiestream.app", category: "MediaSegments")
-    var serverURL = URL(string: "https://jellyfin.jmargocubs.us")!
+    /// Set by the connect screen before `login`. Placeholder until a connection is chosen.
+    var serverURL = URL(string: "https://server.invalid")!
+    /// The saved connection this service is bound to. Nil until a sign-in succeeds.
+    private(set) var connectionID: String?
+    /// Name and existing connection used by the next successful `login`.
+    var pendingConnectionName = ""
+    var reauthenticatingConnectionID: String?
+    /// Called after a successful sign-in has been saved, so profiles can link the account.
+    @ObservationIgnored var onAuthenticated: ((SavedConnection, MediaServerUser) -> Void)?
+    var provider: MediaServerProvider { adapter.provider }
     private(set) var serverInfo: MediaServerInfo?
     private(set) var libraries: [MediaLibrary] = []
     private(set) var movies: [MediaItem] = []
@@ -225,7 +234,8 @@ final class LibraryService {
     init(keychain: any SessionStorage = KeychainStore(), session: URLSession = .shared,
          connectionStore suppliedConnectionStore: ConnectionStore? = nil,
          adapter suppliedAdapter: (any MediaServerAdapter)? = nil,
-         introDB suppliedIntroDB: TheIntroDBClient? = TheIntroDBClient()) {
+         introDB suppliedIntroDB: TheIntroDBClient? = TheIntroDBClient(),
+         restoresActiveSession: Bool = true) {
         self.keychain = keychain
         self.adapter = suppliedAdapter ?? SiloMediaServerAdapter(session: session)
         self.introDB = suppliedIntroDB
@@ -255,8 +265,19 @@ final class LibraryService {
                 Self.migrationLog.error("Connection migration deferred; legacy session retained")
             }
         }
-        let saved = keychain.read(account: "session")
-        let restored = (connectionStore?.activeSiloCredential() ?? saved).flatMap(adapter.restoreSession(from:))
+        // The legacy single-session item only ever held a Silo session.
+        let saved = adapter.provider == .silo ? keychain.read(account: "session") : nil
+        let active = connectionStore?.activeConnection
+        let stored = adapter.provider == .silo
+            ? (connectionStore?.activeSiloCredential() ?? saved)
+            : connectionStore?.activeCredential(for: adapter.provider)
+        let restored = stored.flatMap(adapter.restoreSession(from:)).flatMap { session -> MediaServerSession? in
+            // A credential is only used with the connection it was saved for.
+            guard adapter.provider == .silo || active?.serverURL == session.serverURL.absoluteString else { return nil }
+            return session
+        }
+        guard restoresActiveSession else { return }
+        if let active, active.provider == adapter.provider { connectionID = active.id }
         if let restored {
             serverURL = restored.serverURL; token = restored.credential
             user = MediaServerUser(id: restored.userID, name: restored.userName); isAuthenticated = true
@@ -287,8 +308,14 @@ final class LibraryService {
             let saved = try adapter.storedCredential(for: authenticated)
             if let connectionStore {
                 do {
-                    try connectionStore.saveSiloSession(saved)
+                    let connection = try connectionStore.saveSession(
+                        saved, provider: adapter.provider, connectionID: reauthenticatingConnectionID,
+                        displayName: pendingConnectionName, serverURL: serverURL.absoluteString,
+                        serverID: nil, userID: authenticated.userID)
+                    connectionID = connection.id
+                    reauthenticatingConnectionID = nil
                     keychain.delete(account: "session")
+                    if let user { onAuthenticated?(connection, user) }
                 } catch {
                     connectionMigrationFailed = true
                     Self.migrationLog.error("Connection persistence deferred; saving legacy session")
@@ -307,7 +334,9 @@ final class LibraryService {
         segmentTasks.removeAll(); segmentCache.removeAll()
         pendingSessionRestore = false
         keychain.delete(account: "session")
-        connectionStore?.clearSiloCredential()
+        if let id = connectionID ?? connectionStore?.activeConnectionID {
+            connectionStore?.clearCredential(id: id)
+        }
         movieQueryGeneration += 1; showQueryGeneration += 1; discoveryGeneration += 1
         isLoading = false; isLoadingMoreMovies = false; isLoadingMoreShows = false
         token = nil; user = nil; isAuthenticated = false; serverInfo = nil; libraries = []; movies = []; shows = []
@@ -652,7 +681,7 @@ final class LibraryService {
                 case .unauthorized:
                     group.cancelAll()
                     logout()
-                    errorMessage = "Your Silo session expired. Sign in again."
+                    errorMessage = "Your \(adapter.provider.displayName) session expired. Sign in again."
                 }
                 guard generation == sessionGeneration else { break }
                 if nextRequest < requests.count {

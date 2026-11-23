@@ -2,6 +2,24 @@ import Foundation
 
 enum MediaServerProvider: String, Codable, CaseIterable {
     case silo, jellyfin, emby, plex
+
+    var displayName: String {
+        switch self {
+        case .silo: "Silo"
+        case .jellyfin: "Jellyfin"
+        case .emby: "Emby"
+        case .plex: "Plex"
+        }
+    }
+
+    /// Only providers with a real, implemented adapter can be connected. The others are shown
+    /// as planned and never present a sign-in form.
+    var isAvailable: Bool {
+        switch self {
+        case .silo, .jellyfin: true
+        case .emby, .plex: false
+        }
+    }
 }
 
 struct SavedConnection: Codable, Equatable, Identifiable {
@@ -180,6 +198,53 @@ final class ConnectionStore {
     func activeSiloCredential() -> String? {
         guard activeSiloSession() != nil, let activeConnectionID else { return nil }
         return credential(for: activeConnectionID)
+    }
+
+    /// Saves a signed-in session for any provider and makes that connection active.
+    /// `connectionID == nil` adds a connection unless the same provider, server and user is
+    /// already saved, so several servers (including several of one type) can coexist.
+    @discardableResult
+    func saveSession(_ value: String, provider: MediaServerProvider, connectionID: String?,
+                     displayName: String, serverURL: String, serverID: String?,
+                     userID: String) throws -> SavedConnection {
+        let matching = connections.first {
+            $0.provider == provider && $0.serverURL == serverURL && $0.userID == userID
+        }
+        let id = connectionID ?? matching?.id ?? UUID().uuidString.lowercased()
+        let existing = connections.first { $0.id == id }
+        if let existing, existing.provider != provider { throw ConnectionStoreError.invalidConnection }
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = trimmed.isEmpty ? (existing?.displayName ?? provider.displayName) : trimmed
+        let connection = SavedConnection(id: id, provider: provider, displayName: name,
+                                         serverURL: serverURL, serverID: serverID ?? existing?.serverID,
+                                         userID: userID, lastUsedAt: now())
+        try Self.validate(connection)
+        try writeCredential(value, id: id)
+        var updated = connections.filter { $0.id != id }
+        updated.append(connection)
+        try commit(updated, activeID: id)
+        return connection
+    }
+
+    /// The active connection's stored credential, only when it belongs to `provider`.
+    func activeCredential(for provider: MediaServerProvider) -> String? {
+        guard let activeConnection, activeConnection.provider == provider else { return nil }
+        return credential(for: activeConnection.id)
+    }
+
+    /// Signs one connection out but keeps it in the list so it can be signed in again.
+    func clearCredential(id: String) {
+        credentials.delete(account: Self.credentialAccount(id))
+    }
+
+    func hasCredential(id: String) -> Bool { credential(for: id) != nil }
+
+    func rename(id: String, to name: String) throws {
+        guard var connection = connections.first(where: { $0.id == id }) else { throw ConnectionStoreError.connectionNotFound }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw ConnectionStoreError.invalidConnection }
+        connection.displayName = trimmed
+        try update(connection)
     }
 
     private func saveSiloSession(_ value: String, decoded session: SiloSessionCredential) throws {

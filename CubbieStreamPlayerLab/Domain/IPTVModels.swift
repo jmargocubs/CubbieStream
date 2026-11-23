@@ -214,7 +214,7 @@ enum IPTVError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidSource: "The IPTV source could not be read."
-        case .sourceTooLarge: "The IPTV source exceeds CubbieStream's safe import limit."
+        case .sourceTooLarge: "The IPTV source exceeds Kyro X's safe import limit."
         case .noChannels: "No playable channels were found."
         case .requestFailed(let status): "The IPTV provider returned HTTP \(status)."
         case .invalidCredentials: "The IPTV provider rejected these credentials."

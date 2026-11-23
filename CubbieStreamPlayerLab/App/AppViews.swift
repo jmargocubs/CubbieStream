@@ -7,7 +7,9 @@ import OSLog
 private let movieAutoplayLog = Logger(subsystem: "com.cubbiestream.app", category: "MovieAutoplay")
 
 struct CubbieStreamRootView: View {
-    @State private var model = AppViewModel()
+    @Bindable var model: AppViewModel
+    /// The first-run "add a media source" prompt is offered once, never forced.
+    @AppStorage("kyrox.onboarding.sourcePrompted") private var sourcePrompted = false
     @State private var playback = PlaybackCoordinator()
     @State private var iptv = IPTVService()
     @State private var miniPlayerCenter: CGPoint?
@@ -29,11 +31,12 @@ struct CubbieStreamRootView: View {
 
     var body: some View {
         Group {
-        if model.libraryService.isAuthenticated {
         TabView(selection: $model.selectedTab) {
             ForEach(AppTab.allCases) { tab in
                 Group {
-                    if tab == .home {
+                    if tab.needsMediaServer && !model.libraryService.isAuthenticated {
+                        NavigationStack { SourceRequiredView(model: model, tab: tab) }
+                    } else if tab == .home {
                         NavigationStack(path: $homePath) {
                             HomeView(model: model, path: $homePath)
                                 .navigationTitle(tab.rawValue).toolbarTitleDisplayMode(.large)
@@ -78,9 +81,12 @@ struct CubbieStreamRootView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
-        } else {
-            ConnectionView(model: model)
         }
+        .sheet(isPresented: $model.isPresentingSourcePicker) { ProviderSelectionView(model: model) }
+        .onChange(of: model.serviceGeneration) { _, _ in
+            playback.close()
+            homePath = []
+            discoverPath = []
         }
         .environment(playback)
         .fullScreenCover(isPresented: Binding(
@@ -113,6 +119,10 @@ struct CubbieStreamRootView: View {
         .task {
             await model.libraryService.restoreSavedSessionIfNeeded()
             startupFinished = true
+            if !model.hasConnections && !sourcePrompted {
+                sourcePrompted = true
+                model.isPresentingSourcePicker = true
+            }
         }
         .overlay {
             if showsStartup {
@@ -226,11 +236,7 @@ struct HomeView: View {
     /// Floating brand and navigation controls sit over the featured artwork without a toolbar fill.
     private var homeToolbar: some View {
         HStack(spacing: 12) {
-            Text("KYRO")
-                .font(.system(.title2, design: .rounded, weight: .bold))
-                .tracking(4)
-                .foregroundStyle(KyroTheme.accent)
-                .accessibilityLabel("Kyro")
+            KyroWordmark(height: 30)
             Spacer()
             Button { model.selectedTab = .settings } label: {
                 Image(systemName: "gearshape")
@@ -679,11 +685,14 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 LibraryHeading(title: "Settings", count: nil)
+                ProfileSettingsSection()
+                MediaSourcesSettingsSection(model: model)
                 appearanceSection
+                if model.libraryService.isAuthenticated {
             VStack(alignment: .leading, spacing: 14) {
-                    Label("CONNECTED TO SILO", systemImage: "checkmark.circle.fill")
+                    Label("CONNECTED TO \(model.libraryService.provider.displayName.uppercased())", systemImage: "checkmark.circle.fill")
                         .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
-                    Text(model.libraryService.serverInfo?.serverName ?? "Silo").font(.title2.bold())
+                    Text(model.activeConnection?.displayName ?? model.libraryService.serverInfo?.serverName ?? model.libraryService.provider.displayName).font(.title2.bold())
                     Text(model.libraryService.serverURL.absoluteString)
                         .font(.caption).foregroundStyle(.white.opacity(0.6)).textSelection(.enabled)
                     HStack(spacing: 18) {
@@ -699,6 +708,7 @@ struct SettingsView: View {
                 }
                 .padding(20).frame(maxWidth: .infinity, alignment: .leading)
                 .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+                }
                 VStack(alignment: .leading, spacing: 10) {
                     Label("PLAYBACK", systemImage: "play.rectangle.fill")
                         .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
@@ -731,10 +741,12 @@ struct SettingsView: View {
                 if let error = model.libraryService.errorMessage {
                     Text(error).font(.subheadline).foregroundStyle(.red)
                 }
-                Button(role: .destructive) { playback.close(); model.libraryService.logout() } label: {
-                    Label("Log out", systemImage: "rectangle.portrait.and.arrow.right")
-                        .frame(maxWidth: .infinity)
-                }.buttonStyle(.bordered)
+                if model.libraryService.isAuthenticated, let active = model.activeConnection {
+                    Button(role: .destructive) { playback.close(); model.signOut(active) } label: {
+                        Label("Sign Out of \(active.displayName)", systemImage: "rectangle.portrait.and.arrow.right")
+                            .frame(maxWidth: .infinity)
+                    }.buttonStyle(.bordered)
+                }
             }.padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 30)
         }
         .background(AppPalette.background)
@@ -774,7 +786,7 @@ extension SettingsView {
             Label("APPEARANCE", systemImage: "paintpalette.fill")
                 .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
             Text("App Theme").font(.headline).foregroundStyle(KyroTheme.textPrimary)
-            Text("Choose Kyro’s color identity. Your selection stays on this device.")
+            Text("Choose Kyro X’s color identity. Your selection stays on this device.")
                 .font(.subheadline).foregroundStyle(KyroTheme.textSecondary)
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                 ForEach(KyroThemeID.allCases) { theme in
@@ -834,10 +846,10 @@ extension SettingsView {
             .disabled(simkl.availability != .available)
             .tint(KyroTheme.highlight)
             if simkl.availability == .requiresAppRegistration {
-                Text("Unavailable in this build. Simkl requires a registered app for sign-in and for its lists, and Kyro has not been registered yet.")
+                Text("Unavailable in this build. Simkl requires a registered app for sign-in and for its lists, and Kyro X has not been registered yet.")
                     .font(.caption).foregroundStyle(.white.opacity(0.6))
             }
-            Text("Kyro does not sync your viewing history or send your library to Simkl.")
+            Text("Kyro X does not sync your viewing history or send your library to Simkl.")
                 .font(.caption).foregroundStyle(.white.opacity(0.6))
         }
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
@@ -874,6 +886,10 @@ extension SettingsView {
         VStack(alignment: .leading, spacing: 10) {
             Label("ABOUT", systemImage: "info.circle")
                 .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
+            Text("Kyro X \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))")
+                .font(.headline)
+            Text("An independent media player. Silo, Jellyfin and IPTV are optional sources.")
+                .font(.subheadline).foregroundStyle(.white.opacity(0.65))
             Text("Trending titles")
                 .font(.headline)
             Text("This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.")
@@ -884,57 +900,6 @@ extension SettingsView {
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
         .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
         .accessibilityElement(children: .combine)
-    }
-}
-
-struct ConnectionView: View {
-    let model: AppViewModel
-    @State private var username = ""
-    @State private var password = ""
-    @State private var server = "https://jellyfin.jmargocubs.us"
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
-                VStack(alignment: .leading, spacing: 12) {
-                    KyroWordmark()
-                    Text("Your Silo library, ready to watch.")
-                        .font(.title3).foregroundStyle(.white.opacity(0.7))
-                }.padding(.top, 64)
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("CONNECT TO SILO").font(KyroTheme.TypeScale.eyebrow).tracking(2).foregroundStyle(KyroTheme.highlight)
-                    TextField("Jellyfin server URL", text: $server)
-                        .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .padding(14).background(AppPalette.background, in: RoundedRectangle(cornerRadius: 12))
-                    TextField("Username", text: $username)
-                        .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .padding(14).background(AppPalette.background, in: RoundedRectangle(cornerRadius: 12))
-                    SecureField("Password", text: $password)
-                        .textContentType(.password)
-                        .padding(14).background(AppPalette.background, in: RoundedRectangle(cornerRadius: 12))
-                    Button {
-                        if let url = URL(string: server) { model.libraryService.serverURL = url }
-                        Task { await model.libraryService.login(username: username, password: password) }
-                    } label: {
-                        HStack {
-                            Spacer()
-                            if model.libraryService.isLoading { ProgressView().tint(KyroTheme.textPrimary) }
-                            Text(model.libraryService.isLoading ? "Connecting…" : "Sign in")
-                            Spacer()
-                        }
-                        .font(.headline).foregroundStyle(KyroTheme.textPrimary)
-                        .padding(16).background(AppPalette.accent, in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    .disabled(username.isEmpty || password.isEmpty || model.libraryService.isLoading)
-                    .opacity(username.isEmpty || password.isEmpty ? 0.5 : 1)
-                    if let error = model.libraryService.errorMessage {
-                        Text(error).font(.subheadline).foregroundStyle(.red)
-                    }
-                }
-                .padding(20).background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
-            }.padding(.horizontal, 22).padding(.bottom, 32)
-        }
-        .background(AppPalette.background)
-        .onAppear { server = model.libraryService.serverURL.absoluteString }
     }
 }
 
@@ -2568,7 +2533,7 @@ struct PlaybackSettingsPanel: View {
             infoRow("Video Codec", model.source.videoCodec.uppercased())
             infoRow("Audio Codec", model.source.audioCodec.uppercased())
             infoRow("Resolution", model.source.resolution)
-            infoRow("Stream Route", model.source.httpHeaders.isEmpty ? "Direct File Route" : "Authenticated Silo Route")
+            infoRow("Stream Route", model.source.httpHeaders.isEmpty ? "Direct File Route" : "Authenticated Server Route")
         }
     }
 

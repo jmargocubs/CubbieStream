@@ -19,19 +19,78 @@ enum JellyfinAPIError: LocalizedError {
     }
 }
 
+/// How a client identifies itself to a MediaBrowser-protocol server (Jellyfin, later Emby).
+/// Jellyfin ties sessions and tokens to `deviceID`, so it must stay stable per installation.
+struct MediaBrowserClientIdentity: Equatable, Sendable {
+    let client: String
+    let device: String
+    let deviceID: String
+    let version: String
+
+    /// `MediaBrowser Client="…", Device="…", DeviceId="…", Version="…"[, Token="…"]`, the
+    /// format Jellyfin documents for the `Authorization` header.
+    func authorization(token: String?) -> String {
+        func quoted(_ value: String) -> String {
+            value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        }
+        var value = "MediaBrowser Client=\"\(quoted(client))\", Device=\"\(quoted(device))\", "
+            + "DeviceId=\"\(quoted(deviceID))\", Version=\"\(quoted(version))\""
+        if let token { value += ", Token=\"\(quoted(token))\"" }
+        return value
+    }
+}
+
+/// One client for MediaBrowser-protocol servers. With `clientIdentity == nil` it keeps the
+/// established Silo wire format (`X-Emby-Authorization: MediaBrowser Token=…`). With an identity
+/// it speaks genuine Jellyfin (`Authorization: MediaBrowser Client=…, DeviceId=…, Token=…`).
 struct JellyfinAPIClient {
     var serverURL: URL
     var accessToken: String?
+    var clientIdentity: MediaBrowserClientIdentity?
     private let session: URLSession
 
-    init(serverURL: URL, accessToken: String? = nil, session: URLSession = .shared) {
+    init(serverURL: URL, accessToken: String? = nil, clientIdentity: MediaBrowserClientIdentity? = nil,
+         session: URLSession = .shared) {
         self.serverURL = serverURL
         self.accessToken = accessToken
+        self.clientIdentity = clientIdentity
         self.session = session
+    }
+
+    /// The authorization header for this client, if any. Silo keeps its legacy header name.
+    var authorizationHeader: (name: String, value: String)? {
+        if let clientIdentity {
+            return ("Authorization", clientIdentity.authorization(token: accessToken))
+        }
+        return accessToken.map { ("X-Emby-Authorization", "MediaBrowser Token=\($0)") }
+    }
+
+    /// Resolves a server-relative path without dropping a reverse-proxy subpath. For a server
+    /// at `https://host/jellyfin`, `Users/1/Views` and `/videos/1/master.m3u8` both stay under
+    /// `/jellyfin`. Absolute URLs are returned unchanged (callers check their origin).
+    func resolve(_ path: String) -> URL? {
+        if let absolute = URL(string: path), absolute.scheme != nil { return absolute }
+        let basePath = serverURL.path.hasSuffix("/") ? String(serverURL.path.dropLast()) : serverURL.path
+        var directory = URLComponents(url: serverURL, resolvingAgainstBaseURL: false)
+        directory?.path = basePath + "/"
+        directory?.query = nil
+        guard let base = directory?.url else { return nil }
+        if path.hasPrefix("/") {
+            if !basePath.isEmpty, path == basePath || path.hasPrefix(basePath + "/") {
+                return URL(string: path, relativeTo: base)?.absoluteURL
+            }
+            return URL(string: String(path.dropFirst()), relativeTo: base)?.absoluteURL
+        }
+        return URL(string: path, relativeTo: base)?.absoluteURL
     }
 
     func serverInfo() async throws -> JellyfinServerInfo {
         try await request(path: "System/Info")
+    }
+
+    /// Unauthenticated reachability and identity probe used by "Test connection".
+    func publicServerInfo() async throws -> JellyfinServerInfo {
+        try await request(path: "System/Info/Public", timeoutInterval: 10)
     }
 
     func authenticate(username: String, password: String) async throws -> JellyfinAuthResponse {
@@ -204,8 +263,8 @@ struct JellyfinAPIClient {
         var request = URLRequest(url: url)
         request.cachePolicy = .returnCacheDataElseLoad
         request.timeoutInterval = 20
-        request.setValue("CubbieStream/1.0", forHTTPHeaderField: "X-Application")
-        if let accessToken { request.setValue("MediaBrowser Token=\(accessToken)", forHTTPHeaderField: "X-Emby-Authorization") }
+        request.setValue("KyroX/1.0", forHTTPHeaderField: "X-Application")
+        if let header = authorizationHeader { request.setValue(header.value, forHTTPHeaderField: header.name) }
 #if DEBUG || ARTWORK_DIAGNOSTICS
         let startedAt = ProcessInfo.processInfo.systemUptime
         let metrics = ArtworkFetchMetrics()
@@ -287,23 +346,28 @@ struct JellyfinAPIClient {
     }
 
     // PlaybackInfo supplies the route and session parameters. Never guess a stream path.
-    func resolvedPlaybackURL(_ path: String) throws -> URL {
-        guard let url = URL(string: path, relativeTo: serverURL)?.absoluteURL,
+    /// `keepsCredentialQuery` keeps a server-issued `api_key` in an HLS URL. Variant playlists and
+    /// segments are fetched relative to it, and a header-only credential may not reach them.
+    func resolvedPlaybackURL(_ path: String, keepsCredentialQuery: Bool = false) throws -> URL {
+        guard let url = resolve(path),
               url.scheme == serverURL.scheme, url.host == serverURL.host,
               url.port == serverURL.port,
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        else { throw JellyfinAPIError.invalidPlayback("Silo returned an invalid or cross-server playback URL.") }
+        else { throw JellyfinAPIError.invalidPlayback("The server returned an invalid or cross-server playback URL.") }
         // Silo's DirectStreamUrl includes api_key. Aether receives it in a header instead.
-        components.queryItems = (components.queryItems ?? []).filter {
-            !["api_key", "apikey", "access_token"].contains($0.name.lowercased())
+        if !keepsCredentialQuery {
+            components.queryItems = (components.queryItems ?? []).filter {
+                !["api_key", "apikey", "access_token"].contains($0.name.lowercased())
+            }
+            if components.queryItems?.isEmpty == true { components.queryItems = nil }
         }
         guard let resolved = components.url else { throw JellyfinAPIError.invalidPlayback("The server returned an invalid playback URL.") }
         return resolved
     }
 
     var playbackHeaders: [String: String] {
-        guard let accessToken else { return [:] }
-        return ["X-Emby-Authorization": "MediaBrowser Token=\(accessToken)"]
+        guard accessToken != nil, let header = authorizationHeader else { return [:] }
+        return [header.name: header.value]
     }
 
     func imageURL(itemID: String, tag: String?) -> URL? {
@@ -366,12 +430,12 @@ struct JellyfinAPIClient {
     }
 
     private func makeRequest(path: String, method: String, timeoutInterval: TimeInterval? = nil) throws -> URLRequest {
-        guard let url = URL(string: path, relativeTo: serverURL)?.absoluteURL else { throw JellyfinAPIError.invalidServerURL }
+        guard let url = resolve(path) else { throw JellyfinAPIError.invalidServerURL }
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = timeoutInterval ?? 20
-        request.setValue("CubbieStream/1.0", forHTTPHeaderField: "X-Application")
-        if let accessToken { request.setValue("MediaBrowser Token=\(accessToken)", forHTTPHeaderField: "X-Emby-Authorization") }
+        request.setValue("KyroX/1.0", forHTTPHeaderField: "X-Application")
+        if let header = authorizationHeader { request.setValue(header.value, forHTTPHeaderField: header.name) }
         return request
     }
 }

@@ -75,11 +75,14 @@ struct JellyfinServerInfo: Codable, Equatable {
     let serverName: String?
     let version: String?
     let id: String?
+    /// "Jellyfin Server" on Jellyfin, "Emby Server" on Emby; absent on some compatible servers.
+    var productName: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case serverName = "ServerName"
         case version = "Version"
         case id = "Id"
+        case productName = "ProductName"
     }
 }
 

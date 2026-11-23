@@ -171,7 +171,7 @@ struct TrendingDetailView: View {
             case .ambiguous:
                 Label("Can't confirm a match", systemImage: "questionmark.circle")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(KyroTheme.textSecondary)
-                Text("More than one item in your library has this title's ID, so Kyro won't guess which to play.")
+                Text("More than one item in your library has this title's ID, so Kyro X won’t guess which to play.")
                     .font(.caption).foregroundStyle(KyroTheme.textSecondary)
             case .failed:
                 Label("Couldn't check your library", systemImage: "exclamationmark.triangle")
@@ -374,10 +374,10 @@ struct RelatedTitlesSection: View {
 
     private func availabilityText(for candidate: TrendingTitle) -> String {
         switch availability[candidate.id] ?? .pending {
-        case .available: "Available on Silo"
-        case .unavailable: "Not on Silo · Browse"
+        case .available: "In your library"
+        case .unavailable: "Not in your library · Browse"
         case .ambiguous: "Multiple library matches · Browse"
-        case .pending: "Checking Silo availability"
+        case .pending: "Checking your library"
         case .failed: "Availability unknown · Browse"
         }
     }

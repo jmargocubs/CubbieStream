@@ -1,12 +1,35 @@
 import Foundation
 
-/// Preserves the existing Silo wire format and Jellyfin-compatible routes.
+/// Which MediaBrowser-protocol server an adapter talks to. `.silo` keeps the established Silo
+/// wire format unchanged; `.jellyfin` uses genuine Jellyfin client authorization and stream rules.
+enum MediaBrowserFlavor: Equatable, Sendable {
+    case silo
+    case jellyfin(MediaBrowserClientIdentity)
+}
+
+/// One adapter for MediaBrowser-protocol servers. The name is historical: with the default
+/// `.silo` flavor it preserves the existing Silo wire format and Jellyfin-compatible routes;
+/// `MediaServerAdapterFactory` builds the `.jellyfin` flavor for standalone Jellyfin servers.
 struct SiloMediaServerAdapter: MediaServerAdapter {
     let httpSession: URLSession
+    let flavor: MediaBrowserFlavor
 
-    init(session: URLSession = .shared) { httpSession = session }
+    init(session: URLSession = .shared, flavor: MediaBrowserFlavor = .silo) {
+        httpSession = session
+        self.flavor = flavor
+    }
 
-    var provider: MediaServerProvider { .silo }
+    var provider: MediaServerProvider {
+        switch flavor {
+        case .silo: .silo
+        case .jellyfin: .jellyfin
+        }
+    }
+
+    private var clientIdentity: MediaBrowserClientIdentity? {
+        if case .jellyfin(let identity) = flavor { return identity }
+        return nil
+    }
     var operations: Set<MediaServerOperation> {
         [.passwordAuthentication, .savedSession, .libraries, .pagination, .metadata,
          .artwork, .playbackSources, .playbackProgressReporting, .favorites,
@@ -14,7 +37,8 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
     }
 
     func authenticate(serverURL: URL, username: String, password: String) async throws -> MediaServerSession {
-        let response = try await JellyfinAPIClient(serverURL: serverURL, session: httpSession)
+        let response = try await JellyfinAPIClient(serverURL: serverURL, clientIdentity: clientIdentity,
+                                                   session: httpSession)
             .authenticate(username: username, password: password)
         return MediaServerSession(serverURL: serverURL, userID: response.user.id,
                                   userName: response.user.name, credential: response.accessToken)
@@ -147,8 +171,14 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
 
     func playbackSource(session: MediaServerSession, itemID: String) async throws -> PlaybackSource {
         let client = client(for: session)
-        return try SiloPlaybackSourceSelector.select(from: await client.playbackInfo(itemID: itemID, userID: session.userID),
-                                                      client: client, itemID: itemID)
+        let info = try await client.playbackInfo(itemID: itemID, userID: session.userID)
+        switch flavor {
+        case .silo:
+            return try SiloPlaybackSourceSelector.select(from: info, client: client, itemID: itemID)
+        case .jellyfin(let identity):
+            return try JellyfinPlaybackSourceSelector.select(from: info, client: client, itemID: itemID,
+                                                             deviceID: identity.deviceID)
+        }
     }
 
     func mediaSegments(session: MediaServerSession, itemID: String) async throws -> [MediaSegment] {
@@ -159,7 +189,8 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
     }
 
     private func client(for session: MediaServerSession) -> JellyfinAPIClient {
-        JellyfinAPIClient(serverURL: session.serverURL, accessToken: session.credential, session: httpSession)
+        JellyfinAPIClient(serverURL: session.serverURL, accessToken: session.credential,
+                          clientIdentity: clientIdentity, session: httpSession)
     }
 
     private func map(_ page: JellyfinItemsPage, client: JellyfinAPIClient) -> MediaServerPage {
@@ -244,9 +275,9 @@ enum SiloPlaybackSourceSelector {
         throw JellyfinAPIError.invalidPlayback("Silo offered no supported playback URL\(reason). Try another media version or check server transcoding availability.")
     }
 
-    private static func make(_ source: JellyfinMediaSource, path: String, mode: PlaybackMode,
-                             client: JellyfinAPIClient, itemID: String?,
-                             playSessionID: String?) throws -> PlaybackSource {
+    static func make(_ source: JellyfinMediaSource, path: String, mode: PlaybackMode,
+                     client: JellyfinAPIClient, itemID: String?,
+                     playSessionID: String?, keepsCredentialQuery: Bool = false) throws -> PlaybackSource {
         let video = source.mediaStreams?.first { $0.type.caseInsensitiveCompare("Video") == .orderedSame }
         let audio = source.mediaStreams?.first { $0.type.caseInsensitiveCompare("Audio") == .orderedSame }
         let resolution = (video?.width).flatMap { width in video?.height.map { "\(width)×\($0)" } } ?? "—"
@@ -261,7 +292,8 @@ enum SiloPlaybackSourceSelector {
             SiloPlaybackReporter(client: client, itemID: $0, mediaSourceID: source.id,
                                  playSessionID: sessionID, mode: mode)
         }
-        return PlaybackSource(url: try client.resolvedPlaybackURL(path), httpHeaders: client.playbackHeaders, mode: mode,
+        return PlaybackSource(url: try client.resolvedPlaybackURL(path, keepsCredentialQuery: keepsCredentialQuery),
+                              httpHeaders: client.playbackHeaders, mode: mode,
                               container: deliveredContainer,
                               videoCodec: video?.codec ?? "—", audioCodec: audio?.codec ?? "—", resolution: resolution,
                               reporting: reporter)
@@ -287,7 +319,48 @@ private struct SiloPlaybackReporter: PlaybackReportTransport {
     }
 }
 
-private extension JellyfinMediaSource {
+/// Stream selection for a standalone Jellyfin server. The request advertises AetherEngine's broad
+/// direct-play profile (MKV, HEVC, AV1, DTS, TrueHD…), so most files play untouched; Jellyfin only
+/// transcodes what Aether cannot open. Kyro Labs Build 117 advertised MP4/H.264 only, which forced
+/// most libraries into server transcodes.
+enum JellyfinPlaybackSourceSelector {
+    static func select(from info: JellyfinPlaybackInfo, client: JellyfinAPIClient,
+                       itemID: String, deviceID: String) throws -> PlaybackSource {
+        let sessionID = info.playSessionID
+        if let source = info.mediaSources.first(where: { $0.supportsDirectPlay && $0.isAetherCompatible }) {
+            let path = source.directStreamUrl.flatMap { $0.isEmpty ? nil : $0 }
+                ?? staticStreamPath(itemID: itemID, mediaSourceID: source.id,
+                                    playSessionID: sessionID, deviceID: deviceID)
+            return try SiloPlaybackSourceSelector.make(source, path: path, mode: .directPlay, client: client,
+                                                       itemID: itemID, playSessionID: sessionID)
+        }
+        if let source = info.mediaSources.first(where: { $0.supportsDirectStream && $0.directStreamUrl?.isEmpty == false }) {
+            return try SiloPlaybackSourceSelector.make(source, path: source.directStreamUrl!, mode: .directStream,
+                                                       client: client, itemID: itemID, playSessionID: sessionID)
+        }
+        if let source = info.mediaSources.first(where: { $0.supportsTranscoding && $0.transcodingUrl?.isEmpty == false }) {
+            return try SiloPlaybackSourceSelector.make(source, path: source.transcodingUrl!, mode: .transcoding,
+                                                       client: client, itemID: itemID, playSessionID: sessionID,
+                                                       keepsCredentialQuery: true)
+        }
+        let reason = info.errorCode.map { " (\($0))" } ?? ""
+        throw JellyfinAPIError.invalidPlayback("Jellyfin offered no playable stream\(reason). Check that this account may play or transcode this title.")
+    }
+
+    /// Jellyfin's static stream route. Credentials travel in the Authorization header, never here.
+    static func staticStreamPath(itemID: String, mediaSourceID: String, playSessionID: String?,
+                                 deviceID: String) -> String {
+        var components = URLComponents()
+        components.path = "Videos/\(itemID)/stream"
+        components.queryItems = [URLQueryItem(name: "Static", value: "true"),
+                                 URLQueryItem(name: "MediaSourceId", value: mediaSourceID),
+                                 URLQueryItem(name: "DeviceId", value: deviceID)]
+            + (playSessionID.map { [URLQueryItem(name: "PlaySessionId", value: $0)] } ?? [])
+        return components.string ?? "Videos/\(itemID)/stream?Static=true"
+    }
+}
+
+extension JellyfinMediaSource {
     var isAetherCompatible: Bool {
         guard let container else { return true }
         return ["mkv", "mp4", "m4v", "mov", "webm", "avi", "ts", "mpegts", "asf", "wmv", "flv", "ogg", "ogv"].contains(container.lowercased())

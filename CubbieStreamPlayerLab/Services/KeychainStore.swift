@@ -8,7 +8,7 @@ protocol SessionStorage {
 }
 
 struct KeychainStore: SessionStorage {
-    private let service = "com.cubbiestream.playerlab"
+    private let service = "com.cubbiestream.kyrox"
     func save(_ value: String, account: String) throws {
         let data = Data(value.utf8)
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]

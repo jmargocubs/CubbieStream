@@ -1,13 +1,29 @@
 import Foundation
 import Observation
 
+/// App-level state for the main shell. One `LibraryService` serves the active saved connection;
+/// switching connections builds a fresh service with that provider's adapter, so caches,
+/// artwork scopes and playback state never mix between servers. No connection is required:
+/// without one, server tabs show a "connect a source" prompt and Live TV still works.
 @MainActor
 @Observable
 final class AppViewModel {
     var selectedTab: AppTab = .home
-    var libraryService = LibraryService()
+    private(set) var libraryService: LibraryService
+    private(set) var connections: [SavedConnection] = []
+    private(set) var activeConnectionID: String?
+    /// Changes whenever `libraryService` is replaced; the shell resets navigation on change.
+    private(set) var serviceGeneration = 0
+    var isPresentingSourcePicker = false
+    /// Reported after any successful sign-in (used to link the active profile).
+    @ObservationIgnored var onAuthenticated: ((SavedConnection, MediaServerUser) -> Void)?
+    @ObservationIgnored let connectionStore: ConnectionStore?
 
-    init() {
+    init(connectionStore suppliedStore: ConnectionStore? = nil) {
+        let store = suppliedStore ?? (try? ConnectionStore())
+        connectionStore = store
+        let provider = store?.activeConnection?.provider ?? .silo
+        libraryService = Self.makeService(provider: provider, store: store)
 #if DEBUG
         if KyroFixtureMode.isEnabled {
             libraryService = LibraryService(adapter: KyroFixtureMediaServerAdapter())
@@ -15,9 +31,99 @@ final class AppViewModel {
             Task { await libraryService.refreshLibraries() }
         }
 #endif
+        wire(libraryService)
+        refreshConnections()
     }
 
+    var activeConnection: SavedConnection? { connections.first { $0.id == activeConnectionID } }
+    var hasConnections: Bool { !connections.isEmpty }
+
     func connect() { Task { await libraryService.refreshLibraries() } }
+
+    func refreshConnections() {
+        connections = (connectionStore?.connections ?? []).sorted { $0.lastUsedAt > $1.lastUsedAt }
+        activeConnectionID = connectionStore?.activeConnectionID
+    }
+
+    func isSignedIn(_ connection: SavedConnection) -> Bool {
+        connectionStore?.hasCredential(id: connection.id) ?? false
+    }
+
+    /// A separate, unauthenticated service used by the connect screen. The current library keeps
+    /// working until sign-in succeeds; only then is the new service adopted.
+    func makeConnectService(provider: MediaServerProvider, reauthenticating connection: SavedConnection? = nil)
+        -> LibraryService? {
+        guard provider.isAvailable, MediaServerAdapterFactory.adapter(for: provider) != nil else { return nil }
+        let service = Self.makeService(provider: provider, store: connectionStore, restoresActive: false)
+        if let connection, let url = URL(string: connection.serverURL) {
+            service.serverURL = url
+            service.pendingConnectionName = connection.displayName
+            service.reauthenticatingConnectionID = connection.id
+        }
+        return service
+    }
+
+    func adopt(_ service: LibraryService) {
+        libraryService = service
+        wire(service)
+        serviceGeneration += 1
+        refreshConnections()
+    }
+
+    func selectConnection(_ id: String) {
+        guard id != activeConnectionID || !libraryService.isAuthenticated,
+              let store = connectionStore, let connection = store.connections.first(where: { $0.id == id }),
+              (try? store.select(id: id)) != nil else { return }
+        let service = Self.makeService(provider: connection.provider, store: store)
+        adopt(service)
+        Task { await service.restoreSavedSessionIfNeeded() }
+    }
+
+    func signOut(_ connection: SavedConnection) {
+        if connection.id == activeConnectionID {
+            libraryService.logout()
+        } else {
+            connectionStore?.clearCredential(id: connection.id)
+        }
+        refreshConnections()
+    }
+
+    func rename(_ connection: SavedConnection, to name: String) {
+        try? connectionStore?.rename(id: connection.id, to: name)
+        refreshConnections()
+    }
+
+    func remove(_ connection: SavedConnection) {
+        let wasActive = connection.id == activeConnectionID
+        if wasActive { libraryService.logout() }
+        try? connectionStore?.delete(id: connection.id)
+        if wasActive {
+            let provider = connectionStore?.activeConnection?.provider ?? .silo
+            let service = Self.makeService(provider: provider, store: connectionStore)
+            adopt(service)
+            Task { await service.restoreSavedSessionIfNeeded() }
+        } else {
+            refreshConnections()
+        }
+    }
+
+    private func wire(_ service: LibraryService) {
+        service.onAuthenticated = { [weak self] connection, user in
+            guard let self else { return }
+            self.refreshConnections()
+            self.onAuthenticated?(connection, user)
+        }
+    }
+
+    private static func makeService(provider: MediaServerProvider, store: ConnectionStore?,
+                                    restoresActive: Bool = true) -> LibraryService {
+        let adapter = MediaServerAdapterFactory.adapter(for: provider) ?? SiloMediaServerAdapter()
+        if restoresActive {
+            return LibraryService(connectionStore: store, adapter: adapter)
+        }
+        // A connect-screen service must not restore the currently active session.
+        return LibraryService(connectionStore: store, adapter: adapter, restoresActiveSession: false)
+    }
 }
 
 enum AppTab: String, CaseIterable, Identifiable {
@@ -26,4 +132,6 @@ enum AppTab: String, CaseIterable, Identifiable {
     var icon: String {
         switch self { case .home: "house.fill"; case .movies: "film.fill"; case .shows: "tv.fill"; case .live: "dot.radiowaves.left.and.right"; case .discover: "sparkle.magnifyingglass"; case .settings: "gearshape.fill" }
     }
+    /// Tabs that show a media server's library. Live TV and Settings work without one.
+    var needsMediaServer: Bool { self == .home || self == .movies || self == .shows || self == .discover }
 }

@@ -147,14 +147,18 @@ struct KyroMonogram: View {
     }
 }
 
+/// The approved Kyro X wordmark (`KyroXWordmark` asset, from the Kyro X brand set).
 struct KyroWordmark: View {
-    var showsMonogram = true
+    var height: CGFloat = 52
+    @ScaledMetric(relativeTo: .title2) private var scale: CGFloat = 1
     var body: some View {
-        HStack(spacing: 14) {
-            if showsMonogram { KyroMonogram() }
-            Text("KYRO").font(KyroTheme.TypeScale.wordmark).tracking(5).foregroundStyle(KyroTheme.textPrimary)
-        }
-        .accessibilityElement(children: .ignore).accessibilityLabel("Kyro")
+        Image("KyroXWordmark")
+            .resizable()
+            .scaledToFit()
+            .frame(height: height * min(scale, 1.4))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Kyro X")
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -166,6 +170,6 @@ struct KyroStartupView: View {
             RadialGradient(colors: [KyroTheme.burgundy.opacity(0.16), .clear], center: .init(x: 0.2, y: 0.72), startRadius: 4, endRadius: 300)
             KyroWordmark()
         }
-        .ignoresSafeArea().accessibilityElement(children: .ignore).accessibilityLabel("Kyro. Loading your library")
+        .ignoresSafeArea().accessibilityElement(children: .ignore).accessibilityLabel("Kyro X. Loading")
     }
 }

@@ -390,10 +390,11 @@ enum SportsSleeperMapping {
 
     static func games(_ data: Data, teams: Data, on date: Date) throws -> [SportsFeedGame] {
         let scores = try JSONDecoder().decode([Score].self, from: data)
-        let names = Dictionary(try JSONDecoder().decode([Team].self, from: teams).compactMap {
+        let pairs: [(String, String)] = try JSONDecoder().decode([Team].self, from: teams).compactMap {
             guard let key = $0.team, let name = $0.metadata?.fullName else { return nil }
             return (key, name)
-        }, uniquingKeysWith: { first, _ in first })
+        }
+        let names = Dictionary(pairs, uniquingKeysWith: { first, _ in first })
         return scores.prefix(100).compactMap { score in
             guard let id = score.gameID, let millis = score.startTime,
                   let homeKey = score.metadata?.homeTeam, let awayKey = score.metadata?.awayTeam,

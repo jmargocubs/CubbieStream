@@ -1,10 +1,15 @@
 import SwiftUI
 import UniformTypeIdentifiers
-import OSLog
 
-private let iptvSearchSignposter = OSSignposter(subsystem: "com.cubbiestream.app", category: "IPTVSearch")
+// Live TV screen (Kyro X Build 3, Worker C).
+// Guide-first Live TV: an EPG grid with program detail, a searchable category picker, favorites,
+// debounced channel search, a browse shelf for favorites/recents/categories, and the importing /
+// loading / failed / empty states around them. The grid layout and browsing rules are adapted from the
+// Kyro-original Live TV donor jmargocubs/Kyro @ ae62d49f (see IPTVGuideViews.swift and
+// Domain/IPTVGuide*.swift for provenance). IPTVService stays the only catalog and guide owner, and
+// playback still goes through PlaybackCoordinator.startLive via IPTVChannelDetailView.
 
-private enum IPTVPalette {
+enum IPTVPalette {
     static var background: Color { KyroTheme.background }
     static var surface: Color { KyroTheme.surface }
     static var accent: Color { KyroTheme.accent }
@@ -14,125 +19,326 @@ private enum IPTVPalette {
     static var burgundy: Color { KyroTheme.burgundy }
 }
 
+private enum LiveTVMode: String, CaseIterable, Identifiable {
+    case guide = "Guide"
+    case browse = "Browse"
+    var id: String { rawValue }
+}
+
+/// Where a pushed channel's previous/next list comes from. Resolved lazily so the route stays
+/// small and hashable even for a 40,000-channel guide.
+private struct IPTVChannelRoute: Hashable, Identifiable {
+    enum Source: Hashable { case guide, favorites, recents }
+    let channel: IPTVChannel
+    let source: Source
+    var id: String { channel.id }
+}
+
 struct LiveTVView: View {
     @Bindable var service: IPTVService
-    @State private var query = ""
-    @State private var results: [IPTVChannelSearchResult] = []
-    @State private var resultLimit = 80
-    @State private var searchGeneration = IPTVSearchGenerationGate()
+    @Environment(PlaybackCoordinator.self) private var playback
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var model = IPTVGuideModel()
+    @State private var tracker = IPTVGuideScrollTracker()
+    @State private var mode = LiveTVMode.guide
+    @State private var route: IPTVChannelRoute?
     @State private var showProviders = false
     @State private var showAddProvider = false
+    @State private var showCategories = false
+    @State private var pickerState = IPTVGuideCategoryPickerState()
+    @State private var pickerPosition = IPTVGuideCategoryPickerID.allCategories
+    @State private var frequentCategories: [String] = []
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 28) {
-                header
-                if let progress = service.importProgress {
-                    IPTVSetupProgressView(progress: progress) {
-                        service.dismissImportProgress()
-                    }
-                }
-                if service.providers.isEmpty {
-                    emptyProviderState
-                } else {
-                    searchField
-                    if !query.isEmpty { searchResults }
-                    else {
-                        channelRow(title: "Favorites", icon: "star.fill", channels: service.favorites)
-                        channelRow(title: "Recently Watched", icon: "clock.fill", channels: service.recentlyWatched)
-                        categorySection
-                    }
-                }
-                if let error = service.errorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption).foregroundStyle(.orange)
-                        .padding(.horizontal, 20)
+        VStack(spacing: 0) {
+            header
+            if let progress = service.importProgress {
+                IPTVSetupProgressView(progress: progress, compact: progress.canExplore && contentState == .ready) {
+                    service.dismissImportProgress()
                 }
             }
-            .padding(.bottom, 30)
+            content
         }
         .background(IPTVPalette.background)
-        .scrollIndicators(.hidden)
-        .scrollDismissesKeyboard(.interactively)
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $showProviders) { IPTVProviderManagerView(service: service) }
+        .navigationDestination(item: $route) { route in
+            IPTVChannelDetailView(service: service, channel: route.channel, channelList: list(for: route.source))
+        }
+        .sheet(isPresented: $showProviders) {
+            IPTVProviderManagerView(service: service) { model.forget(providerID: $0) }
+        }
         .sheet(isPresented: $showAddProvider) { AddIPTVProviderView(service: service) }
-        .onChange(of: query) { _, _ in
-            resultLimit = 80
-            searchGeneration.advance()
+        .sheet(isPresented: $showCategories) {
+            IPTVGuideCategoryPicker(categories: model.catalog.categories, frequent: frequentCategories,
+                                    selected: model.category, initialPosition: pickerPosition) { choice in
+                model.category = choice
+                if let providerID = service.selectedProviderID {
+                    pickerState.remember(choice.map(IPTVGuideCategoryPickerID.category) ?? .allCategories,
+                                         providerID: providerID, categories: model.catalog.categoryNames)
+                }
+                mode = .guide
+            }
         }
-        .onChange(of: service.selectedProviderID) { _, _ in
-            results = []
-            resultLimit = 80
-            searchGeneration.advance()
+        .task(id: IPTVGuideModel.catalogKey(for: service)) { await model.rebuildCatalog(service: service) }
+        .task(id: model.rowsKey) { await model.updateRows(service: service) }
+        .onAppear { model.refreshPersonalLists(service: service) }
+        .onChange(of: service.selectedProviderID) { old, _ in
+            // The old provider's catalog is still built here, so its context is saved against it.
+            model.saveContext(providerID: old, leadingTime: tracker.leadingTime)
         }
-        .task(id: "\(service.selectedProviderID?.uuidString ?? "none"):\(query):\(resultLimit)") {
-            let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !value.isEmpty else { results = []; return }
-            let generation = searchGeneration.current
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
-            let computeState = iptvSearchSignposter.beginInterval("Compute")
-            let matches = await service.searchChannels(query: value, limit: resultLimit)
-            iptvSearchSignposter.endInterval("Compute", computeState)
-            guard !Task.isCancelled, searchGeneration.accepts(generation) else { return }
-            let publishState = iptvSearchSignposter.beginInterval("Publish")
-            results = matches
-            iptvSearchSignposter.endInterval("Publish", publishState)
+        .onChange(of: model.trimmedQuery) { _, value in
+            if !value.isEmpty { mode = .guide }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { saveContext() }
+        }
+        .onDisappear { saveContext() }
+    }
+
+    // MARK: State
+
+    private var catalogMatchesProvider: Bool { model.catalog.providerID == service.selectedProviderID }
+
+    private var contentState: IPTVGuideContentState {
+        let channelCount = catalogMatchesProvider ? model.catalog.channels.count : 0
+        let building = model.isBuildingCatalog || (!catalogMatchesProvider && !service.channels.isEmpty)
+        // A pending search shows the grid with its spinner instead of flashing "no channels found".
+        let visible = model.isSearching ? max(1, model.rows.count) : model.rows.count
+        return IPTVGuideContentState.resolve(
+            hasProviders: !service.providers.isEmpty, isLoading: service.isLoading || building,
+            errorMessage: service.errorMessage, channelCount: channelCount, visibleCount: visible)
+    }
+
+    private var selectedProvider: IPTVProvider? {
+        service.providers.first { $0.id == service.selectedProviderID }
+    }
+
+    private var guideStage: IPTVStageState? {
+        guard let progress = service.importProgress, progress.providerID == service.selectedProviderID else { return nil }
+        return progress.guide
+    }
+
+    private var isGuideLoading: Bool { guideStage == .loading }
+
+    private func list(for source: IPTVChannelRoute.Source) -> [IPTVChannel] {
+        switch source {
+        case .guide: model.rows
+        case .favorites: model.favoriteChannels
+        case .recents: model.recentChannels
+        }
+    }
+
+    private func open(_ channel: IPTVChannel, from source: IPTVChannelRoute.Source = .guide) {
+        model.didOpen(channel)
+        saveContext()
+        route = IPTVChannelRoute(channel: channel, source: source)
+    }
+
+    private func saveContext() {
+        model.saveContext(providerID: service.selectedProviderID, leadingTime: tracker.leadingTime)
+    }
+
+    // MARK: Content
+
+    @ViewBuilder private var content: some View {
+        switch contentState {
+        case .setup:
+            ScrollView { emptyProviderState.padding(.top, 8) }.scrollIndicators(.hidden)
+        case .loading:
+            loadingState
+        case .failed(let message):
+            failedState(message)
+        case .noChannels:
+            noChannelsState
+        case .noMatches:
+            VStack(spacing: 0) {
+                controls
+                noMatchesState
+            }
+        case .ready:
+            VStack(spacing: 0) {
+                controls
+                banner
+                // The guide stays mounted (hidden) while Browse is showing, so switching tabs
+                // returns to the same row and time instead of rebuilding at "now".
+                ZStack {
+                    IPTVGuideView(service: service, model: model, tracker: tracker,
+                                  playingChannelID: playback.currentLiveChannel?.id,
+                                  isGuideLoading: isGuideLoading) { open($0) }
+                        .opacity(mode == .guide ? 1 : 0)
+                        .allowsHitTesting(mode == .guide)
+                        .accessibilityHidden(mode != .guide)
+                    if mode == .browse {
+                        browse.background(IPTVPalette.background)
+                    }
+                }
+            }
         }
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("LIVE TV").font(.caption.bold()).tracking(3).foregroundStyle(IPTVPalette.highlight)
-                    Text("What’s on now").font(.largeTitle.bold())
-                    if let provider = service.providers.first(where: { $0.id == service.selectedProviderID }) {
-                        Text("\(provider.name) · \(provider.channelCount) channels")
-                            .font(.subheadline).foregroundStyle(IPTVPalette.textSecondary)
-                    }
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("LIVE TV").font(.caption.bold()).tracking(3).foregroundStyle(IPTVPalette.highlight)
+                if let provider = selectedProvider {
+                    Text("\(provider.name) · \(provider.channelCount.formatted()) channels")
+                        .font(.subheadline).foregroundStyle(IPTVPalette.textSecondary).lineLimit(1)
+                } else {
+                    Text("What’s on now").font(.title3.bold())
                 }
-                Spacer()
-                NavigationLink {
-                    SportsHubView(service: service)
-                        .navigationTitle("Sports")
-                        .toolbarTitleDisplayMode(.inline)
-                } label: {
-                    Image(systemName: "sportscourt")
-                        .font(.headline).frame(width: 44, height: 44)
-                        .background(IPTVPalette.surface, in: Circle())
-                }
-                .accessibilityLabel("Sports Hub")
-                Button { showProviders = true } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.headline).frame(width: 44, height: 44)
-                        .background(IPTVPalette.surface, in: Circle())
-                }
-                .accessibilityLabel("Manage IPTV providers")
             }
-            if service.providers.count > 1 {
-                Menu {
-                    ForEach(service.providers) { provider in
-                        Button {
-                            service.selectProvider(id: provider.id)
-                            query = ""
-                        } label: {
-                            if provider.id == service.selectedProviderID {
-                                Label(provider.name, systemImage: "checkmark")
-                            } else { Text(provider.name) }
-                        }
-                    }
+            Spacer(minLength: 8)
+            if service.providers.count > 1 { providerMenu }
+            NavigationLink {
+                SportsHubView(service: service)
+                    .navigationTitle("Sports")
+                    .toolbarTitleDisplayMode(.inline)
+            } label: {
+                Image(systemName: "sportscourt")
+                    .font(.headline).frame(width: 44, height: 44)
+                    .background(IPTVPalette.surface, in: Circle())
+            }
+            .accessibilityLabel("Sports Hub")
+            Button { showProviders = true } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.headline).frame(width: 44, height: 44)
+                    .background(IPTVPalette.surface, in: Circle())
+            }
+            .accessibilityLabel("Manage IPTV providers")
+        }
+        .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
+    }
+
+    private var providerMenu: some View {
+        Menu {
+            ForEach(service.providers) { provider in
+                Button {
+                    service.selectProvider(id: provider.id)
                 } label: {
-                    Label("Switch provider", systemImage: "rectangle.2.swap")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 14).padding(.vertical, 9)
-                        .background(IPTVPalette.surface, in: Capsule())
+                    if provider.id == service.selectedProviderID {
+                        Label(provider.name, systemImage: "checkmark")
+                    } else { Text(provider.name) }
                 }
+            }
+        } label: {
+            Image(systemName: "rectangle.2.swap")
+                .font(.headline).frame(width: 44, height: 44)
+                .background(IPTVPalette.surface, in: Circle())
+        }
+        .accessibilityLabel("Switch provider")
+    }
+
+    // MARK: Controls
+
+    private var controls: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 12) {
+                Image(systemName: "magnifyingglass").foregroundStyle(IPTVPalette.highlight)
+                TextField("Search channels", text: $model.query)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .submitLabel(.search)
+                if !model.query.isEmpty {
+                    Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal, 14).frame(height: 44)
+            .background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 14))
+
+            HStack(spacing: 8) {
+                chip(model.category ?? "All Categories", symbol: "rectangle.stack",
+                     isActive: model.category != nil, identifier: "iptv.guide.category") { openCategories() }
+                chip("Favorites", symbol: model.favoritesOnly ? "star.fill" : "star",
+                     isActive: model.favoritesOnly, identifier: "iptv.guide.favorites") { model.favoritesOnly.toggle() }
+                Spacer(minLength: 0)
+                Picker("View", selection: $mode) {
+                    ForEach(LiveTVMode.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented).frame(width: 150)
             }
         }
-        .padding(.horizontal, 20).padding(.top, 12)
+        .padding(.horizontal, 20).padding(.bottom, 8)
     }
+
+    private func chip(_ title: String, symbol: String, isActive: Bool, identifier: String,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol).font(.caption.weight(.semibold)).lineLimit(1)
+                .padding(.horizontal, 12).frame(height: 36)
+                .foregroundStyle(isActive ? IPTVPalette.textPrimary : IPTVPalette.textSecondary)
+                .background(isActive ? IPTVPalette.accent : IPTVPalette.surface, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+
+    private func openCategories() {
+        guard let providerID = service.selectedProviderID else { return }
+        pickerPosition = pickerState.target(providerID: providerID, selectedCategory: model.category,
+                                            categories: model.catalog.categoryNames)
+        frequentCategories = IPTVGuideCategoryPickerModel.frequentCategories(
+            categories: model.catalog.categories, channels: model.catalog.channels, favoriteIDs: model.favoriteIDs)
+        showCategories = true
+    }
+
+    // MARK: Banner
+
+    private enum BannerAction { case refresh, retryGuide }
+
+    private var bannerContent: (text: String, action: BannerAction?)? {
+        let guideMessage: String? = {
+            guard let progress = service.importProgress, progress.providerID == service.selectedProviderID,
+                  progress.guide == .failed else { return nil }
+            return progress.guideMessage.map { "Guide: \($0)" }
+        }()
+        let notice = selectedProvider?.catalogTruncated == true
+            ? "Channel limit reached: only the first \(IPTVCatalogLimits.maximumChannels.formatted()) channels were imported."
+            : nil
+        guard let text = IPTVGuideContentState.banner(
+            errorMessage: service.errorMessage, catalogNotice: notice, guideMessage: guideMessage,
+            hasGuide: !service.programs.isEmpty, isGuideLoading: isGuideLoading) else { return nil }
+        if service.errorMessage != nil { return (text, .refresh) }
+        if notice != nil { return (text, nil) }
+        return (text, .retryGuide)
+    }
+
+    @ViewBuilder private var banner: some View {
+        if service.isLoading {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Refreshing…").font(.caption).foregroundStyle(IPTVPalette.textSecondary)
+                Spacer()
+            }
+            .padding(.horizontal, 20).padding(.bottom, 6)
+        } else if let banner = bannerContent {
+            HStack(spacing: 10) {
+                Label(banner.text, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.orange).lineLimit(2)
+                Spacer(minLength: 4)
+                if let action = banner.action {
+                    Button("Retry") { run(action) }.font(.caption.weight(.bold))
+                }
+            }
+            .padding(.horizontal, 20).padding(.bottom, 6)
+        }
+    }
+
+    private func run(_ action: BannerAction) {
+        switch action {
+        case .refresh:
+            guard let id = service.selectedProviderID else { return }
+            Task { try? await service.refresh(providerID: id) }
+        case .retryGuide:
+            if let id = service.selectedProviderID, guideStage == .failed {
+                service.retryImportStage(providerID: id, guide: true)
+            } else {
+                Task { await service.refreshSelectedGuide() }
+            }
+        }
+    }
+
+    // MARK: States
 
     private var emptyProviderState: some View {
         VStack(spacing: 16) {
@@ -149,62 +355,93 @@ struct LiveTVView: View {
         .padding(.horizontal, 20)
     }
 
-    private var searchField: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "magnifyingglass").foregroundStyle(IPTVPalette.highlight)
-            TextField("Search channels", text: $query)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-            if !query.isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-            }
+    @ViewBuilder private var loadingState: some View {
+        VStack(spacing: 14) {
+            ProgressView().controlSize(.large)
+            Text("Loading channels…").font(.headline)
+            Text("Large providers can take a moment. You can leave this screen; the import continues.")
+                .font(.caption).foregroundStyle(IPTVPalette.textSecondary).multilineTextAlignment(.center)
         }
-        .padding(15).background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 16))
-        .padding(.horizontal, 20)
+        .padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    @ViewBuilder private var searchResults: some View {
-        if results.isEmpty {
-            EmptyState(title: "No channels found", message: "Try a channel or category name.", icon: "magnifyingglass")
-                .padding(.horizontal, 20)
+    private func failedState(_ message: String) -> some View {
+        stateCard(icon: "exclamationmark.triangle.fill", title: "Couldn’t load channels", message: message) {
+            Button("Try Again") { run(.refresh) }
+                .buttonStyle(.borderedProminent).tint(IPTVPalette.accent).foregroundStyle(IPTVPalette.textPrimary)
+            Button("Manage Providers") { showProviders = true }
+        }
+    }
+
+    private var noChannelsState: some View {
+        stateCard(icon: "tv.slash", title: "No channels yet",
+                  message: "This provider hasn’t returned any playable channels. Refresh it or check its settings.") {
+            Button("Refresh") { run(.refresh) }
+                .buttonStyle(.borderedProminent).tint(IPTVPalette.accent).foregroundStyle(IPTVPalette.textPrimary)
+            Button("Manage Providers") { showProviders = true }
+        }
+    }
+
+    private var noMatchesState: some View {
+        let query = model.trimmedQuery
+        let title: String
+        let message: String
+        if !query.isEmpty {
+            title = "No channels found"
+            message = "Nothing matches “\(query)”. Try a channel or category name."
+        } else if model.favoritesOnly {
+            title = "No favorites here"
+            message = "Star a channel from the guide to keep it handy."
         } else {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                Text("Results").font(.title2.bold()).padding(.horizontal, 20)
-                ForEach(results) { result in
-                    NavigationLink {
-                        IPTVChannelDetailView(service: service, channel: result.channel,
-                                              channelList: service.visibleChannels)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            IPTVChannelListRow(service: service, channel: result.channel)
-                            if result.categoryMatch {
-                                Text("Category match · \(result.channel.category)")
-                                    .font(.caption2.weight(.semibold)).foregroundStyle(IPTVPalette.highlight)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain).padding(.horizontal, 20)
-                    .onAppear {
-                        if result.id == results.last?.id, results.count == resultLimit, resultLimit < 400 {
-                            resultLimit = min(400, resultLimit + 80)
-                        }
-                    }
-                }
-            }
+            title = "No channels in this category"
+            message = "Choose another category or clear the filters."
+        }
+        return stateCard(icon: "magnifyingglass", title: title, message: message) {
+            Button("Clear Filters") { model.clearFilters() }
+                .buttonStyle(.borderedProminent).tint(IPTVPalette.accent).foregroundStyle(IPTVPalette.textPrimary)
         }
     }
 
-    @ViewBuilder private func channelRow(title: String, icon: String, channels: [IPTVChannel]) -> some View {
+    private func stateCard<Actions: View>(icon: String, title: String, message: String,
+                                          @ViewBuilder actions: () -> Actions) -> some View {
+        VStack(spacing: 14) {
+            Image(systemName: icon).font(.system(size: 38)).foregroundStyle(IPTVPalette.highlight)
+            Text(title).font(.title3.bold())
+            Text(message).font(.subheadline).foregroundStyle(IPTVPalette.textSecondary)
+                .multilineTextAlignment(.center)
+            VStack(spacing: 10) { actions() }
+        }
+        .padding(28).frame(maxWidth: .infinity)
+        .background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 24))
+        .padding(.horizontal, 20).padding(.top, 8)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    // MARK: Browse
+
+    private var browse: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 28) {
+                channelRow(title: "Favorites", icon: "star.fill", channels: model.favoriteChannels, source: .favorites)
+                channelRow(title: "Recently Watched", icon: "clock.fill", channels: model.recentChannels, source: .recents)
+                categorySection
+            }
+            .padding(.vertical, 8).padding(.bottom, 30)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    @ViewBuilder private func channelRow(title: String, icon: String, channels: [IPTVChannel],
+                                         source: IPTVChannelRoute.Source) -> some View {
         if !channels.isEmpty {
             VStack(alignment: .leading, spacing: 13) {
                 Label(title, systemImage: icon).font(.title2.bold()).padding(.horizontal, 20)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
                         ForEach(channels) { channel in
-                            NavigationLink {
-                                IPTVChannelDetailView(service: service, channel: channel,
-                                                      channelList: service.visibleChannels)
-                            } label: { IPTVChannelCard(service: service, channel: channel) }
-                                .buttonStyle(.plain)
+                            Button { open(channel, from: source) } label: {
+                                IPTVChannelCard(service: service, channel: channel)
+                            }.buttonStyle(.plain)
                         }
                     }.padding(.horizontal, 20)
                 }
@@ -216,9 +453,10 @@ struct LiveTVView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Categories").font(.title2.bold()).padding(.horizontal, 20)
             LazyVStack(spacing: 10) {
-                ForEach(service.categories) { category in
-                    NavigationLink {
-                        IPTVCategoryView(service: service, category: category)
+                ForEach(model.catalog.categories) { category in
+                    Button {
+                        model.category = category.name
+                        mode = .guide
                     } label: {
                         HStack(spacing: 14) {
                             Image(systemName: "rectangle.stack.fill")
@@ -240,11 +478,51 @@ struct LiveTVView: View {
     }
 }
 
+// MARK: - Import progress
+
 private struct IPTVSetupProgressView: View {
     let progress: IPTVImportProgress
+    /// Once channels are ready the card shrinks to a one-line summary so the guide keeps the screen.
+    let compact: Bool
     let explore: () -> Void
 
     var body: some View {
+        if compact { compactBody } else { fullBody }
+    }
+
+    private var compactBody: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Loading \(progress.providerName)").font(.caption.weight(.semibold))
+                HStack(spacing: 10) {
+                    miniStage("Movies", progress.movies)
+                    miniStage("Series", progress.series)
+                    miniStage("Guide", progress.guide)
+                }
+            }
+            Spacer()
+            Button("Dismiss", action: explore).font(.caption.weight(.bold))
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal, 20).padding(.bottom, 8)
+    }
+
+    private func miniStage(_ title: String, _ state: IPTVStageState) -> some View {
+        HStack(spacing: 4) {
+            switch state {
+            case .waiting: Image(systemName: "clock").foregroundStyle(IPTVPalette.textSecondary)
+            case .loading: ProgressView().controlSize(.mini)
+            case .ready: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(.orange)
+            case .unavailable: Image(systemName: "minus.circle.fill").foregroundStyle(IPTVPalette.textSecondary)
+            }
+            Text(title).foregroundStyle(IPTVPalette.textSecondary)
+        }
+        .font(.caption2)
+    }
+
+    private var fullBody: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
@@ -267,7 +545,7 @@ private struct IPTVSetupProgressView: View {
         }
         .padding(18)
         .background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 20))
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 20).padding(.bottom, 8)
     }
 
     @ViewBuilder private func stage(_ title: String, state: IPTVStageState, count: Int?, message: String?) -> some View {
@@ -295,33 +573,14 @@ private struct IPTVSetupProgressView: View {
     }
 }
 
-private struct IPTVCategoryView: View {
-    let service: IPTVService
-    let category: IPTVCategory
-    private var channels: [IPTVChannel] { service.channels(in: category.name) }
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 10) {
-                ForEach(channels) { channel in
-                    NavigationLink {
-                        IPTVChannelDetailView(service: service, channel: channel, channelList: channels)
-                    } label: { IPTVChannelListRow(service: service, channel: channel) }
-                        .buttonStyle(.plain)
-                }
-            }.padding(20)
-        }
-        .background(IPTVPalette.background).navigationTitle(category.name)
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
+// MARK: - Browse cards
 
 private struct IPTVChannelCard: View {
     let service: IPTVService
     let channel: IPTVChannel
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            IPTVChannelLogo(channel: channel).frame(width: 150, height: 92)
+            IPTVChannelArtwork(channel: channel).frame(width: 150, height: 92)
             Text(channel.name).font(.subheadline.weight(.semibold)).lineLimit(1)
             Text(service.currentProgram(for: channel)?.title ?? channel.category)
                 .font(.caption).foregroundStyle(IPTVPalette.textSecondary).lineLimit(1)
@@ -329,34 +588,8 @@ private struct IPTVChannelCard: View {
     }
 }
 
-private struct IPTVChannelListRow: View {
-    let service: IPTVService
-    let channel: IPTVChannel
-    var body: some View {
-        HStack(spacing: 13) {
-            IPTVChannelLogo(channel: channel).frame(width: 76, height: 50)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(channel.name).font(.headline).foregroundStyle(IPTVPalette.textPrimary).lineLimit(1)
-                Text(service.currentProgram(for: channel)?.title ?? "Guide unavailable")
-                    .font(.caption).foregroundStyle(IPTVPalette.textSecondary).lineLimit(1)
-            }
-            Spacer()
-            if service.isFavorite(channel) { Image(systemName: "star.fill").foregroundStyle(IPTVPalette.highlight) }
-            Image(systemName: "play.fill").font(.caption).foregroundStyle(IPTVPalette.highlight)
-        }
-        .padding(12).background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 15))
-    }
-}
 
-private struct IPTVChannelLogo: View {
-    let channel: IPTVChannel
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 13).fill(IPTVPalette.surface)
-            Image(systemName: "tv.fill").font(.title2).foregroundStyle(IPTVPalette.highlight)
-        }.clipShape(RoundedRectangle(cornerRadius: 13))
-    }
-}
+// MARK: - Channel playback
 
 struct IPTVChannelDetailView: View {
     let service: IPTVService
@@ -366,6 +599,8 @@ struct IPTVChannelDetailView: View {
     @State private var now = Date.now
     @State private var controlsVisible = true
     @State private var controlsTask: Task<Void, Never>?
+    /// `IPTVService` keeps favorites in UserDefaults, which SwiftUI cannot observe; this refreshes the star.
+    @State private var favoriteRevision = 0
 
     private var activeChannel: IPTVChannel {
         playback.currentLiveChannel ?? channel
@@ -403,7 +638,7 @@ struct IPTVChannelDetailView: View {
                playback.mountsVideo(.inline) {
                 session.engine?.surface
             } else {
-                IPTVChannelLogo(channel: activeChannel).padding(70)
+                IPTVChannelArtwork(channel: activeChannel).padding(70)
             }
             if let session = playback.session, playback.mountsVideo(.inline), session.showSpinner {
                 ProgressView().tint(.white)
@@ -475,17 +710,22 @@ struct IPTVChannelDetailView: View {
     private var channelHeader: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 13) {
-                IPTVChannelLogo(channel: activeChannel).frame(width: 64, height: 44)
+                IPTVChannelArtwork(channel: activeChannel).frame(width: 64, height: 44)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(activeChannel.name).font(.title2.bold())
                     Text(activeChannel.category).font(.caption).foregroundStyle(IPTVPalette.textSecondary)
                 }
                 Spacer()
-                Button { service.toggleFavorite(activeChannel) } label: {
-                    Image(systemName: service.isFavorite(activeChannel) ? "star.fill" : "star")
-                        .font(.title3).foregroundStyle(service.isFavorite(activeChannel) ? IPTVPalette.highlight : IPTVPalette.textPrimary)
+                let isFavorite = favoriteRevision >= 0 && service.isFavorite(activeChannel)
+                Button {
+                    service.toggleFavorite(activeChannel)
+                    favoriteRevision += 1
+                } label: {
+                    Image(systemName: isFavorite ? "star.fill" : "star")
+                        .font(.title3).foregroundStyle(isFavorite ? IPTVPalette.highlight : IPTVPalette.textPrimary)
                         .frame(width: 44, height: 44).background(IPTVPalette.surface, in: Circle())
-                }.accessibilityLabel("Favorite channel")
+                }
+                .accessibilityLabel(isFavorite ? "Remove from favorites" : "Add to favorites")
             }
             HStack(spacing: 8) {
                 Text("LIVE").font(.caption2.bold()).padding(.horizontal, 8).padding(.vertical, 4)
@@ -606,6 +846,8 @@ struct IPTVChannelDetailView: View {
 
 private struct IPTVProviderManagerView: View {
     @Bindable var service: IPTVService
+    /// Lets the guide drop a removed provider's saved browsing context.
+    var onRemove: (UUID) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @State private var showAdd = false
     @State private var removal = IPTVProviderRemovalState()
@@ -673,7 +915,7 @@ private struct IPTVProviderManagerView: View {
                 set: { if !$0 { removal.cancel() } }
             ), titleVisibility: .visible) {
                 Button("Remove", role: .destructive) {
-                    if let id = removal.confirm() { service.removeProvider(id: id) }
+                    if let id = removal.confirm() { service.removeProvider(id: id); onRemove(id) }
                 }
                 Button("Cancel", role: .cancel) { removal.cancel() }
             } message: {

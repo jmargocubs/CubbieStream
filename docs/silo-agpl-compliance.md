@@ -1,9 +1,11 @@
 # Silo AGPL adaptation: provenance, obligations, risks
 
 Status: engineering record, not legal advice. **Have counsel review before any distribution
-(including private/TestFlight/Nullsign sideloading).** Authorized by the user for Build 3, which
-supersedes the earlier "no AGPL code before approval" gate in `AGENTS.md` and
-`parallel-workstreams-contract.md` for the Home/Movies/Series screens only.
+(including private/TestFlight/Nullsign sideloading).** Build 3 authorized layout adaptation of the
+Home/Movies/Series screens. **Build 4 (2026-11-23): the user approved direct reuse of Silo source code
+(AGPL-3.0-or-later) for this personal-use project**, superseding the earlier "no AGPL code before
+approval" gate in `AGENTS.md` and `parallel-workstreams-contract.md` for the browsing and detail UI.
+Donor-to-file mapping: `docs/build4-silo-ui-mapping.md`.
 
 ## Source
 - Donor (read-only): `jmargocubs/Kyro`, branch `kyro/branding-asset-prep`, commit
@@ -12,27 +14,53 @@ supersedes the earlier "no AGPL code before approval" gate in `AGENTS.md` and
   an additional permission under AGPL section 7" (`APPSTORE-EXCEPTION.md`: App Store/TestFlight
   distribution permitted despite signing/DRM terms; source obligations unchanged; recipient may
   remove the permission). Copyright line: "Copyright (C) 2026 Silo Media L.L.C. and contributors".
-- Per-file headers: the adapted donor files carry **no** per-file copyright/licence headers (only a
-  few unrelated files do, e.g. XMLTVParser). Notice therefore comes from the root LICENSE/README.
+- Per-file headers: the donor files carry **no** per-file copyright/licence headers (only a few
+  unrelated files do, e.g. XMLTVParser). Notice therefore comes from the root LICENSE/README.
 - `iosApp/iosApp/Assets.xcassets/NOTICE` + `TRADEMARK.md`: Silo logos, wordmark, icons are
   trademarks/all-rights-reserved of Silo Media L.L.C., **not** AGPL, must be removed from forks.
 
-## What was adapted (structure and layout; code rewritten, nothing pasted wholesale)
-| Kyro X file | Donor source (path under `iosApp/iosApp/`) | What was taken |
+## What was reused
+
+**Correction:** earlier revisions of this record said the adaptation was "code rewritten, nothing
+pasted wholesale". That was accurate for Build 3 but is **no longer true**. From Build 4, Silo
+SwiftUI source is copied and modified: view bodies, layout constants, modifiers, layouts and
+presentation rules were taken from the donor files below and edited to compile against Kyro X
+(`MediaItem` instead of `SectionItem`/`BrowseItem`/`ItemDetail`/`EpisodeListItem`/`Season`, Kyro X
+artwork loaders instead of `AsyncImageView`, closures instead of `AppRouter`). Each file starts with a
+header naming its donor paths and "Adapted from Silo (AGPL-3.0-or-later), Copyright (C) 2026 Silo
+Media L.L.C. and contributors", plus the modification date.
+
+| Kyro X file | Donor source (path under `iosApp/iosApp/`) | Reuse |
 |---|---|---|
-| `Domain/HomeFeedModel.swift` | `Screens/Home/Feed/HomeFeedKit.swift` (`HomeFeedMetrics`, `HomeFeed`, `HomeFeedMeta`); `Screens/Home/SectionRow.swift` | spacing/gutter/radius/still-width metrics, 2:3 and 16:9 shapes, resume-row-uses-stills rule, "time left"/"% watched" and "S01E02 · Title" caption rules, series-name card title |
-| `App/HomeFeedViews.swift` | `HomeFeedKit.swift` (`HomeSectionHeader`, `HomeStillCard`, `HomePosterCard`), `HomeFeedRow.swift`; `Screens/Browse/BrowseView.swift`, `CatalogGrid.swift` | row/header/card hierarchy, progress rail, control bar → active-filter chips → 3-up poster grid, "Clear filters" empty state |
-| `App/AppViews.swift` (Home, `MediaGridView`) | `HomeView.swift` | no hero; compact header then resume-first rows |
-| `Domain/LibraryBrowseSource.swift` | — | Kyro X original (seam/protocol, preferences); concept only |
-| `App/SeriesDetailViews.swift`, `App/SeriesDetailPresentation.swift`, `App/MediaDetailView.swift` (episodes section) | `Screens/Detail/Phone/PhoneSeasonChips.swift`, `PhoneEpisodeRail.swift`, `PhoneEpisodeCarousel.swift`, `PhoneEpisodeRailSkeleton.swift`, `PhoneSectionHeader.swift`, `PhoneEpisodeFormatting.swift`; `Components/EpisodeCardCaption.swift`; `Screens/Detail/SeriesEpisodeWindow.swift` (`orderedSeasons`), `SeriesSeasonSelection.swift` | filled/outlined season chips that scroll to the selection, "Season N Episodes" header with trailing count, 240pt 16:9 episode stills with progress rail / watched badge / play affordance / up-next tag, "S01E02 · Title" + year/runtime captions, specials-last season order, latest-season-choice-wins loading rule |
-| `App/HomeCardPresentation.swift`, watched check + labels in `App/HomeFeedViews.swift` | `Screens/Home/Feed/HomeFeedKit.swift` (`HomeWatchedCheck`, card accessibility), `Components/EpisodeCardCaption.swift` (spoken label) | watched check on finished cards, one spoken label per card with season/episode context |
-Not used from the donor: Silo networking, models (`SectionItem`, `ResolvedSection`, `Season`, `EpisodeListItem`, `ItemDetail`), DB, player, theme types, logos, watch-party / personal-state menus, spoiler preferences, machine-translation labels.
-Series details: the hero, primary Play/Continue control, cast, related titles and playback path of `MediaDetailView` are Kyro X's own and unchanged; only the season/episode section and the season-loading rule were replaced.
+| `App/SiloUI/SiloTokens.swift` | `Theme/Colors.swift`, `Theme/Typography.swift`, `Theme/SiloTheme.swift`, `Components/ProgressBar.swift`, `../DESIGN_LANGUAGE.md` | copied + modified (iPhone values; brand colours excluded) |
+| `App/SiloUI/SiloArtwork.swift` | `Components/Images/AsyncImageView.swift`, `DefaultArtwork.swift`, `Screens/Home/Feed/HomeFeedKit.swift` | adapted (placeholder style, fade, art choice) over Kyro X loaders |
+| `App/SiloUI/SiloCards.swift` | `Screens/Home/Feed/HomeFeedKit.swift`, `HomeFeedRow.swift`, `Components/MediaCard.swift`, `PosterSkeletons.swift`, `EmptyStateView.swift`, `ErrorView.swift`, `CatalogControlChip.swift` | copied + modified |
+| `App/SiloUI/SiloLibraryViews.swift` | `Screens/Browse/LibrariesTabView.swift`, `BrowseView.swift`, `Screens/Collections/CollectionsView.swift`, `CollectionDetailView.swift` | copied + modified (selector, picker, tab chips); Recommended/Collections rebuilt over Kyro X data |
+| `App/SiloUI/SiloDetailComponents.swift` | `Screens/Detail/Phone/PhoneDetailHero.swift`, `PhoneDetailActions.swift`, `PhoneDetailActionRow.swift`, `PhoneSectionHeader.swift`, `PhoneCastRail.swift`, `PhoneDetailFactsSection.swift` | copied + modified |
+| `App/HomeFeedViews.swift` | `Screens/Browse/BrowseView.swift`, `CatalogGrid.swift`, `FilterView.swift`, `Components/CatalogControlChip.swift` | copied + modified (browse grid, control bar, chips, filter sheet) |
+| `App/AppViews.swift` (`HomeView` only) | `Screens/Home/HomeView.swift`, `Feed/HomeFeedRow.swift` | adapted (header, runway, states); protected player views in the same file are untouched |
+| `App/MediaCatalogSourceView.swift` | `Screens/Browse/LibrariesTabView.swift` | adapted |
+| `App/MediaDetailView.swift` (presentation only) | `Screens/Detail/MovieDetailContent.swift`, `SeriesDetailContent.swift` | adapted composition; Kyro X loading/playback logic unchanged |
+| `App/SeriesDetailViews.swift` | `Screens/Detail/Phone/PhoneSeasonChips.swift`, `PhoneEpisodeRail.swift`, `PhoneEpisodeCarousel.swift`, `PhoneEpisodeRailSkeleton.swift`, `SeriesDetailContent.swift` | copied + modified |
+| `App/IPTVVODViews.swift` (presentation) | `Screens/Browse/BrowseView.swift`, `Screens/Detail/*` | adapted via the shared components |
+| `App/TrendingDetailView.swift` (one header) | `Screens/Detail/Phone/PhoneSimilarRail.swift` | header only |
+| `Domain/SiloDetailPresentation.swift` | `Screens/Detail/Phone/PhoneHeroMetadata.swift`, `DetailPlayLabel.swift`, `Phone/PhoneDetailFactsSection.swift`, `Components/MediaTextFormatting.swift` | copied + modified rules |
+| `Domain/SiloBrowsePresentation.swift` | `Screens/Browse/BrowseView.swift`, `Filtering/CatalogSortKey.swift`, `Filtering/CatalogFilterState.swift`, `LibrariesTabView.swift`, `Home/Feed/HomeFeedRow.swift` | adapted |
+| `Domain/SiloArtworkPlan.swift` | `Home/Feed/HomeFeedKit.swift`, `Detail/Phone/PhoneDetailHero.swift`, `Components/Images/DefaultArtwork.swift` | adapted |
+| `Domain/HomeFeedModel.swift` | `Screens/Home/Feed/HomeFeedKit.swift` (`HomeFeedMetrics`, `HomeFeed`, `HomeFeedMeta`); `Screens/Home/SectionRow.swift` | Build 3 adaptation (+ `siloSecondLine`, Build 4) |
+| `App/SeriesDetailPresentation.swift` | `Components/EpisodeCardCaption.swift`, `Phone/PhoneEpisodeFormatting.swift`, `SeriesEpisodeWindow.swift`, `SeriesSeasonSelection.swift`, `Phone/PhoneSeasonChips.swift` | Build 3 adaptation (+ NOW VIEWING tag, Build 4) |
+| `App/HomeCardPresentation.swift` | `Screens/Home/Feed/HomeFeedKit.swift`, `Components/EpisodeCardCaption.swift` | Build 3 adaptation |
+| `Domain/LibraryBrowseSource.swift`, `LibraryBrowseQuery.swift`, `LibraryBrowseCapabilities.swift` | — | Kyro X original (no Silo code) |
+
+Still **not** used from the donor: Silo networking, server/DB models, auth, player, AetherEngine glue,
+Watch Party, downloads, requests, audiobooks, spoiler/translation/theme-music features, tvOS/macOS
+layouts, and **any** logo, wordmark, icon or `Assets.xcassets` image (trademarks). Kyro X branding
+(name "Kyro X", silver/red KX mark, bundle id `com.cubbiestream.kyrox`) is unchanged.
 
 ## Notices preserved in the app
 `Legal/Silo/{LICENSE,APPSTORE-EXCEPTION.md,NOTICE.txt}` and a paragraph in
 `Legal/THIRD_PARTY_NOTICES.txt` (the `Legal` folder is a bundled explicit folder). Per-file
-provenance headers are in the adapted Swift files. Kyro X branding is unchanged.
+provenance headers are in every adapted Swift file listed above.
 
 ## Obligations if a build is conveyed (even privately, to even one other person)
 1. **Kyro X as a whole.** The adapted files make the Kyro X app a work "based on" the Silo program;
@@ -56,7 +84,8 @@ provenance headers are in the adapted Swift files. Kyro X branding is unchanged.
 6. **Trademarks.** Do not use Silo name/logo as Kyro X's identity; referential use only.
 
 ## Risks / open questions
-- Whether layout-level adaptation is "based on" the work is a legal judgment; we assume yes.
+- With Build 4 the app contains copied Silo source, so it is unambiguously a work "based on" Silo;
+  conveying any build triggers the obligations above for the whole app.
 - Sources of Kyro X that are proprietary or third-party-incompatible with AGPL (TMDB terms, Simkl,
   signing/ DRM) need review before release.
 - Donor files lack per-file headers, so exact upstream author attribution is "Silo Media L.L.C. and

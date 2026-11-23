@@ -1,5 +1,6 @@
 import Foundation
 
+// Adapted from Silo (AGPL-3.0-or-later), Copyright (C) 2026 Silo Media L.L.C. and contributors.
 // Provenance: Kyro X logic adapting the Series detail experience of the Silo Apple client
 // (AGPL-3.0-or-later, jmargocubs/Kyro @ ae62d49f8ecb7d4cd4f8ba7a76d98e15b46bf0ca):
 //   iosApp/iosApp/Components/EpisodeCardCaption.swift          (railTitle "S01E02 · Pilot", spoken label)

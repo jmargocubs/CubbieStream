@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 
+// Adapted from Silo (AGPL-3.0-or-later), Copyright (C) 2026 Silo Media L.L.C. and contributors.
 // Provenance: written for Kyro X, adapting the screen structure (resume-first rows, 16:9 stills for
 // Continue Watching / Next Up, 2:3 poster shelves, header/gutter/spacing metrics) of the Silo
 // Apple client's Home feed. The numeric layout metrics and the "time left" / "S01E02 · Title"

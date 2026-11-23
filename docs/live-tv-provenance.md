@@ -54,7 +54,13 @@ navigation destinations were re-expressed in `App/IPTVViews.swift`:
 | `Home/LiveTVHomeContent.swift` `LiveTVHomeQuickDestination` and category tiles | Browse quick access for Guide, All Channels and Favorite Channels, plus category-to-channel-list routing through the existing Live TV mode and guide filters; no second navigation stack |
 | `Guide/LiveTVGuideView.swift` watch-screen `channelList` and `Guide/LiveTVGuideListSupport.swift` | A channel-list representation of the existing filtered guide rows; the shared `IPTVGuidePager` bounds rendered rows, and taps use the existing channel-detail/coordinator route |
 | `LiveTVBrowsingContext.swift` / donor guide's position retention | Existing `IPTVGuideModel` provider-scoped filter/time/channel context and mounted grid remain; Browse and Channels retain local `ScrollPosition` across mode switches and channel-detail navigation, with list offsets cleared on provider switch |
-| `Home/LiveTVHomeContent.swift`, `Home/LiveTVHomeLayout.swift`, `Home/LiveTVUpNext.swift` | A dedicated Home mode built from bounded, provider-scoped recent/favorite cards; Continue Watching, Up Next, Favorites, Recently Watched and category rails. Current and next titles come only from `IPTVService.programs(for:)` and valid EPG times. Empty Home uses an Explore call to action; the existing provider setup, import progress, guide notice/retry, channel-error and refresh states surround Home unchanged. |
+| `Home/LiveTVHomeContent.swift`, `Home/LiveTVHomeLayout.swift`, `Home/LiveTVUpNext.swift` | A dedicated Home mode built from bounded, provider-scoped recent/favorite cards; Continue Watching, Up Next, Favorites, Recently Watched and category rails. Current and next titles come only from `IPTVService.programs(for:)` and valid EPG times. Empty Home uses an Explore call to action. |
+
+Home is the default `LiveTVMode.home`, distinct from the retained Browse and Guide modes. Its
+`IPTVHomeContentState` is derived from provider/catalog availability rather than the Guide's filtered
+row count: an empty saved Guide search cannot hide Home. Setup, loading, failed and no-channels
+states render inside Home, using the existing add-provider, retry and refresh actions. A failed
+refresh with cached channels leaves the rails visible and uses the existing notice banner.
 
 This adapts Kyro-original behavior only, not donor styling, data services, player code, or
 third-party/Silo-derived code. XMLTV, import, refresh/retry and playback backends were unchanged.

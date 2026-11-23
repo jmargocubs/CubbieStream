@@ -31,6 +31,11 @@ private struct FixtureUnifiedSource: UnifiedLibraryProviderSource {
         let epMissing = item("Pilot", provider: one, key: "e1", tmdb: nil, year: nil, kind: .episode)
         let epComplete = item("Pilot", provider: one, key: "e2", tmdb: nil, year: nil, kind: .episode,
                               episode: UnifiedEpisodeIdentity(parentSeriesID: "series:tvdb:7", seasonNumber: 1, episodeNumber: 1))
+        let epAlternate = item("Pilot", provider: two, key: "episode-99", tmdb: nil, year: nil, kind: .episode,
+                               episode: UnifiedEpisodeIdentity(parentSeriesID: "series:tvdb:7", seasonNumber: 1, episodeNumber: 1))
+        let mergedEpisodes = UnifiedLibraryIdentity.reconcile([epComplete, epAlternate])
+        try expect(mergedEpisodes.count == 1 && mergedEpisodes[0].availability.count == 2, "episodes should merge only by matched parent and season/episode tuple")
+        try expect(mergedEpisodes[0].id == epComplete.id, "episode canonical identity should remain stable")
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("unified-library-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let index = UnifiedLibraryIndex(directory: root)

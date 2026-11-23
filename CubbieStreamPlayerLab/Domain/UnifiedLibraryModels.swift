@@ -103,8 +103,13 @@ enum UnifiedLibraryIdentity {
         func root(_ i: Int) -> Int { var n = i; while parent[n] != n { n = parent[n] }; return n }
         func join(_ a: Int, _ b: Int) { let ra = root(a), rb = root(b); if ra != rb { parent[rb] = ra } }
         var exactBuckets: [String: [Int]] = [:]
-        for (i, item) in records.enumerated() where item.kind != .episode {
-            for key in item.externalIDs.identifiers(for: item.kind) { exactBuckets[key, default: []].append(i) }
+        for (i, item) in records.enumerated() {
+            if item.kind == .episode, let episode = item.episode {
+                let key = "episode:\(episode.parentSeriesID):s\(episode.seasonNumber):e\(episode.episodeNumber)"
+                exactBuckets[key, default: []].append(i)
+            } else if item.kind != .episode {
+                for key in item.externalIDs.identifiers(for: item.kind) { exactBuckets[key, default: []].append(i) }
+            }
         }
         for ids in exactBuckets.values where ids.count > 1 { for i in ids.dropFirst() { join(ids[0], i) } }
         var titleBuckets: [String: [Int]] = [:]
@@ -128,7 +133,11 @@ enum UnifiedLibraryIdentity {
             if merged.externalIDs.tmdb == nil { merged.externalIDs.tmdb = group.compactMap(\.externalIDs.tmdb).first }
             if merged.externalIDs.tvdb == nil { merged.externalIDs.tvdb = group.compactMap(\.externalIDs.tvdb).first }
             if merged.externalIDs.imdb == nil { merged.externalIDs.imdb = group.compactMap(\.externalIDs.imdb).first }
-            merged.id = group.flatMap { $0.externalIDs.identifiers(for: $0.kind) }.sorted().first ?? "\(merged.kind.rawValue):title:\(merged.normalizedTitle):\(merged.year ?? 0)"
+            if merged.kind == .episode, let episode = merged.episode {
+                merged.id = stableID(kind: .episode, externalIDs: merged.externalIDs, title: merged.title, year: merged.year, episode: episode, fallback: merged.id)
+            } else {
+                merged.id = group.flatMap { $0.externalIDs.identifiers(for: $0.kind) }.sorted().first ?? "\(merged.kind.rawValue):title:\(merged.normalizedTitle):\(merged.year ?? 0)"
+            }
             return merged
         }.sorted { $0.id < $1.id }
     }

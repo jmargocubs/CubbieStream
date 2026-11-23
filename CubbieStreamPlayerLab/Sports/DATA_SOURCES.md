@@ -1,60 +1,53 @@
-# Kyro X Sports Hub data sources
+# Kyro X Sports data and provenance
 
-The migrated Hub currently uses **only the selected user-configured IPTV
-provider's EPG** via `IPTVService.programs(for:)`. Its channel list, persisted
-guide cache, provider identity, and playback remain owned by IPTVService and
-PlaybackCoordinator. Sports-owned state holds only a temporary presentation
-snapshot for transient guide refreshes. No scores, statistics, news, or sports
-accounts are fetched. The user/provider is responsible for rights to its guide
-and streams; the app should not imply an event listing is a licensed broadcast.
+This branch adds a **focused** donor adaptation, not the full Kyro Sports Hub.
+The scoreboard uses the keyless ESPN site API for NFL, NBA, NHL, MLB, college
+football, men's college basketball, and English Premier League soccer. NFL
+may fall back to Sleeper's keyless current-week state/scores/teams endpoints if
+ESPN fails. Scores, game state, venue, and listed broadcaster appear only when
+present in a decoded response. A selected ESPN game requests its event summary
+for available paired team statistics, player lines, and related news. No empty
+or missing value is synthesized. Unsupported ATP/WTA, women's college
+basketball, other soccer competitions, standings, team/player profile pages,
+and Sleeper event details remain outside this focused subset.
 
-This is a deliberately narrower adaptation of Kyro's Sports Hub, not a copy
-of its network clients or its separate LiveTV player/catalog. The feed now has
-league filters, event details, multiple stream choices, and a portrait inline
-watch surface. Event-named IPTV channels without guide rows join an existing
-live guide matchup only on exact league, participants, and provider identity;
-generic broadcasters are not inferred as matches. All scores, statistics,
-player box scores, standings, and news
-remain explicitly unavailable rather than showing guessed or cross-matched data.
-Provenance:
-`jmargocubs/Kyro` branch `kyro/branding-asset-prep`, commit
-`ae62d49f8ecb7d4cd4f8ba7a76d98e15b46bf0ca`,
-`iosApp/iosApp/Kyro/Sports/` (Kyro-original code/concepts). Areas inspected:
-`KyroSportsHubView.swift`, `KyroSportsHubStore.swift`, `KyroSportsFeedScroll.swift`,
-`Matching/KyroSportsStreamMatcher.swift`, `Matching/KyroSportsChannelIndex.swift`,
-`Playback/KyroSportsInlinePlayer.swift`, and `KyroSportsWatchingContent.swift`.
-The implementation here adapts the event-first feed, strict guide-evidence
-matching, inline watch, and alternate-stream concepts, not donor classes or
-its independent player/service.
+The existing selected-provider IPTV EPG remains an independent guide-backed
+fallback. No IPTV catalog, guide, or player ownership moved to Sports. Live
+scoreboard games get stream choices only when an IPTV channel's own name or
+currently-airing guide title spells out **both full opponent names**. A listed
+broadcaster or generic sports channel is not a match. The source does not
+provide streams, imply rights, or prove that a matched channel plays the game.
+Selecting one calls the existing `PlaybackCoordinator.startLive` with
+`inline: true`, and the Sports view mounts the existing session's surface.
+No second player/session is created. Stale score payloads disable watch choices.
 
-Source terms rechecked 2026-11-23:
+`SportsResponseCache` coalesces duplicate URL requests, sends ETags on refresh,
+limits bodies to 4 MiB, keeps at most 48 entries/24 MiB, applies a 0.5-second
+source-wide request floor, and serves only time-bounded stale responses on
+failure with an explicit saved-data label. Scoreboard refresh is 60 seconds;
+details are 60 seconds live or one hour otherwise. The visible hub checks the
+feed every two minutes; its task cancels when the view disappears. The feed can be used
+without an IPTV provider and the guide still works when network data fails.
 
-- ESPN site API is undocumented; [Disney's terms](https://disneytermsofuse.com/english-canada/)
-  restrict automated extraction without permission. Its event, score, summary,
-  stats, and news clients are **not enabled** here.
-- [Sleeper's API documentation](https://docs.sleeper.com/) allows free
-  noncommercial use, no token, with guidance below 1,000 calls/minute. Its
-  endpoints do not supply the requested cross-league event details, and
-  distribution/licensing scope for Kyro X is not established. Not connected.
-- [TheSportsDB terms](https://api.thesportsdb.com/docs_terms_of_use.php) allow
-  API use for development projects but disallow publishing apps to an app store
-  without a paid subscription. [Its API documentation](https://api.thesportsdb.com/documentation)
-  lists a free v1 key and 30 requests/minute, with many free endpoint result
-  limits; v2 is premium. Event-ID crosswalk and intended distribution need
-  review. Not connected; no images imported.
+## Donor mapping
 
-A future scoreboard/box-score migration requires a suitable permitted source,
-explicit distribution review, bounded caching/rate policy, and validated IDs.
+Read-only donor: `jmargocubs/Kyro` commit
+`ae62d49f8ecb7d4cd4f8ba7a76d98e15b46bf0ca`, under
+`iosApp/iosApp/Kyro/Sports/` (Kyro-original Sports code).
 
-## Integration boundary
+| Adapted Kyro X behavior | Donor source |
+| --- | --- |
+| ESPN league paths, defensive scoreboard mapping | `ESPN/ESPNMapping.swift`, `ESPN/ESPNWireModels.swift` |
+| Keyless HTTP, ETag, bounded cache, coalescing/stale policy | `ESPN/ESPNAPIClient.swift`, `Sleeper/SleeperAPIClient.swift` |
+| Event summary stats, player lines, news | `ESPN/ESPNEventDetailClient.swift`, `ESPN/ESPNEventDetailWireModels.swift` |
+| NFL fallback state, scores, team names | `Sleeper/SleeperMapping.swift`, `Sleeper/SleeperWireModels.swift` |
+| Strict event-title stream evidence | `Matching/KyroSportsStreamMatcher.swift` |
+| Feed, event selection, inline portrait watch | `KyroSportsHubView.swift`, `KyroSportsWatchingContent.swift`, `Playback/KyroSportsInlinePlayer.swift` |
 
-The existing Live TV header already links `SportsHubView(service:)`; this
-workstream does not edit that integration. The view gets the existing
-`PlaybackCoordinator` from the root environment and calls
-`startLive(channel:channels:inline:)` with `inline: true`. It mounts the same
-session's video surface in a portrait 16:9 feed player; fullscreen, rotation,
-PiP, and return remain coordinator/root-player responsibilities. When the hub
-disappears during inline playback it minimizes to the shared mini player.
-Neither guide-data failure nor event-detail presentation ends the session.
-Host tests cover the pure watch plan and catalog; physical-device playback,
-fullscreen/PiP, real guide contents, and feed freshness remain unverified.
+The donor's independent LiveTV player/coordinator, channel index, and
+TheSportsDB/TML/tennis clients were **not** copied. ESPN's site API is
+undocumented and may change or be subject to distribution/use restrictions;
+source terms and product distribution need review before release. Sleeper's
+undocumented score/teams endpoints may change. No credentials or paid APIs are
+used. Added host tests target mapping, stream matching, and cache coalescing;
+physical-iPhone playback and real-source availability are unverified.

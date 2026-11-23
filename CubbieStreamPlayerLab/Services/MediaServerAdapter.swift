@@ -88,6 +88,13 @@ protocol MediaServerAdapter: MediaSegmentProvider, Sendable {
                                  searchTerm: String, limit: Int) async throws -> MediaServerPage
     func artworkData(session: MediaServerSession, at url: URL) async throws -> Data
     func playbackSource(session: MediaServerSession, itemID: String) async throws -> PlaybackSource
+
+    /// Whether `collections` / `collectionItems` are served. Optional; defaults to false.
+    var supportsCollections: Bool { get }
+    /// One page of the provider's collections. Optional; throws `unsupportedOperation` by default.
+    func collections(session: MediaServerSession, startIndex: Int) async throws -> [MediaCollection]
+    /// The movies and series inside one collection. Optional.
+    func collectionItems(session: MediaServerSession, collectionID: String) async throws -> [MediaItem]
 }
 
 extension MediaSegmentProvider {
@@ -95,6 +102,14 @@ extension MediaSegmentProvider {
 }
 
 extension MediaServerAdapter {
+    var supportsCollections: Bool { false }
+    func collections(session: MediaServerSession, startIndex: Int) async throws -> [MediaCollection] {
+        throw MediaServerError.unsupportedOperation
+    }
+    func collectionItems(session: MediaServerSession, collectionID: String) async throws -> [MediaItem] {
+        throw MediaServerError.unsupportedOperation
+    }
+
     func exactProviderIDPage(session: MediaServerSession, kind: MediaKind,
                              tmdbID: Int) async throws -> MediaServerProviderIDPage {
         throw MediaServerError.unsupportedOperation

@@ -115,9 +115,11 @@ enum SeriesEpisodeCaption {
         return parts.joined(separator: ", ")
     }
 
-    /// Tag drawn over the viewer's primary episode: "CONTINUE" when it is part-watched, else "UP NEXT".
-    static func tag(for episode: MediaItem, primaryEpisodeID: String?) -> String? {
+    /// Tag drawn over the page's current episode: "NOW VIEWING" when the viewer picked it in the rail
+    /// (Silo's PhoneEpisodeRail), else "CONTINUE" when it is part-watched, else "UP NEXT".
+    static func tag(for episode: MediaItem, primaryEpisodeID: String?, pickedByViewer: Bool = false) -> String? {
         guard let primaryEpisodeID, episode.id == primaryEpisodeID else { return nil }
+        if pickedByViewer { return "NOW VIEWING" }
         return progress(for: episode) != nil ? "CONTINUE" : "UP NEXT"
     }
 

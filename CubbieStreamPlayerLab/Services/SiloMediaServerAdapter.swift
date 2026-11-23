@@ -121,6 +121,28 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
                                              startIndex: startIndex, searchTerm: query), client: client)
     }
 
+    var supportsCollections: Bool { true }
+
+    /// MediaBrowser "BoxSet" collections (additive; used by the Movies Collections tab).
+    func collections(session: MediaServerSession, startIndex: Int) async throws -> [MediaCollection] {
+        let client = client(for: session)
+        let page = try await client.itemPage(userID: session.userID, types: "BoxSet", startIndex: startIndex,
+                                             limit: 100)
+        return page.items.map { item in
+            MediaCollection(id: item.id, title: item.name,
+                            imageURL: item.imageTags?["Primary"].flatMap { client.imageURL(itemID: item.id, tag: $0) },
+                            backdropURL: item.backdropImageTags?.first.flatMap { client.backdropURL(itemID: item.id, tag: $0) },
+                            overview: item.overview)
+        }
+    }
+
+    func collectionItems(session: MediaServerSession, collectionID: String) async throws -> [MediaItem] {
+        let client = client(for: session)
+        return try await client.items(userID: session.userID, parentID: collectionID, limit: 200)
+            .filter { $0.type == "Movie" || $0.type == "Series" }
+            .map { mediaItem(from: $0, client: client) }
+    }
+
     func genres(session: MediaServerSession) async throws -> [String] {
         try await client(for: session).genres(userID: session.userID)
     }

@@ -94,6 +94,36 @@ struct MediaCastMember: Hashable, Identifiable {
     let imageURL: URL?
 }
 
+/// A provider collection (for example a Jellyfin/Silo "BoxSet" franchise). Kept separate from
+/// `MediaItem` so collections never enter title lists, playback or kind switches.
+struct MediaCollection: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let imageURL: URL?
+    let backdropURL: URL?
+    let overview: String?
+
+    init(id: String, title: String, imageURL: URL?, backdropURL: URL? = nil, overview: String? = nil) {
+        self.id = id; self.title = title; self.imageURL = imageURL
+        self.backdropURL = backdropURL; self.overview = overview
+    }
+}
+
+extension MediaItem {
+    /// The same item with no saved resume position, for "Start Over". Every other field is kept,
+    /// so playback still routes through the same source, coordinator and progress reporting.
+    func startingOver() -> MediaItem {
+        MediaItem(id: id, title: title, subtitle: subtitle, kind: kind, imageURL: imageURL,
+                  backdropURL: backdropURL, thumbURL: thumbURL, logoURL: logoURL, accent: accent,
+                  overview: overview, year: year, genres: genres, runtimeMinutes: runtimeMinutes,
+                  dateCreated: dateCreated, rating: rating, isPlayed: isPlayed, isFavorite: isFavorite,
+                  resumePositionTicks: 0, seriesName: seriesName, seriesID: seriesID,
+                  seasonNumber: seasonNumber, episodeNumber: episodeNumber,
+                  unplayedItemCount: unplayedItemCount, cast: cast, tmdbID: tmdbID, tvdbID: tvdbID,
+                  imdbID: imdbID)
+    }
+}
+
 struct MediaLibrary: Identifiable, Hashable {
     let id: String
     let name: String

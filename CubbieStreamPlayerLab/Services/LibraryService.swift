@@ -738,6 +738,29 @@ final class LibraryService {
         }
     }
 
+    /// One provider page for a Recommended shelf. Unlike `loadLibraryPage`, nothing here touches
+    /// the Movies/TV grid state, so shelves and the grid never overwrite each other.
+    func libraryShelf(kind: MediaKind, sort: LibrarySort, genre: String?,
+                      watchFilter: LibraryWatchFilter) async throws -> MediaServerPage {
+        guard let context = currentSession else { throw MediaServerError.unauthorized }
+        guard kind == .movie || kind == .series else { throw MediaServerError.unsupportedOperation }
+        return try await adapter.libraryPage(session: context, kind: kind, startIndex: 0,
+                                             sort: sort, genre: genre, watchFilter: watchFilter)
+    }
+
+    /// Whether the active provider serves collections (Movies → Collections tab).
+    var supportsCollections: Bool { isAuthenticated && adapter.supportsCollections }
+
+    func collections() async throws -> [MediaCollection] {
+        guard let context = currentSession else { throw MediaServerError.unauthorized }
+        return try await adapter.collections(session: context, startIndex: 0)
+    }
+
+    func collectionItems(_ collection: MediaCollection) async throws -> [MediaItem] {
+        guard let context = currentSession else { throw MediaServerError.unauthorized }
+        return try await adapter.collectionItems(session: context, collectionID: collection.id)
+    }
+
     func search(query: String, startIndex: Int = 0) async throws -> MediaSearchPage {
         guard let context = currentSession else { throw MediaServerError.unauthorized }
         let page = try await adapter.search(session: context, query: query, startIndex: startIndex)

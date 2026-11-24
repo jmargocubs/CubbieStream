@@ -8,6 +8,7 @@ final class ArtworkSourceStore {
     private let artworkCache = RawArtworkCache(limit: 20 * 1024 * 1024)
     private let artworkDownloadGate = ArtworkDownloadGate(limit: 4)
     private let disk: ArtworkDiskCache
+    private var pendingDiskWrites: [Task<Void, Never>] = []
 
     init(disk: ArtworkDiskCache = .shared) { self.disk = disk }
 
@@ -18,6 +19,13 @@ final class ArtworkSourceStore {
     }
 
     func purgeMemory() { artworkCache.removeAll() }
+
+    /// Test/support hook for deterministic verification of deferred persistence.
+    func flushPersistentWrites() async {
+        let writes = pendingDiskWrites
+        pendingDiskWrites.removeAll(keepingCapacity: true)
+        for write in writes { await write.value }
+    }
 
     func discard(_ data: Data, for key: ArtworkRequestKey) async {
         artworkCache.remove(key.sourceID, matching: data)
@@ -69,18 +77,28 @@ final class ArtworkSourceStore {
             let downloadLane = lane
             let downloadID = UUID()
             let task = Task<Data?, Never> { @MainActor in
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                let diskLookupStartedAt = ProcessInfo.processInfo.systemUptime
+#endif
                 if let cached = await disk.data(for: source), !Task.isCancelled {
 #if DEBUG || ARTWORK_DIAGNOSTICS
-                    ArtworkDiagnostics.record("disk-hit asset=\(ArtworkDiagnostics.asset(url)) bytes=\(cached.count)")
+                    ArtworkDiagnostics.record("disk-hit asset=\(ArtworkDiagnostics.asset(url)) bytes=\(cached.count) lookupMs=\(ArtworkDiagnostics.milliseconds(since: diskLookupStartedAt))")
 #endif
                     self.finishArtworkDownload(source: source, downloadID: downloadID)
                     self.artworkCache.store(cached, for: source)
                     return cached
                 }
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                ArtworkDiagnostics.record("disk-miss asset=\(ArtworkDiagnostics.asset(url)) lookupMs=\(ArtworkDiagnostics.milliseconds(since: diskLookupStartedAt))")
+                let queueStartedAt = ProcessInfo.processInfo.systemUptime
+#endif
                 guard await gate.acquire(lane: downloadLane) else {
                     self.finishArtworkDownload(source: source, downloadID: downloadID)
                     return nil
                 }
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                ArtworkDiagnostics.record("queue asset=\(ArtworkDiagnostics.asset(url)) waitMs=\(ArtworkDiagnostics.milliseconds(since: queueStartedAt)) visible=\(downloadLane.isVisible)")
+#endif
                 self.markArtworkDownloadStarted(source: source, downloadID: downloadID)
 #if DEBUG || ARTWORK_DIAGNOSTICS
                 ArtworkDiagnostics.record("download-start asset=\(ArtworkDiagnostics.asset(url))")
@@ -89,10 +107,12 @@ final class ArtworkSourceStore {
                 await gate.release()
                 guard !Task.isCancelled, self.artworkTasks[source]?.id == downloadID else { return nil }
                 if let data, !data.isEmpty, data.count <= ArtworkDiskCache.maxEntryBytes {
-                    await disk.store(data, for: source)
-                    guard !Task.isCancelled, self.artworkTasks[source]?.id == downloadID else { return nil }
+                    // Publish to the in-memory raw cache before persistent I/O. The disk actor
+                    // serializes file writes, and awaiting it here made a successful network
+                    // response wait behind unrelated cache work before the visible cell could decode.
                     self.artworkCache.store(data, for: source)
                     self.finishArtworkDownload(source: source, downloadID: downloadID)
+                    pendingDiskWrites.append(Task(priority: .utility) { await disk.store(data, for: source) })
                     return data
                 }
                 self.finishArtworkDownload(source: source, downloadID: downloadID)

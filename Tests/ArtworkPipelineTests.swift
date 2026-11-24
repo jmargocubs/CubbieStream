@@ -52,6 +52,7 @@ struct ArtworkPipelineTests {
         let cancelled = await a.value, cold = await b.value
         precondition(cancelled == nil && cold == bytes && calls == 1)
         let coldMS = (ProcessInfo.processInfo.systemUptime - start) * 1_000
+        await store.flushPersistentWrites()
 
         let memoryStart = ProcessInfo.processInfo.systemUptime
         for _ in 0..<100 {
@@ -97,6 +98,7 @@ struct ArtworkPipelineTests {
             precondition(value == bytes)
         }
         precondition(calls - before == 12 && peak == 4)
+        await store.flushPersistentWrites()
         let storedFiles = try FileManager.default.contentsOfDirectory(atPath: root.path)
         precondition(storedFiles.count == 2 && storedFiles.allSatisfy { $0.count == 64 })
 

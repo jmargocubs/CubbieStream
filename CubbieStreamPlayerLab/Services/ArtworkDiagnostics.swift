@@ -14,7 +14,12 @@ enum ArtworkDiagnostics {
     private static let limit = 400
     private static let flashLimit = 800
 
-    static var isEnabled: Bool { true }
+    private static let enabledKey = "KyroArtworkDiagnosticsEnabled"
+    static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
+
+    static func setEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: enabledKey)
+    }
 
     static func asset(_ url: URL) -> String {
         String(format: "%08X", UInt(bitPattern: url.hashValue) & 0xFFFF_FFFF)
@@ -53,12 +58,14 @@ enum ArtworkDiagnostics {
     }
 
     static func record(_ event: String) {
+        guard isEnabled else { return }
         append(event, flash: false)
     }
 
     /// Scroll-flash evidence kept apart from the HTTP ring so downloads cannot
     /// push an eviction or a placeholder paint out of the export.
     static func recordFlash(_ event: String) {
+        guard isEnabled else { return }
         append(event, flash: true)
     }
 

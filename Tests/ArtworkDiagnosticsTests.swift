@@ -11,6 +11,7 @@ import Foundation
 @main
 struct ArtworkDiagnosticsTests {
     static func main() {
+        ArtworkDiagnostics.setEnabled(true)
         ArtworkDiagnostics.clear()
         precondition(ArtworkDiagnostics.snapshot().isEmpty)
 
@@ -62,6 +63,7 @@ struct ArtworkDiagnosticsTests {
         ArtworkDiagnostics.clear()
         precondition(ArtworkDiagnostics.snapshot().isEmpty)
         precondition(ArtworkDiagnostics.flashSnapshot().isEmpty)
+        ArtworkDiagnostics.setEnabled(false)
         print("Artwork diagnostics tests passed")
     }
 }

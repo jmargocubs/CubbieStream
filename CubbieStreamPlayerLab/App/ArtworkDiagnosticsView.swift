@@ -7,12 +7,19 @@ struct ArtworkDiagnosticsView: View {
     @State private var flash: [String] = ArtworkDiagnostics.flashSnapshot()
     @State private var lines: [String] = ArtworkDiagnostics.snapshot()
     @State private var copied = false
+    @State private var diagnosticsEnabled = ArtworkDiagnostics.isEnabled
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Bounded in-memory artwork events. No credentials, tokens, or full URLs.")
                 .font(.footnote)
                 .foregroundStyle(.white.opacity(0.65))
+
+            Toggle("Capture artwork diagnostics", isOn: $diagnosticsEnabled)
+                .tint(KyroTheme.highlight)
+                .onChange(of: diagnosticsEnabled) { _, enabled in
+                    ArtworkDiagnostics.setEnabled(enabled)
+                }
 
             HStack(spacing: 10) {
                 Button {
@@ -37,6 +44,7 @@ struct ArtworkDiagnosticsView: View {
                 flash = []
                 lines = []
                 copied = false
+                diagnosticsEnabled = ArtworkDiagnostics.isEnabled
             } label: {
                 Label("Clear Buffer", systemImage: "trash")
                     .frame(maxWidth: .infinity)

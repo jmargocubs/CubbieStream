@@ -58,5 +58,28 @@ struct PlexContainer: Decodable {
         let grandparentRatingKey: String?
         let parentIndex: Int?
         let index: Int?
+        let Media: [MediaVersion]?
+    }
+    struct MediaVersion: Decodable {
+        let id: Int
+        let container: String?
+        let videoCodec: String?
+        let audioCodec: String?
+        let videoResolution: String?
+        let bitrate: Int?
+        let Part: [Part]?
+    }
+    struct Part: Decodable {
+        let id: Int
+        let key: String?
+        let container: String?
+        let Stream: [Stream]?
+    }
+    struct Stream: Decodable {
+        let id: Int
+        let streamType: Int
+        let codec: String?
+        let selected: Bool?
+        let language: String?
     }
 }

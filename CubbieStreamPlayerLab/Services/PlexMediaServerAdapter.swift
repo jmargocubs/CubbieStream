@@ -4,7 +4,7 @@ struct PlexMediaServerAdapter: MediaServerAdapter {
     let clientIdentifier: String
     let http: URLSession
     var provider: MediaServerProvider { .plex }
-    var operations: Set<MediaServerOperation> { [.savedSession, .libraries, .pagination, .metadata, .artwork] }
+    var operations: Set<MediaServerOperation> { [.savedSession, .libraries, .pagination, .metadata, .artwork, .playbackSources, .playbackProgressReporting] }
 
     init(clientIdentifier: String, session: URLSession = .shared) {
         self.clientIdentifier = clientIdentifier; self.http = session
@@ -77,7 +77,40 @@ struct PlexMediaServerAdapter: MediaServerAdapter {
         guard url.host == session.serverURL.host else { throw PlexError.noSecureConnection }
         return try await api.request(url, token: session.credential)
     }
-    func playbackSource(session: MediaServerSession, itemID: String) async throws -> PlaybackSource { throw PlexError.unsupportedPlayback }
+    var supportsCollections: Bool { true }
+    func collections(session: MediaServerSession, startIndex: Int) async throws -> [MediaCollection] {
+        let body = try await api.container("library/collections", server: session.serverURL,
+                                           token: session.credential,
+                                           query: [URLQueryItem(name: "X-Plex-Container-Start", value: String(startIndex)),
+                                                   URLQueryItem(name: "X-Plex-Container-Size", value: "50")])
+        return (body.Metadata ?? []).map { value in
+            MediaCollection(id: value.ratingKey, title: value.title,
+                            imageURL: value.thumb.flatMap { URL(string: $0, relativeTo: session.serverURL)?.absoluteURL },
+                            backdropURL: value.art.flatMap { URL(string: $0, relativeTo: session.serverURL)?.absoluteURL },
+                            overview: value.summary)
+        }
+    }
+    func collectionItems(session: MediaServerSession, collectionID: String) async throws -> [MediaItem] {
+        let body = try await api.container("library/collections/\(collectionID)/items", server: session.serverURL,
+                                           token: session.credential)
+        return (body.Metadata ?? []).compactMap { map($0, session: session) }
+    }
+    func playlists(session: MediaServerSession) async throws -> [MediaCollection] {
+        let body = try await api.container("playlists", server: session.serverURL, token: session.credential)
+        return (body.Metadata ?? []).map { value in
+            MediaCollection(id: value.ratingKey, title: value.title,
+                            imageURL: value.thumb.flatMap { URL(string: $0, relativeTo: session.serverURL)?.absoluteURL },
+                            overview: value.summary)
+        }
+    }
+    func playlistItems(session: MediaServerSession, playlistID: String) async throws -> [MediaItem] {
+        let body = try await api.container("playlists/\(playlistID)/items", server: session.serverURL,
+                                           token: session.credential)
+        return (body.Metadata ?? []).compactMap { map($0, session: session) }
+    }
+    func playbackSource(session: MediaServerSession, itemID: String) async throws -> PlaybackSource {
+        try await PlexPlaybackService(api: api).source(session: session, itemID: itemID, policy: .direct)
+    }
     func discoveryPage(session: MediaServerSession, kind: DiscoveryKind, startIndex: Int) async throws -> MediaServerPage { throw MediaServerError.unsupportedOperation }
     func search(session: MediaServerSession, query: String, startIndex: Int) async throws -> MediaServerPage { throw MediaServerError.unsupportedOperation }
     func genres(session: MediaServerSession) async throws -> [String] { [] }

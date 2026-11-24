@@ -16,6 +16,32 @@ struct ArtworkRequestKeyTests {
         precondition(cache[ArtworkRequestKey(
             scope: current.scope, url: URL(string: "https://fixture.invalid/other")!, pixelWidth: 480)] == nil,
             "A reused card cannot display another item's artwork")
+
+        func server(_ route: String, scope: String = "jellyfin-a", width: Int = 480) -> ArtworkRequestKey {
+            ArtworkRequestKey(scope: scope, url: URL(string: "https://fixture.invalid/Items/42/Images/\(route)")!,
+                              pixelWidth: width, serverArtwork: true)
+        }
+        let original = server("Primary?tag=rev1&api_key=short-lived")
+        let rotated = server("Primary?api_key=rotated&tag=rev1")
+        precondition(original == rotated && original.sourceID == rotated.sourceID)
+        precondition(original != server("Primary?tag=rev2") && original != server("Thumb?tag=rev1"))
+        precondition(original != server("Primary?tag=rev1", scope: "other-user"))
+        let large = server("Primary?tag=rev1", width: 720)
+        precondition(original != large && original.sourceID == large.sourceID)
+        precondition(original.sourceID.count == 64 && !original.sourceID.contains("rev1"))
+        let resized = ArtworkRequestKey.serverURL(original.url, provider: "jellyfin", pixelWidth: 400)
+        precondition(resized.query?.contains("maxWidth=480") == true && resized.query?.contains("tag=rev1") == true)
+        precondition(ArtworkRequestKey.serverURL(original.url, provider: "silo", pixelWidth: 400) == original.url)
+        let publicA = ArtworkRequestKey(scope: "xtream-a", url: original.url, pixelWidth: 480)
+        let publicB = ArtworkRequestKey(scope: "xtream-a", url: rotated.url, pixelWidth: 480)
+        precondition(publicA != publicB, "Opaque public query items are not safe to canonicalize")
+        precondition(ArtworkRequestKey.accountScope(provider: "silo", server: url, userID: "u")
+                     != ArtworkRequestKey.accountScope(provider: "jellyfin", server: url, userID: "u"))
+        precondition(ArtworkPresentationIdentity(media: "account-a|42", candidates: []).retains(original, for: "account-a|42"))
+        precondition(ArtworkPresentationIdentity(media: "account-a|42", candidates: [rotated]).retains(original, for: "account-a|42"))
+        precondition(!ArtworkPresentationIdentity(media: "account-a|42", candidates: [server("Primary?tag=rev2")])
+            .retains(original, for: "account-a|42"))
+        precondition(!ArtworkPresentationIdentity(media: "account-b|42", candidates: []).retains(original, for: "account-a|42"))
         print("Artwork request key tests passed")
     }
 }

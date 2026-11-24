@@ -680,8 +680,8 @@ struct MoviePosterLink: View {
     var body: some View {
         let availability = (landscape ? MoviePlaybackIntent.resumeSource(for: item) : nil)
             ?? runtime.displayAvailability(for: item)
-        let key = "\(runtime.catalogGeneration)|\(item.id)|\(availability?.id ?? "")|\(availability?.progress?.positionSeconds ?? 0)"
-        let loader = movieArtworkLoader(runtime, providerID: availability?.providerID)
+        let key = "\(runtime.catalogGeneration)|\(item.id)|\(runtime.artworkSourceKey(for: availability))|\(availability?.progress?.positionSeconds ?? 0)"
+        let loader = SiloArtworkLoader.unified(runtime, providerID: availability?.providerID)
         let display = artwork.flatMap { $0.key == key ? $0.item : nil }
             ?? runtime.mediaItem(item, availability: availability)
         NavigationLink(value: MovieDetailRoute(movie: item)) {
@@ -753,9 +753,4 @@ private struct MovieResumeCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(HomeCardPresentation.accessibilityLabel(for: item, includesResume: true))
     }
-}
-
-@MainActor func movieArtworkLoader(_ runtime: UnifiedLibraryRuntime, providerID: UnifiedProviderID?) -> SiloArtworkLoader {
-    guard let providerID, !providerID.rawValue.hasPrefix("xtream:") else { return .publicURL }
-    return .homeProvider(runtime, providerID)
 }

@@ -188,9 +188,12 @@ private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked S
         let displayed = await runtime.displayMediaItem(home.series[0])
         try expect(displayed.id == home.series[0].id && displayed.imageURL == seriesArt,
                    "Home resolves the source artwork without replacing the canonical card identity")
-        let artBytes = await runtime.homeArtworkData(at: seriesArt, providerID: provider2)
+        let accountScope = runtime.homeArtworkScope(for: provider2)
+        let artBytes = await runtime.homeArtworkData(at: seriesArt, providerID: provider2, scope: accountScope)
         try expect(artBytes == Data("srv2.local|/art/series-9".utf8),
                    "Authenticated artwork bytes are requested with the selected provider session")
+        let staleArtwork = await runtime.homeArtworkData(at: seriesArt, providerID: provider2, scope: "previous-account")
+        try expect(staleArtwork == nil, "Artwork captured for a different account must not use the current session")
         let movies = try await runtime.movies(MoviesBrowseQuery(), limit: 10)
         try expect(movies.items.count == 4, "Movies browse reads the merged catalog without a Silo connection")
         guard let movie = movies.items.first(where: { $0.title == providerMovie.title }),
@@ -198,7 +201,8 @@ private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked S
         let resolvedMovie = await runtime.movieMetadata(for: availability)
         try expect(resolvedMovie?.imageURL == movieArt && resolvedMovie?.resumePositionTicks == 870_000_000,
                    "Movie detail artwork and resume metadata must come from the exact provider item")
-        let movieBytes = await runtime.homeArtworkData(at: movieArt, providerID: availability.providerID)
+        let movieBytes = await runtime.homeArtworkData(at: movieArt, providerID: availability.providerID,
+                                                      scope: runtime.homeArtworkScope(for: availability.providerID))
         try expect(movieBytes == Data("srv2.local|/art/movie-9".utf8), "Movie artwork must use the owning session")
         _ = try await runtime.playbackSource(for: MoviePlaybackIntent.startOver.availability(availability))
         try expect(adapter2.lastRequestedPlaybackItemID == "movie/9:opaque", "Movie start-over preserves the opaque playback ID")

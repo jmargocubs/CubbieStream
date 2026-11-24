@@ -60,7 +60,8 @@ private struct TelevisionEpisodeLink: View {
     var body: some View {
         NavigationLink(value: MovieDetailRoute(movie: entry.series, episode: entry.selection)) {
             VStack(alignment: .leading, spacing: 4) {
-                SiloItemArtwork(item: entry.episode, loader: movieArtworkLoader(runtime, providerID: entry.source.providerID),
+                SiloItemArtwork(item: entry.episode, loader: .unified(runtime, providerID: entry.source.providerID,
+                                                                    expectedScope: entry.artworkScope),
                                 style: .still, targetPixelWidth: 720)
                     .frame(width: HomeFeedMetrics.stillWidth, height: HomeFeedMetrics.stillHeight())
                     .clipped()

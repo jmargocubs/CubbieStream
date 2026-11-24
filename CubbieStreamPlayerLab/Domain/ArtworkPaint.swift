@@ -16,6 +16,19 @@ enum ArtworkPaint {
     }
 }
 
+/// Identifies a rendered image separately from the currently available URLs.
+/// During metadata hydration an item can temporarily have no candidates;
+/// that is not evidence that an already loaded image is obsolete.
+struct ArtworkPresentationIdentity: Equatable {
+    let media: String?
+    let candidates: [ArtworkRequestKey]
+
+    func retains(_ loaded: ArtworkRequestKey, for previousMedia: String?) -> Bool {
+        guard media == previousMedia else { return false }
+        return candidates.contains(loaded) || (candidates.isEmpty && media != nil)
+    }
+}
+
 /// When newly arrived artwork fades in. Artwork already in the decoded cache
 /// paints at once, and Reduce Motion turns the fade off.
 enum ArtworkReveal {

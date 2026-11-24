@@ -26,11 +26,16 @@ enum ArtworkPrefetch {
     @MainActor
     private static func warmArtwork(for item: MediaItem, service: LibraryService,
                                     wide: Bool, targetPixelWidth: CGFloat) {
-        guard item.kind == .episode || item.tmdbID != nil else { return }
         guard item.kind == .episode || item.kind == .movie || item.kind == .series else { return }
         Task(priority: .utility) {
             guard await ArtworkPrefetchBudget.shared.acquire() else { return }
             defer { Task { await ArtworkPrefetchBudget.shared.release() } }
+            if item.tmdbID == nil, item.kind != .episode,
+               let url = SiloArtworkPlan.candidates(for: item, style: wide ? .still : .poster).first,
+               let key = ArtworkDecoding.requestKey(at: url, service: service, targetPixelWidth: targetPixelWidth) {
+                _ = await ArtworkDecoding.image(for: key, service: service, lane: ArtworkFetchLane(visible: false))
+                return
+            }
             let plan: ArtworkPrefetchPlanning.ImagePlan
             let path: String?
             if item.kind == .episode {
@@ -54,7 +59,7 @@ enum ArtworkPrefetch {
             }
             guard let url = TMDBImage.url(path: path, size: plan.size),
                   TMDBImageLoader.shared.cached(url, maxPixel: CGFloat(plan.pixelWidth)) == nil else { return }
-            _ = await TMDBImageLoader.shared.image(for: url, maxPixel: CGFloat(plan.pixelWidth))
+            _ = await TMDBImageLoader.shared.image(for: url, maxPixel: CGFloat(plan.pixelWidth), prefetch: true)
         }
     }
 }

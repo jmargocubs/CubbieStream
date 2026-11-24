@@ -78,7 +78,7 @@ final class UnifiedLibraryRuntime {
     private(set) var catalogGeneration = 0
     @ObservationIgnored private let connectionStore: ConnectionStore?
     @ObservationIgnored private let index: UnifiedLibraryIndex
-    @ObservationIgnored private var serverSessions: [UnifiedProviderID: (any MediaServerAdapter, MediaServerSession)] = [:]
+    private var serverSessions: [UnifiedProviderID: (any MediaServerAdapter, MediaServerSession)] = [:]
     @ObservationIgnored private var iptvService: IPTVService?
     private var needsPrepareAgain = false
 
@@ -111,7 +111,7 @@ final class UnifiedLibraryRuntime {
         isPreparing = true; preparationError = nil
         defer { isPreparing = false }
         var current = Set<UnifiedProviderID>()
-        serverSessions.removeAll(keepingCapacity: true)
+        var restored: [UnifiedProviderID: (any MediaServerAdapter, MediaServerSession)] = [:]
         for connection in connectionStore?.connections ?? [] {
             guard connection.provider.isAvailable,
                   let credential = connectionStore?.credential(for: connection.id),
@@ -119,7 +119,12 @@ final class UnifiedLibraryRuntime {
                   let session = adapter.restoreSession(from: credential) else { continue }
             let id = UnifiedProviderMapping.mediaServerID(connectionID: connection.id)
             current.insert(id)
-            serverSessions[id] = (adapter, session)
+            restored[id] = (adapter, session)
+        }
+        // Publish atomically; an unrelated provider refresh must not temporarily
+        // make the current account's artwork keys disappear between actor hops.
+        serverSessions = restored
+        for (id, (adapter, session)) in restored {
             await index.register(UnifiedMediaServerSource(providerID: id, adapter: adapter, session: session))
         }
         for provider in iptv.providers where provider.kind == .xtream {
@@ -198,6 +203,9 @@ final class UnifiedLibraryRuntime {
     func televisionFeeds() async throws -> [TelevisionFeed] {
         let generation = catalogGeneration
         let contexts = serverSessions
+        let artworkScopes = contexts.keys.reduce(into: [UnifiedProviderID: String]()) {
+            $0[$1] = homeArtworkScope(for: $1)
+        }
         let kinds = TelevisionFeed.Kind.allCases
         let fetched = await withTaskGroup(of: [(UnifiedProviderID, TelevisionFeed.Kind, [MediaItem])].self) { group in
             for (id, (adapter, session)) in contexts {
@@ -234,7 +242,9 @@ final class UnifiedLibraryRuntime {
                           let source = record.availability.first, seen.insert(source.id).inserted,
                           kind != .resume || MoviePlaybackIntent.resumeSource(for: record) != nil,
                           kind != .nextUp || !item.isPlayed else { continue }
-                    if rows.count < 80 { rows.append(.init(series: show, episode: item, source: source)) }
+                    if rows.count < 80, let scope = artworkScopes[provider] {
+                        rows.append(.init(series: show, episode: item, source: source, artworkScope: scope))
+                    }
                 }
             }
             return rows.isEmpty ? nil : TelevisionFeed(kind: kind, entries: rows)
@@ -490,13 +500,14 @@ final class UnifiedLibraryRuntime {
     /// never enter the persisted unified index; the exact provider ID is used at display time.
     func displayMediaItem(_ item: UnifiedLibraryItem, availability chosen: UnifiedAvailability? = nil) async -> MediaItem {
         guard let availability = chosen ?? displayAvailability(for: item) else { return mediaItem(item) }
+        let scope = homeArtworkScope(for: availability.providerID)
         let original: MediaItem?
         if let (adapter, session) = serverSessions[availability.providerID] {
             original = try? await adapter.item(session: session, id: availability.providerItemID)
         } else if let iptvService {
             original = await iptvService.vodItem(id: availability.providerItemID)
         } else { original = nil }
-        if let original {
+        if let original, !Task.isCancelled, scope == homeArtworkScope(for: availability.providerID) {
             let fallback = mediaItem(item, availability: availability)
             return MediaItem(id: item.id, title: fallback.title, subtitle: fallback.subtitle,
                              kind: fallback.kind, imageURL: original.imageURL,
@@ -512,8 +523,26 @@ final class UnifiedLibraryRuntime {
         return mediaItem(item, availability: availability)
     }
 
-    func homeArtworkData(at url: URL, providerID: UnifiedProviderID) async -> Data? {
-        guard let (adapter, session) = serverSessions[providerID] else { return nil }
+    func homeArtworkScope(for providerID: UnifiedProviderID) -> String {
+        if providerID.rawValue.hasPrefix("xtream:") { return providerID.rawValue }
+        guard let (adapter, session) = serverSessions[providerID] else { return "unavailable|\(providerID.rawValue)" }
+        return ArtworkRequestKey.accountScope(provider: adapter.provider.rawValue,
+                                              server: session.serverURL, userID: session.userID)
+    }
+
+    func artworkSourceKey(for source: UnifiedAvailability?) -> String {
+        guard let source else { return "unavailable" }
+        return "\(homeArtworkScope(for: source.providerID))|\(source.id)"
+    }
+
+    func homeArtworkKey(at url: URL, providerID: UnifiedProviderID, pixelWidth: Int) -> ArtworkRequestKey? {
+        guard let (adapter, _) = serverSessions[providerID] else { return nil }
+        return ArtworkRequestKey(scope: homeArtworkScope(for: providerID), url: ArtworkRequestKey.serverURL(
+            url, provider: adapter.provider.rawValue, pixelWidth: pixelWidth), pixelWidth: pixelWidth, serverArtwork: true)
+    }
+
+    func homeArtworkData(at url: URL, providerID: UnifiedProviderID, scope: String) async -> Data? {
+        guard homeArtworkScope(for: providerID) == scope, let (adapter, session) = serverSessions[providerID] else { return nil }
         return try? await adapter.artworkData(session: session, at: url)
     }
 

@@ -9,14 +9,14 @@ struct UnifiedSeriesDetailView: View {
 
     @Environment(PlaybackCoordinator.self) private var playback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var artwork: MediaItem?
+    @State private var artwork: (key: String, item: MediaItem)?
     @State private var inventory = SeriesInventory()
     @State private var seasons: [MediaItem] = []
     @State private var season: Int?
     @State private var loaded = SeriesSeasonEpisodes()
     @State private var cards: [MediaItem] = []
     @State private var episodesByID: [String: UnifiedLibraryItem] = [:]
-    @State private var artworkSources: [String: UnifiedProviderID] = [:]
+    @State private var artworkSources: [String: (provider: UnifiedProviderID, scope: String)] = [:]
     @State private var selectedEpisode: String?
     @State private var viewerPicked = false
     @State private var loadingSeasons = true
@@ -31,8 +31,12 @@ struct UnifiedSeriesDetailView: View {
     @State private var revision = 0
     @State private var triedShelfPlay = false
 
-    private var display: MediaItem { artwork ?? runtime.mediaItem(series) }
-    private var loader: SiloArtworkLoader { movieArtworkLoader(runtime, providerID: runtime.displayAvailability(for: series)?.providerID) }
+    private var artworkSource: UnifiedAvailability? { runtime.displayAvailability(for: series) }
+    private var artworkKey: String { runtime.artworkSourceKey(for: artworkSource) }
+    private var display: MediaItem {
+        artwork.flatMap { $0.key == artworkKey ? $0.item : nil } ?? runtime.mediaItem(series)
+    }
+    private var loader: SiloArtworkLoader { .unified(runtime, providerID: artworkSource?.providerID) }
     private var current: UnifiedLibraryItem? { selectedEpisode.flatMap { episodesByID[$0] } }
     private var currentCard: MediaItem? { cards.first { $0.id == selectedEpisode } }
     private var showResume: Bool { current.flatMap(MoviePlaybackIntent.resumeSource(for:)) != nil }
@@ -73,9 +77,11 @@ struct UnifiedSeriesDetailView: View {
         .toolbarBackground(SiloColor.background, for: .navigationBar)
         .toolbarBackground(showsBar ? .visible : .hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
-        .task(id: runtime.catalogGeneration) {
-            let item = await runtime.displayMediaItem(series)
-            if !Task.isCancelled { artwork = item }
+        .task(id: "\(artworkKey)|\(runtime.catalogGeneration)") {
+            let source = artworkSource
+            let key = runtime.artworkSourceKey(for: source)
+            let item = await runtime.displayMediaItem(series, availability: source)
+            if !Task.isCancelled, key == artworkKey { artwork = (key, item) }
         }
         .task(id: runtime.catalogGeneration) { await loadInventory() }
         .task(id: SeasonLoadKey(season: season, revision: revision, generation: runtime.catalogGeneration)) {
@@ -137,7 +143,10 @@ struct UnifiedSeriesDetailView: View {
                 seasons: seasons, selectedSeasonID: season.map(String.init), episodes: cards,
                 currentEpisodeID: selectedEpisode, currentIsViewerPick: viewerPicked,
                 isLoading: loadingEpisodes, isLoadingSeasons: loadingSeasons, isPreparingPlayback: starting,
-                loader: loader, episodeLoader: { card in movieArtworkLoader(runtime, providerID: artworkSources[card.id]) },
+                loader: loader, episodeLoader: { card in
+                    let source = artworkSources[card.id]
+                    return .unified(runtime, providerID: source?.provider, expectedScope: source?.scope)
+                },
                 episodeTitleLineLimit: 2,
                 currentIsVerifiedNextUp: current.map { episode in
                     inventory.nextUp.contains { hint in episode.availability.contains { $0.id == hint.sourceID } }
@@ -192,6 +201,9 @@ struct UnifiedSeriesDetailView: View {
 
     private func loadSeason(_ number: Int) async {
         loadingEpisodes = true
+        let scopes = (inventory.seasons[number] ?? []).reduce(into: [UnifiedProviderID: String]()) {
+            $0[$1.series.providerID] = runtime.homeArtworkScope(for: $1.series.providerID)
+        }
         let result = await runtime.seriesSeason(number, inventory: inventory, seriesID: series.id)
         guard !Task.isCancelled, season == number else { return }
         loaded = result
@@ -199,7 +211,9 @@ struct UnifiedSeriesDetailView: View {
         artworkSources = [:]
         cards = result.items.map { episode in
             let source = runtime.displayAvailability(for: episode)
-            artworkSources[episode.id] = source?.providerID
+            if let provider = source?.providerID, let scope = scopes[provider] {
+                artworkSources[episode.id] = (provider, scope)
+            }
             let raw = source.flatMap { result.providerItems[$0.id] }
             let fallback = runtime.mediaItem(episode, availability: source)
             return MediaItem(id: episode.id, title: raw?.title ?? episode.title, subtitle: "", kind: .episode,

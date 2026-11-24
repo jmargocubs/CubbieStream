@@ -69,25 +69,9 @@ final class LibraryService {
     private var discoveryGeneration = 0
     private var movieQuerySignature = "Title||All"
     private var showQuerySignature = "Title||All"
-    @ObservationIgnored private let artworkCache = RawArtworkCache(limit: 40 * 1024 * 1024)
-    @ObservationIgnored private let artworkDownloadGate = ArtworkDownloadGate(limit: 4)
-    @ObservationIgnored private var memoryWarningObserver: NSObjectProtocol?
     /// Parent-series TMDB IDs for episode artwork, keyed by session scope and series ID.
     @ObservationIgnored private var seriesTMDBIDs: [String: Int] = [:]
     @ObservationIgnored private var pendingSeriesTMDBIDs: [String: Task<Int?, Never>] = [:]
-    private struct ArtworkDownload {
-        let id: UUID
-        let task: Task<Data?, Never>
-        let lane: ArtworkFetchLane
-        var waiters: Set<UUID>
-        var cancelGeneration: UUID?
-        var started = false
-    }
-    @ObservationIgnored private var artworkTasks: [URL: ArtworkDownload] = [:]
-    @ObservationIgnored private var artworkOrphans = ArtworkOrphanRetention<URL>(limit: 2)
-    /// Keep a download alive briefly after Lazy stack recycling cancels the
-    /// last waiter, so the next visible card can join the same request.
-    private static let artworkRecycleGraceNanoseconds: UInt64 = 350_000_000
     /// Featured-series Next Up resolved beyond the prefetched page, tracked as
     /// observable state so carousel buttons update once resolution lands.
     private(set) var resolvedNextUpBySeries: [String: MediaItem] = [:]
@@ -251,13 +235,6 @@ final class LibraryService {
             // Existing injected session stores keep their established test behavior.
             connectionStore = nil
         }
-        memoryWarningObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.didReceiveMemoryWarningNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.artworkCache.removeAll() }
-        }
         if let connectionStore {
             do { try connectionStore.migrateLegacySessionIfNeeded() }
             catch {
@@ -342,10 +319,6 @@ final class LibraryService {
         token = nil; user = nil; isAuthenticated = false; serverInfo = nil; libraries = []; movies = []; shows = []
         movieTotal = 0; showTotal = 0; discoveryRows = []; featuredItems = []; featuredItem = nil; nextUpEpisodes = []; availableMovieGenres = []
         resolvedNextUpBySeries = [:]; resolvedNextUpIdentifiers = []; inFlightNextUpResolutions = []; failedNextUpResolution = []
-        artworkTasks.values.forEach { $0.task.cancel() }
-        artworkTasks.removeAll()
-        artworkOrphans = ArtworkOrphanRetention<URL>(limit: 2)
-        artworkCache.removeAll()
         playbackStartup.reset()
         resetTrendingAvailability()
     }
@@ -361,14 +334,24 @@ final class LibraryService {
 #endif
 
 #if DEBUG || ARTWORK_DIAGNOSTICS
-    /// `hit` is stored bytes, `inflight` is a download still running, `miss` is neither.
-    /// The lookup does not count as a use of the raw cache.
     func artworkAvailability(for url: URL) -> String {
-        if artworkCache.contains(url) { return "hit" }
-        if artworkTasks[url] != nil { return "inflight" }
-        return "miss"
+        ArtworkSourceStore.shared.availability(for: artworkKey(at: url, pixelWidth: 0))
     }
 #endif
+
+    var artworkAccountScope: String {
+        ArtworkRequestKey.accountScope(provider: adapter.provider.rawValue, server: serverURL, userID: user?.id ?? "")
+    }
+
+    func artworkKey(at url: URL, pixelWidth: Int) -> ArtworkRequestKey {
+        ArtworkRequestKey(scope: artworkAccountScope, url: ArtworkRequestKey.serverURL(
+            url, provider: adapter.provider.rawValue, pixelWidth: pixelWidth), pixelWidth: pixelWidth, serverArtwork: true)
+    }
+
+    func fetchArtwork(at url: URL, scope: String) async -> Data? {
+        guard artworkAccountScope == scope, let context = currentSession else { return nil }
+        return try? await adapter.artworkData(session: context, at: url)
+    }
 
     func artworkData(for item: MediaItem) async -> Data? {
         guard let imageURL = item.imageURL else { return nil }
@@ -376,122 +359,13 @@ final class LibraryService {
     }
 
     func artworkData(at url: URL, lane: ArtworkFetchLane = ArtworkFetchLane(visible: true)) async -> Data? {
-        if let cached = artworkCache.data(for: url) {
-#if DEBUG || ARTWORK_DIAGNOSTICS
-            ArtworkDiagnostics.record("raw-hit asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url)) bytes=\(cached.count)")
-#endif
-            return cached
+        guard let context = currentSession else { return nil }
+        let scope = artworkScope
+        let adapter = adapter
+        let result = await ArtworkSourceStore.shared.data(for: artworkKey(at: url, pixelWidth: 0), lane: lane) {
+            try? await adapter.artworkData(session: context, at: $0)
         }
-        let waiterID = UUID()
-        let download: ArtworkDownload
-        if var existing = artworkTasks[url] {
-#if DEBUG || ARTWORK_DIAGNOSTICS
-            ArtworkDiagnostics.record("download-joined asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url))")
-#endif
-            if lane.isVisible { existing.lane.promoteToVisible() }
-            existing.waiters.insert(waiterID)
-            existing.cancelGeneration = nil
-            artworkOrphans.join(url)
-            artworkTasks[url] = existing
-            download = existing
-        } else {
-#if DEBUG || ARTWORK_DIAGNOSTICS
-            ArtworkDiagnostics.record("download-start asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url))")
-#endif
-            guard let context = currentSession else { return nil }
-            let adapter = adapter
-            let gate = artworkDownloadGate
-            let downloadLane = lane
-            let downloadID = UUID()
-            let generation = sessionGeneration
-            let task = Task<Data?, Never> { @MainActor in
-                guard await gate.acquire(lane: downloadLane) else { return nil }
-                self.markArtworkDownloadStarted(url: url, downloadID: downloadID)
-                if Task.isCancelled {
-                    await gate.release()
-                    self.finishArtworkDownload(url: url, downloadID: downloadID)
-                    return nil
-                }
-                let data = try? await adapter.artworkData(session: context, at: url)
-                await gate.release()
-                if let data, generation == self.sessionGeneration {
-                    self.artworkCache.store(data, for: url)
-                }
-                self.finishArtworkDownload(url: url, downloadID: downloadID)
-                return data
-            }
-            download = ArtworkDownload(id: downloadID, task: task, lane: downloadLane, waiters: [waiterID], cancelGeneration: nil)
-            artworkTasks[url] = download
-        }
-        let generation = sessionGeneration
-        let data = await withTaskCancellationHandler {
-            let value = await download.task.value
-            releaseArtworkWaiter(at: url, downloadID: download.id, waiterID: waiterID)
-            return Task.isCancelled ? nil : value
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.releaseArtworkWaiter(at: url, downloadID: download.id, waiterID: waiterID)
-            }
-        }
-        guard generation == sessionGeneration else { return nil }
-        if let data { artworkCache.store(data, for: url) }
-        return data
-    }
-
-    private func releaseArtworkWaiter(at url: URL, downloadID: UUID, waiterID: UUID) {
-        guard var download = artworkTasks[url], download.id == downloadID,
-              download.waiters.remove(waiterID) != nil else { return }
-        if download.waiters.isEmpty {
-            let generation = UUID()
-            download.cancelGeneration = generation
-            artworkTasks[url] = download
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: Self.artworkRecycleGraceNanoseconds)
-                self?.expireArtworkDownload(at: url, downloadID: downloadID, generation: generation)
-            }
-        } else {
-            download.cancelGeneration = nil
-            artworkTasks[url] = download
-        }
-    }
-
-    private func markArtworkDownloadStarted(url: URL, downloadID: UUID) {
-        guard var download = artworkTasks[url], download.id == downloadID else { return }
-        download.started = true
-        artworkTasks[url] = download
-    }
-
-    /// A cell that returns within the recycle grace joins this task. After that,
-    /// a transfer that has already started is allowed to finish into the raw
-    /// cache. One that is still waiting for a slot is cancelled, and only two
-    /// off-screen transfers are kept.
-    private func expireArtworkDownload(at url: URL, downloadID: UUID, generation: UUID) {
-        guard let pending = artworkTasks[url], pending.id == downloadID,
-              pending.cancelGeneration == generation, pending.waiters.isEmpty else { return }
-        let cancel = artworkOrphans.detach(key: url, started: pending.started)
-        for doomed in cancel {
-            cancelArtworkDownload(at: doomed)
-        }
-#if DEBUG || ARTWORK_DIAGNOSTICS
-        if pending.started && !cancel.contains(url) {
-            ArtworkDiagnostics.record("download-retain asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url))")
-        }
-#endif
-    }
-
-    private func cancelArtworkDownload(at url: URL) {
-        guard let download = artworkTasks.removeValue(forKey: url) else { return }
-        artworkOrphans.finish(url)
-        download.task.cancel()
-#if DEBUG || ARTWORK_DIAGNOSTICS
-        ArtworkDiagnostics.record("download-cancel asset=\(ArtworkDiagnostics.asset(url)) kind=\(ArtworkDiagnostics.kind(url)) started=\(download.started)")
-#endif
-    }
-
-    private func finishArtworkDownload(url: URL, downloadID: UUID) {
-        artworkOrphans.finish(url)
-        guard artworkTasks[url]?.id == downloadID else { return }
-        artworkTasks[url] = nil
+        return scope == artworkScope && !Task.isCancelled ? result : nil
     }
 
     func seasons(for series: MediaItem) async throws -> [MediaItem] {
@@ -1526,47 +1400,6 @@ final class LibraryService {
         if seriesExternalIDCache.count >= 200 { seriesExternalIDCache.removeAll() }
         seriesExternalIDCache[key] = ids
         return ids
-    }
-
-    deinit {
-        if let memoryWarningObserver {
-            NotificationCenter.default.removeObserver(memoryWarningObserver)
-        }
-    }
-}
-
-/// Raw downloaded bytes. The cost limit and a memory warning can drop entries.
-/// Backgrounding does not.
-@MainActor
-private final class RawArtworkCache {
-    private var budget: ArtworkMemoryBudget<URL>
-    private var bytes: [URL: Data] = [:]
-
-    init(limit: Int) {
-        budget = ArtworkMemoryBudget(limit: limit)
-    }
-
-    func contains(_ url: URL) -> Bool { bytes[url] != nil }
-
-    func data(for url: URL) -> Data? {
-        guard let data = bytes[url] else { return nil }
-        budget.touch(url)
-        return data
-    }
-
-    func store(_ data: Data, for url: URL) {
-        let evicted = budget.store(key: url, cost: data.count)
-        for item in evicted { bytes[item.key] = nil }
-        if budget.contains(url) {
-            bytes[url] = data
-        } else {
-            bytes[url] = nil
-        }
-    }
-
-    func removeAll() {
-        bytes.removeAll()
-        _ = budget.removeAll()
     }
 }
 

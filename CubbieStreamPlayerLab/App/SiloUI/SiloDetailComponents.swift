@@ -211,10 +211,14 @@ struct SiloLogoTitle: View {
     let title: String
     let height: CGFloat
     @State private var image: UIImage?
+    @State private var loadedKey: ArtworkRequestKey?
 
     var body: some View {
+        let keys = urls.compactMap { loader.key(at: $0, width: 900) }
+        let retained = loadedKey.flatMap { keys.contains($0) ? image : nil }
+        let shown = retained ?? keys.lazy.compactMap { ArtworkDecoding.cachedImage(for: $0) }.first
         Group {
-            if let image {
+            if let image = shown {
                 Image(uiImage: image).resizable().scaledToFit()
                     .frame(maxWidth: .infinity).frame(height: height)
                     .shadow(color: .black.opacity(0.4), radius: 10)
@@ -225,12 +229,15 @@ struct SiloLogoTitle: View {
                 SiloHeroTitle(title: title)
             }
         }
-        .task(id: urls.map(\.absoluteString).joined(separator: "|") + loader.scope) {
-            image = nil
-            for url in urls {
-                let loaded = await loader.image(at: url, width: 900)
+        .task(id: keys) {
+            for key in keys {
+                if key == loadedKey, image != nil { return }
+                let loaded = await loader.image(for: key)
                 guard !Task.isCancelled else { return }
-                if let loaded { withAnimation(.easeOut(duration: SiloMetrics.slowDuration)) { image = loaded }; return }
+                if let loaded {
+                    withAnimation(.easeOut(duration: SiloMetrics.slowDuration)) { image = loaded; loadedKey = key }
+                    return
+                }
             }
         }
     }

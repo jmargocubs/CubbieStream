@@ -281,26 +281,31 @@ struct JellyfinAPIClient {
         return candidate == server
     }
 
+    private static let artworkSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        return URLSession(configuration: configuration)
+    }()
+
     func artworkData(url: URL) async throws -> Data {
         guard isServerOrigin(url) else {
             throw JellyfinAPIError.invalidResponse("Artwork URL does not belong to the connected server.")
         }
         var request = URLRequest(url: url)
-        request.cachePolicy = .returnCacheDataElseLoad
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 20
         request.setValue("KyroX/1.0", forHTTPHeaderField: "X-Application")
         if let header = authorizationHeader { request.setValue(header.value, forHTTPHeaderField: header.name) }
+        let transport = session === URLSession.shared ? Self.artworkSession : session
+        let metrics = ArtworkFetchMetrics()
 #if DEBUG || ARTWORK_DIAGNOSTICS
         let startedAt = ProcessInfo.processInfo.systemUptime
-        let metrics = ArtworkFetchMetrics()
 #endif
         let result: (Data, URLResponse)
         do {
-#if DEBUG || ARTWORK_DIAGNOSTICS
-            result = try await session.data(for: request, delegate: metrics)
-#else
-            result = try await session.data(for: request)
-#endif
+            result = try await transport.data(for: request, delegate: metrics)
         } catch {
 #if DEBUG || ARTWORK_DIAGNOSTICS
             let nsError = error as NSError
@@ -555,10 +560,23 @@ private extension String {
     func ifEmpty(_ fallback: String) -> String { isEmpty ? fallback : self }
 }
 
+/// Do not forward a media-server authorization header to an external redirect.
+private final class ArtworkFetchMetrics: NSObject, URLSessionDataDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        func origin(_ url: URL?) -> String? {
+            guard let scheme = url?.scheme?.lowercased(), let host = url?.host?.lowercased() else { return nil }
+            return "\(scheme)|\(host)|\(url?.port ?? (scheme == "https" ? 443 : 80))"
+        }
+        guard let from = origin(task.originalRequest?.url), from == origin(request.url) else { return nil }
+        return request
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                    willCacheResponse proposedResponse: CachedURLResponse) async -> CachedURLResponse? { nil }
+
 #if DEBUG || ARTWORK_DIAGNOSTICS
-/// Records whether URLCache or the network produced one artwork response.
-/// Diagnostics builds only. The delegate does not change the request.
-private final class ArtworkFetchMetrics: NSObject, URLSessionTaskDelegate {
     private let lock = NSLock()
     private var stored = "unknown"
 
@@ -580,5 +598,5 @@ private final class ArtworkFetchMetrics: NSObject, URLSessionTaskDelegate {
         stored = value
         lock.unlock()
     }
-}
 #endif
+}

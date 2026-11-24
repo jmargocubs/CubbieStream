@@ -9,6 +9,7 @@ struct MovieCinematicDetailView: View {
     @Environment(PlaybackCoordinator.self) private var playback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var metadata: [String: MediaItem] = [:]
+    @State private var artworkScopes: [String: String] = [:]
     @State private var credits = TMDBTitleCredits.empty
     @State private var related: [UnifiedLibraryItem] = []
     @State private var showsNavigationBar = false
@@ -44,7 +45,8 @@ struct MovieCinematicDetailView: View {
         displayedSource.flatMap { metadata[$0.id] } ?? runtime.mediaItem(movie)
     }
     private var loader: SiloArtworkLoader {
-        movieArtworkLoader(runtime, providerID: displayedSource?.providerID)
+        let source = displayedSource
+        return .unified(runtime, providerID: source?.providerID, expectedScope: source.flatMap { artworkScopes[$0.id] })
     }
 
     var body: some View {
@@ -182,7 +184,10 @@ struct MovieCinematicDetailView: View {
         metadata = metadata.filter { key, _ in current.contains { $0.id == key } }
         for source in order {
             if Task.isCancelled { return }
-            if let item = await runtime.movieMetadata(for: source), !Task.isCancelled {
+            let scope = runtime.homeArtworkScope(for: source.providerID)
+            if let item = await runtime.movieMetadata(for: source), !Task.isCancelled,
+               scope == runtime.homeArtworkScope(for: source.providerID) {
+                artworkScopes[source.id] = scope
                 metadata[source.id] = item
             }
         }

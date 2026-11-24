@@ -17,6 +17,7 @@ struct TelevisionFeed: Identifiable {
         let series: UnifiedLibraryItem
         let episode: MediaItem
         let source: UnifiedAvailability
+        let artworkScope: String
         var id: String { source.id }
         var selection: SeriesEpisodeSelection { .init(sourceID: id, season: episode.seasonNumber) }
     }

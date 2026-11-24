@@ -7,11 +7,12 @@ import UIKit
 /// LibraryService; this layer also shares the off-main decode among callers.
 @MainActor
 enum ArtworkDecoding {
-    nonisolated static let decodedCostLimit = 48 * 1024 * 1024
+    nonisolated static let decodedCostLimit = 64 * 1024 * 1024
     /// NSCache discards every object when iOS backgrounds the app, even under
     /// its cost limit. This store evicts only for the cost limit and for an
     /// explicit memory warning.
     private static let cache = DecodedArtworkCache(limit: decodedCostLimit)
+    private static let decodeGate = ArtworkDownloadGate(limit: 3)
     private static var memoryWarningObserver: NSObjectProtocol?
 
     private static func installMemoryWarningHandler() {
@@ -37,9 +38,39 @@ enum ArtworkDecoding {
     private static let recycleGraceNanoseconds: UInt64 = 350_000_000
 
     static func requestKey(at url: URL?, service: LibraryService?, targetPixelWidth: CGFloat) -> ArtworkRequestKey? {
-        guard let url, let service, targetPixelWidth >= 32 else { return nil }
-        let width = Int(min(1600, max(120, targetPixelWidth)).rounded(.up))
-        return ArtworkRequestKey(scope: service.artworkScope, url: url, pixelWidth: width)
+        guard let url, let service, service.isAuthenticated, targetPixelWidth >= 32 else { return nil }
+        return service.artworkKey(at: url, pixelWidth: pixelWidth(targetPixelWidth))
+    }
+
+    static func pixelWidth(_ width: CGFloat) -> Int {
+        guard width.isFinite else { return 480 }
+        return Int((min(1600, max(120, width)) / 32).rounded(.up)) * 32
+    }
+
+    // Separate from the authenticated transport: no cookies, server auth headers,
+    // or Foundation URLCache. The source store is the only persistent cache.
+    private static let publicSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 20
+        return URLSession(configuration: config)
+    }()
+
+    static func publicImage(for key: ArtworkRequestKey, lane: ArtworkFetchLane = ArtworkFetchLane(visible: true),
+                            longestEdge: Bool = false, using session: URLSession? = nil) async -> UIImage? {
+        guard ["http", "https"].contains(key.url.scheme?.lowercased() ?? "") else { return nil }
+        return await image(for: key, lane: lane, longestEdge: longestEdge) { url in
+            var request = URLRequest(url: url)
+            request.setValue("image/*", forHTTPHeaderField: "Accept")
+            guard let (bytes, response) = try? await (session ?? publicSession).data(for: request),
+                  let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            // Xtream CDNs do not always supply an image MIME type. ImageIO
+            // validates these sources; keep TMDB's existing stricter check.
+            if key.scope == "tmdb", http.mimeType?.hasPrefix("image/") != true { return nil }
+            return bytes
+        }
     }
 
     /// Synchronous lookup lets a newly recreated SwiftUI cell render a decoded
@@ -83,6 +114,7 @@ enum ArtworkDecoding {
         ArtworkCacheMonitor.noteMemoryWarning()
 #endif
         cache.removeAll()
+        ArtworkSourceStore.shared.purgeMemory()
     }
 
     static func image(at url: URL?, service: LibraryService?, targetPixelWidth: CGFloat) async -> UIImage? {
@@ -93,8 +125,19 @@ enum ArtworkDecoding {
 
     static func image(for key: ArtworkRequestKey, service: LibraryService,
                       lane: ArtworkFetchLane = ArtworkFetchLane(visible: true)) async -> UIImage? {
+        let session = service.artworkScope
+        guard service.isAuthenticated, service.artworkAccountScope == key.scope else { return nil }
+        let result = await image(for: key, lane: lane) { url in
+            await service.fetchArtwork(at: url, scope: key.scope)
+        }
+        return service.artworkScope == session ? result : nil
+    }
+
+    static func image(for key: ArtworkRequestKey, lane: ArtworkFetchLane = ArtworkFetchLane(visible: true),
+                      longestEdge: Bool = false,
+                      fetch: @escaping @MainActor (URL) async -> Data?) async -> UIImage? {
         installMemoryWarningHandler()
-        guard service.artworkScope == key.scope else { return nil }
+        guard !Task.isCancelled else { return nil }
         if let cached = cache.image(for: key) {
 #if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.record("decoded-hit asset=\(ArtworkDiagnostics.asset(key.url)) width=\(key.pixelWidth)")
@@ -114,25 +157,34 @@ enum ArtworkDecoding {
             work = existing
         } else {
             let sharedLane = lane
+            let id = UUID()
             // The shared task remains alive while at least one cell needs it.
             // User-initiated priority keeps a download that a visible cell joins
             // from being scheduled behind unrelated utility work. The download
             // gate, not this priority, caps how many run at once.
-            let task = Task(priority: .userInitiated) { @MainActor in
-                guard let data = await service.artworkData(at: key.url, lane: sharedLane), !Task.isCancelled else {
+            let task = Task(priority: lane.isVisible ? .userInitiated : .utility) { @MainActor in
+                defer {
+                    if inFlight[key]?.id == id { inFlight[key] = nil }
+                }
+                guard let data = await ArtworkSourceStore.shared.data(for: key, lane: sharedLane, fetch: fetch),
+                      await decodeGate.acquire(lane: sharedLane) else {
                     return nil as UIImage?
                 }
 #if DEBUG || ARTWORK_DIAGNOSTICS
                 let decodeStartedAt = ProcessInfo.processInfo.systemUptime
 #endif
-                let decoded = await Task.detached(priority: .userInitiated) {
-                    decode(data: data, targetPixelWidth: key.pixelWidth)
+                let decoded = await Task.detached(priority: sharedLane.isVisible ? .userInitiated : .utility) {
+                    decode(data: data, targetPixelWidth: key.pixelWidth, longestEdge: longestEdge)
                 }.value
+                await decodeGate.release()
 #if DEBUG || ARTWORK_DIAGNOSTICS
                 ArtworkDiagnostics.record("decode asset=\(ArtworkDiagnostics.asset(key.url)) width=\(key.pixelWidth) bytes=\(data.count) ms=\(ArtworkDiagnostics.milliseconds(since: decodeStartedAt)) success=\(decoded != nil)")
 #endif
-                guard let decoded, !Task.isCancelled,
-                      service.artworkScope == key.scope else { return nil }
+                guard !Task.isCancelled else { return nil }
+                guard let decoded else {
+                    await ArtworkSourceStore.shared.discard(data, for: key)
+                    return nil
+                }
                 let cost = decoded.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
                 let storedCost = max(1, cost)
                 let evicted = cache.store(decoded, for: key, cost: storedCost)
@@ -144,9 +196,9 @@ enum ArtworkDecoding {
                     ArtworkCacheMonitor.didEvict(image: removed)
                 }
 #endif
-                return cache.image(for: key)
+                return decoded
             }
-            work = DecodeWork(id: UUID(), task: task, lane: sharedLane, waiters: [waiterID], cancelGeneration: nil)
+            work = DecodeWork(id: id, task: task, lane: sharedLane, waiters: [waiterID], cancelGeneration: nil)
             inFlight[key] = work
         }
         return await withTaskCancellationHandler {
@@ -167,7 +219,7 @@ enum ArtworkDecoding {
             inFlight[key] = work
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: recycleGraceNanoseconds)
-                guard var pending = inFlight[key], pending.id == workID,
+                guard let pending = inFlight[key], pending.id == workID,
                       pending.cancelGeneration == generation,
                       pending.waiters.isEmpty else { return }
                 inFlight[key] = nil
@@ -179,16 +231,22 @@ enum ArtworkDecoding {
         }
     }
 
-    nonisolated static func decode(data: Data, targetPixelWidth: Int) -> UIImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    nonisolated static func decode(data: Data, targetPixelWidth: Int, longestEdge: Bool = false) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [
+            kCGImageSourceShouldCache: false
+        ] as CFDictionary) else { return nil }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
         let width = (properties?[kCGImagePropertyPixelWidth as String] as? NSNumber)?.doubleValue ?? 1
         let height = (properties?[kCGImagePropertyPixelHeight as String] as? NSNumber)?.doubleValue ?? 1
         // ImageIO caps the longest dimension. Preserve the requested width
         // for portrait posters instead of decoding them too small.
-        let longEdge = Int(ceil(Double(targetPixelWidth) * max(1, height / max(1, width))))
+        let orientation = (properties?[kCGImagePropertyOrientation as String] as? NSNumber)?.intValue ?? 1
+        let ratio = (5...8).contains(orientation) ? width / max(1, height) : height / max(1, width)
+        guard ratio.isFinite, ratio > 0 else { return nil }
+        let longEdge = Int(ceil(min(2048, Double(max(1, targetPixelWidth)) * (longestEdge ? 1 : max(1, ratio)))))
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: longEdge,
             kCGImageSourceShouldCacheImmediately: true,
         ] as CFDictionary) else { return nil }
@@ -203,7 +261,7 @@ private final class DecodedArtworkCache {
     private var images: [ArtworkRequestKey: UIImage] = [:]
 
     init(limit: Int) {
-        budget = ArtworkMemoryBudget(limit: limit)
+        budget = ArtworkMemoryBudget(limit: limit, countLimit: 256)
     }
 
     func contains(_ key: ArtworkRequestKey) -> Bool { images[key] != nil }

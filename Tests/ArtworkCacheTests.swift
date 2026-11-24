@@ -32,7 +32,11 @@ struct ArtworkCacheTests {
         let url = URL(string: "https://jellyfin.example.test/Items/poster")!
         _ = try await client.artworkData(url: url)
         precondition(ArtworkProtocol.requests.count == 1)
-        precondition(ArtworkProtocol.requests[0].cachePolicy == .returnCacheDataElseLoad)
-        print("Artwork cache policy test passed")
+        precondition(ArtworkProtocol.requests[0].cachePolicy == .reloadIgnoringLocalCacheData,
+                     "The authenticated transport must not read from Foundation's URL-only cache")
+        _ = try await client.artworkData(url: url)
+        precondition(ArtworkProtocol.requests.count == 2,
+                     "Only the account-scoped source store should serve cached artwork")
+        print("Artwork transport cache isolation test passed")
     }
 }

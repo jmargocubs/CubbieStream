@@ -290,8 +290,7 @@ struct HomeView: View {
         .onChange(of: runtime.catalogGeneration) { _, _ in artwork = [:] }
         .onChange(of: progressRefresh) { _, _ in artwork = [:] }
         .sheet(item: $selectedUnified) { item in
-            UnifiedMediaDetailView(item: item, runtime: runtime, artworkService: service,
-                                   usesHomeProviderArtwork: true)
+            UnifiedMediaDetailView(item: item, runtime: runtime)
         }
         .alert("Couldn’t start playback", isPresented: Binding(get: { playError != nil },
                                                              set: { if !$0 { playError = nil } })) {
@@ -323,7 +322,7 @@ struct HomeView: View {
 
     private func artworkKey(_ item: UnifiedLibraryItem) -> String {
         let source = runtime.displayAvailability(for: item)
-        return "\(runtime.catalogGeneration)|\(progressRefresh)|\(source?.id ?? "")|\(item.id)|\(source?.progress?.positionSeconds ?? 0)|\(source?.progress?.isPlayed == true)"
+        return "\(runtime.catalogGeneration)|\(progressRefresh)|\(runtime.artworkSourceKey(for: source))|\(item.id)|\(source?.progress?.positionSeconds ?? 0)|\(source?.progress?.isPlayed == true)"
     }
 
     private func feed(_ sections: [HomeFeedSection], sources: [String: [UnifiedLibraryItem]]) -> some View {

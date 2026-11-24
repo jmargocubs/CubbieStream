@@ -19,19 +19,35 @@ import UIKit
 enum SiloArtworkLoader {
     case library(LibraryService)
     case publicURL
+    case publicAccount(String)
     case homeProvider(UnifiedLibraryRuntime, UnifiedProviderID)
+    case unavailable
 
     static func home(_ runtime: UnifiedLibraryRuntime, item: UnifiedLibraryItem) -> Self {
-        guard let provider = runtime.displayAvailability(for: item)?.providerID else { return .publicURL }
-        return provider.rawValue.hasPrefix("xtream:") ? .publicURL : .homeProvider(runtime, provider)
+        unified(runtime, providerID: runtime.displayAvailability(for: item)?.providerID)
+    }
+
+    static func unified(_ runtime: UnifiedLibraryRuntime, providerID: UnifiedProviderID?,
+                        expectedScope: String? = nil) -> Self {
+        guard let providerID else { return .unavailable }
+        if let expectedScope, runtime.homeArtworkScope(for: providerID) != expectedScope { return .unavailable }
+        return .homeProvider(runtime, providerID)
     }
 
     var scope: String {
         switch self {
-        case .library(let service): service.artworkScope
+        case .library(let service): service.artworkAccountScope
         case .publicURL: "public"
-        case .homeProvider(let runtime, let provider): "home|\(provider.rawValue)|\(runtime.catalogGeneration)"
+        case .publicAccount(let id): id
+        case .homeProvider(let runtime, let provider):
+            runtime.homeArtworkScope(for: provider)
+        case .unavailable: "unavailable"
         }
+    }
+
+    func scoped(to item: MediaItem) -> Self {
+        guard case .publicURL = self, let vod = IPTVVODItemID.parse(item.id) else { return self }
+        return .publicAccount(UnifiedProviderMapping.iptvID(providerID: vod.providerID).rawValue)
     }
 
     var service: LibraryService? {
@@ -39,19 +55,43 @@ enum SiloArtworkLoader {
         return nil
     }
 
-    func image(at url: URL, width: CGFloat) async -> UIImage? {
+    func key(at url: URL, width: CGFloat) -> ArtworkRequestKey? {
+        let pixels = ArtworkDecoding.pixelWidth(width)
         switch self {
+        case .unavailable:
+            return nil
         case .library(let service):
-            await ArtworkDecoding.image(at: url, service: service, targetPixelWidth: width)
-        case .publicURL:
-            await SiloPublicImageLoader.shared.image(at: url, maxPixel: width)
+            return ArtworkDecoding.requestKey(at: url, service: service, targetPixelWidth: width)
+        case .publicURL, .publicAccount:
+            return ArtworkRequestKey(scope: scope, url: url, pixelWidth: pixels)
         case .homeProvider(let runtime, let provider):
-            if let data = await runtime.homeArtworkData(at: url, providerID: provider), !Task.isCancelled {
-                await Task.detached(priority: .userInitiated) {
-                    ArtworkDecoding.decode(data: data, targetPixelWidth: Int(width))
-                }.value
-            } else { nil }
+            if provider.rawValue.hasPrefix("xtream:") {
+                return ArtworkRequestKey(scope: scope, url: url, pixelWidth: pixels)
+            }
+            return runtime.homeArtworkKey(at: url, providerID: provider, pixelWidth: pixels)
         }
+    }
+
+    func image(for key: ArtworkRequestKey) async -> UIImage? {
+        switch self {
+        case .unavailable:
+            return nil
+        case .library(let service):
+            return await ArtworkDecoding.image(for: key, service: service)
+        case .publicURL, .publicAccount:
+            return await ArtworkDecoding.publicImage(for: key)
+        case .homeProvider(let runtime, let provider):
+            if provider.rawValue.hasPrefix("xtream:") { return await ArtworkDecoding.publicImage(for: key) }
+            let result = await ArtworkDecoding.image(for: key) {
+                await runtime.homeArtworkData(at: $0, providerID: provider, scope: key.scope)
+            }
+            return runtime.homeArtworkScope(for: provider) == key.scope ? result : nil
+        }
+    }
+
+    func image(at url: URL, width: CGFloat) async -> UIImage? {
+        guard let key = key(at: url, width: width) else { return nil }
+        return await image(for: key)
     }
 }
 
@@ -79,48 +119,44 @@ struct SiloURLArtwork: View {
     var targetPixelWidth: CGFloat = 480
     var placeholderSymbol: String? = nil
     var contentMode: ContentMode = .fill
+    var retentionID: String? = nil
 
     @State private var image: UIImage?
-    @State private var loadedIdentity: String?
-    @State private var settledIdentity: String?
+    @State private var loadedKey: ArtworkRequestKey?
+    @State private var loadedMedia: String?
+    @State private var settledKeys: [ArtworkRequestKey]?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var identity: String {
-        loader.scope + "|" + candidates.map(\.absoluteString).joined(separator: "|") + "|\(Int(targetPixelWidth))"
-    }
-
-    /// A decoded server image already in memory renders on the first frame, so recycled cells
-    /// never flash a placeholder.
-    private var cachedFirst: UIImage? {
-        guard let service = loader.service, let first = candidates.first else { return nil }
-        return ArtworkDecoding.cachedImage(for: ArtworkDecoding.requestKey(at: first, service: service,
-                                                                          targetPixelWidth: targetPixelWidth))
-    }
-
     var body: some View {
+        let keys = candidates.compactMap { loader.key(at: $0, width: targetPixelWidth) }
+        let request = ArtworkPresentationIdentity(media: retentionID, candidates: keys)
+        let retained = loadedKey.flatMap { request.retains($0, for: loadedMedia) ? image : nil }
+        let cached = keys.lazy.compactMap { ArtworkDecoding.cachedImage(for: $0) }.first
         ZStack {
-            if let shown = loadedIdentity == identity ? image : cachedFirst {
+            if let shown = retained ?? cached {
                 Image(uiImage: shown).resizable().aspectRatio(contentMode: contentMode)
                     .transition(.opacity)
             } else {
-                SiloArtworkPlaceholder(symbol: settledIdentity == identity ? placeholderSymbol : nil)
+                SiloArtworkPlaceholder(symbol: settledKeys == keys ? placeholderSymbol : nil)
             }
         }
         .clipped()
-        .task(id: identity) {
-            if loadedIdentity != identity { image = nil }
-            for url in candidates {
-                let loaded = await loader.image(at: url, width: targetPixelWidth)
+        .task(id: request) {
+            if let loadedKey, !request.retains(loadedKey, for: loadedMedia) { image = nil; self.loadedKey = nil }
+            for key in keys {
+                if key == loadedKey, image != nil { return }
+                let loaded = await loader.image(for: key)
                 guard !Task.isCancelled else { return }
                 if let loaded {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: SiloMetrics.slowDuration)) {
                         image = loaded
-                        loadedIdentity = identity
+                        loadedKey = key
+                        loadedMedia = retentionID
                     }
                     return
                 }
             }
-            settledIdentity = identity
+            settledKeys = keys
         }
     }
 }
@@ -139,7 +175,8 @@ struct SiloItemArtwork: View {
     @State private var tmdbPath: String?
     @State private var settledIdentity: String?
 
-    private var identity: String { "\(loader.scope)|\(item.kind.rawValue)|\(item.id)|\(style)" }
+    private var identity: String { "\(loader.scoped(to: item).scope)|\(item.kind.rawValue)|\(item.id)|\(style)" }
+    private var lookupID: String { "\(identity)|\(item.tmdbID ?? 0)|\(ArtworkDecoding.pixelWidth(targetPixelWidth))" }
     private var tmdbKind: TrendingKind? {
         switch item.kind { case .movie: .movie; case .series: .tv; default: nil }
     }
@@ -152,15 +189,14 @@ struct SiloItemArtwork: View {
             if usesTMDB, settledIdentity == identity, let tmdbPath {
                 TMDBImageView(path: tmdbPath, size: style.tmdbSize,
                               targetPixelWidth: targetPixelWidth, cornerRadius: 0)
-            } else if !usesTMDB || settledIdentity == identity {
-                SiloURLArtwork(candidates: SiloArtworkPlan.candidates(for: item, style: style, seriesFallback: seriesFallback),
-                               loader: loader, targetPixelWidth: targetPixelWidth,
-                               placeholderSymbol: SiloArtworkPlan.placeholderSymbol(for: item.kind))
             } else {
-                SiloArtworkPlaceholder(symbol: nil)
+                SiloURLArtwork(candidates: SiloArtworkPlan.candidates(for: item, style: style, seriesFallback: seriesFallback),
+                               loader: loader.scoped(to: item), targetPixelWidth: targetPixelWidth,
+                               placeholderSymbol: SiloArtworkPlan.placeholderSymbol(for: item.kind),
+                               retentionID: identity)
             }
         }
-        .task(id: identity) {
+        .task(id: lookupID) {
             guard usesTMDB, let tmdbKind else { return }
             if settledIdentity != identity { tmdbPath = nil }
             let id: Int?
@@ -168,8 +204,7 @@ struct SiloItemArtwork: View {
             else if let service = loader.service { id = await service.tmdbID(for: item) }
             else { id = nil }
             guard let id else {
-                guard !Task.isCancelled else { return }
-                tmdbPath = nil; settledIdentity = identity; return
+                return
             }
             var paths = await TMDBArtworkCatalog.shared.paths(kind: tmdbKind, id: id)
             if paths == nil, !Task.isCancelled {
@@ -177,8 +212,14 @@ struct SiloItemArtwork: View {
                 guard !Task.isCancelled else { return }
                 paths = await TMDBArtworkCatalog.shared.paths(kind: tmdbKind, id: id)
             }
-            guard !Task.isCancelled else { return }
-            tmdbPath = style == .poster ? paths?.posterPath : paths?.backdropPath
+            guard !Task.isCancelled,
+                  let path = style == .poster ? paths?.posterPath : paths?.backdropPath,
+                  let url = TMDBImage.url(path: path, size: style.tmdbSize),
+                  await TMDBImageLoader.shared.image(for: url,
+                    maxPixel: min(style.tmdbSize.maxPixel, targetPixelWidth)) != nil,
+                  !Task.isCancelled else { return }
+            // Switch away from provider artwork only when the replacement is ready.
+            tmdbPath = path
             settledIdentity = identity
         }
     }
@@ -191,44 +232,5 @@ extension SiloArtworkStyle {
         case .still: .backdrop
         case .hero: .backdropOriginal
         }
-    }
-}
-
-/// Downsampling loader for public (non-server) artwork such as IPTV VOD posters.
-@MainActor
-final class SiloPublicImageLoader {
-    static let shared = SiloPublicImageLoader()
-    private let cache = NSCache<NSString, UIImage>()
-    private var inFlight: [String: Task<UIImage?, Never>] = [:]
-
-    init() { cache.totalCostLimit = 24 * 1024 * 1024 }
-
-    func image(at url: URL, maxPixel: CGFloat) async -> UIImage? {
-        guard url.scheme == "https" || url.scheme == "http" else { return nil }
-        let key = "\(url.absoluteString)|\(Int(maxPixel))"
-        if let cached = cache.object(forKey: key as NSString) { return cached }
-        if let running = inFlight[key] { return await running.value }
-        let task = Task<UIImage?, Never> {
-            var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
-            request.setValue("image/*", forHTTPHeaderField: "Accept")
-            guard let (data, response) = try? await URLSession.shared.data(for: request),
-                  (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true else { return nil }
-            return await Task.detached(priority: .userInitiated) {
-                guard let image = UIImage(data: data) else { return nil as UIImage? }
-                let scale = min(1, maxPixel / max(image.size.width * image.scale, 1))
-                guard scale < 1 else { return image }
-                let size = CGSize(width: image.size.width * image.scale * scale,
-                                  height: image.size.height * image.scale * scale)
-                return image.preparingThumbnail(of: size) ?? image
-            }.value
-        }
-        inFlight[key] = task
-        let result = await task.value
-        inFlight[key] = nil
-        if let result {
-            let cost = Int(result.size.width * result.size.height * result.scale * result.scale * 4)
-            cache.setObject(result, forKey: key as NSString, cost: cost)
-        }
-        return result
     }
 }

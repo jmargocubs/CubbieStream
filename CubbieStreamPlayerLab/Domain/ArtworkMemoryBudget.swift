@@ -18,14 +18,20 @@ struct ArtworkMemoryBudget<Key: Hashable> {
     private var stamp: UInt64 = 0
     private(set) var residentCost = 0
     let limit: Int
+    let countLimit: Int
 
-    init(limit: Int) {
+    init(limit: Int, countLimit: Int = .max) {
         self.limit = max(1, limit)
+        self.countLimit = max(1, countLimit)
     }
 
     var residentCount: Int { entries.count }
 
     func contains(_ key: Key) -> Bool { entries[key] != nil }
+
+    mutating func remove(_ key: Key) {
+        if let entry = entries.removeValue(forKey: key) { residentCost -= entry.cost }
+    }
 
     /// Remembers a use so a later insert evicts an older entry first.
     mutating func touch(_ key: Key) {
@@ -57,7 +63,8 @@ struct ArtworkMemoryBudget<Key: Hashable> {
 
     private mutating func evictOverflow() -> [Eviction] {
         var evicted: [Eviction] = []
-        while residentCost > limit, let oldest = entries.min(by: { $0.value.stamp < $1.value.stamp }) {
+        while residentCost > limit || entries.count > countLimit,
+              let oldest = entries.min(by: { $0.value.stamp < $1.value.stamp }) {
             entries[oldest.key] = nil
             residentCost -= oldest.value.cost
             evicted.append(Eviction(key: oldest.key, cost: oldest.value.cost))

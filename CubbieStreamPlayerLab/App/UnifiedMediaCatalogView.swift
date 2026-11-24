@@ -74,7 +74,7 @@ struct UnifiedMediaCatalogView: View {
                               spacing: SiloPosterGrid.rowSpacing) {
                         ForEach(items) { item in
                             Button { selectedItem = item } label: {
-                                UnifiedPosterCard(item: item, runtime: runtime, artworkService: artworkService)
+                                UnifiedPosterCard(item: item, runtime: runtime)
                             }
                             .buttonStyle(.plain)
                             .onAppear { if item.id == items.last?.id, nextOffset != nil { Task { await loadMore() } } }
@@ -91,7 +91,7 @@ struct UnifiedMediaCatalogView: View {
         .background(SiloColor.background)
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .sheet(item: $selectedItem) { item in
-            UnifiedMediaDetailView(item: item, runtime: runtime, artworkService: artworkService)
+            UnifiedMediaDetailView(item: item, runtime: runtime)
                 .presentationDetents([.medium, .large])
         }
         .task(id: "\(submittedSearch)|\(providerFilter?.rawValue ?? "all")|\(runtime.catalogGeneration)|\(runtime.isPreparing)") {
@@ -146,27 +146,25 @@ struct UnifiedMediaCatalogView: View {
 private struct UnifiedPosterCard: View {
     let item: UnifiedLibraryItem
     let runtime: UnifiedLibraryRuntime
-    let artworkService: LibraryService
-    @State private var displayItem: MediaItem?
+    @State private var displayItem: (key: String, item: MediaItem)?
 
     var body: some View {
-        SiloGridPosterCard(item: displayItem ?? runtime.mediaItem(item, availability: runtime.displayAvailability(for: item)),
-                           loader: loader)
-            .task(id: item.id) { displayItem = await runtime.displayMediaItem(item) }
-    }
-
-    private var loader: SiloArtworkLoader {
-        guard let providerID = runtime.displayAvailability(for: item)?.providerID,
-              providerID.rawValue.hasPrefix("xtream:") else { return .library(artworkService) }
-        return .publicURL
+        let source = runtime.displayAvailability(for: item)
+        let key = runtime.artworkSourceKey(for: source)
+        let display = displayItem.flatMap { $0.key == key ? $0.item : nil }
+            ?? runtime.mediaItem(item, availability: source)
+        SiloGridPosterCard(item: display, loader: .unified(runtime, providerID: source?.providerID))
+            .task(id: "\(item.id)|\(key)|\(runtime.catalogGeneration)") {
+                let resolved = await runtime.displayMediaItem(item, availability: source)
+                guard !Task.isCancelled, key == runtime.artworkSourceKey(for: source) else { return }
+                displayItem = (key, resolved)
+            }
     }
 }
 
 struct UnifiedMediaDetailView: View {
     let item: UnifiedLibraryItem
     let runtime: UnifiedLibraryRuntime
-    let artworkService: LibraryService
-    var usesHomeProviderArtwork = false
     @Environment(PlaybackCoordinator.self) private var playback
     @State private var episodes: [UnifiedLibraryItem] = []
     @State private var isLoadingEpisodes = false
@@ -174,18 +172,20 @@ struct UnifiedMediaDetailView: View {
     @State private var pendingPlayable: UnifiedLibraryItem?
     @State private var error: String?
     @State private var sourceSettings = UnifiedSourceSettingsModel()
-    @State private var artworkItem: MediaItem?
+    @State private var artworkItem: (key: String, item: MediaItem)?
 
     private var preferences: UnifiedSourcePreferences { sourceSettings.preferences }
 
     var body: some View {
+        let source = runtime.displayAvailability(for: item)
+        let key = runtime.artworkSourceKey(for: source)
+        let display = artworkItem.flatMap { $0.key == key ? $0.item : nil }
+            ?? runtime.mediaItem(item, availability: source)
         NavigationStack {
             List {
                 Section {
-                    SiloItemArtwork(item: artworkItem ?? runtime.mediaItem(item, availability: runtime.displayAvailability(for: item)),
-                                    loader: usesHomeProviderArtwork ? .home(runtime, item: item)
-                                        : runtime.displayAvailability(for: item)?.providerID.rawValue.hasPrefix("xtream:") == true
-                                        ? .publicURL : .library(artworkService), style: .hero, targetPixelWidth: 1200)
+                    SiloItemArtwork(item: display, loader: .unified(runtime, providerID: source?.providerID),
+                                    style: .hero, targetPixelWidth: 1200)
                         .frame(height: 210).clipShape(RoundedRectangle(cornerRadius: 12))
                     Text(item.title).font(.title2.bold())
                     let metadata = [item.year.map(String.init), item.rating.map { String(format: "%.1f", $0) },
@@ -250,7 +250,11 @@ struct UnifiedMediaDetailView: View {
             .scrollContentBackground(.hidden).background(SiloColor.background)
             .navigationTitle("Details").navigationBarTitleDisplayMode(.inline)
             .task(id: item.id) { if item.kind == .series { await loadEpisodes() } }
-            .task(id: item.id) { artworkItem = await runtime.displayMediaItem(item) }
+            .task(id: "\(item.id)|\(key)|\(runtime.catalogGeneration)") {
+                let resolved = await runtime.displayMediaItem(item, availability: source)
+                guard !Task.isCancelled, key == runtime.artworkSourceKey(for: source) else { return }
+                artworkItem = (key, resolved)
+            }
             .confirmationDialog("Choose a source", isPresented: $asksForSource, titleVisibility: .visible) {
                 ForEach(pendingPlayable?.availability ?? []) { availability in
                     Button(runtime.providers.first { $0.id == availability.providerID }?.name ?? "Source") {

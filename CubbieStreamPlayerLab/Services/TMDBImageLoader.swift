@@ -1,85 +1,23 @@
-import ImageIO
 import SwiftUI
 import UIKit
 
-/// Fetches and caches TMDB artwork: its own ephemeral session (no auth headers, no cookies), a
-/// memory cache with a hard cost limit, and decoding downsampled to the size requested.
+/// TMDB URL policy and size selection over the shared artwork pipeline.
 @MainActor
 final class TMDBImageLoader {
     static let shared = TMDBImageLoader()
 
-    private let cache: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.totalCostLimit = 40 * 1024 * 1024
-        cache.countLimit = 120
-        return cache
-    }()
-    private var inFlight: [TMDBImageRequestKey: Task<UIImage?, Never>] = [:]
-    private var downloads: [URL: Task<Data?, Never>] = [:]
-    private let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.timeoutIntervalForRequest = 20
-        return URLSession(configuration: configuration)
-    }()
+    func key(_ url: URL, maxPixel: CGFloat) -> ArtworkRequestKey {
+        ArtworkRequestKey(scope: "tmdb", url: url, pixelWidth: ArtworkDecoding.pixelWidth(maxPixel))
+    }
 
     func cached(_ url: URL, maxPixel: CGFloat) -> UIImage? {
-        cache.object(forKey: TMDBImageRequestKey(url: url, maxPixel: maxPixel).cacheKey)
+        ArtworkDecoding.cachedImage(for: key(url, maxPixel: maxPixel))
     }
 
-    /// Concurrent requests for one URL share a single download; cancelling a caller does not
-    /// cancel the shared download.
-    func image(for url: URL, maxPixel: CGFloat) async -> UIImage? {
+    func image(for url: URL, maxPixel: CGFloat, prefetch: Bool = false) async -> UIImage? {
         guard TMDBImage.isAllowed(url) else { return nil }
-        let key = TMDBImageRequestKey(url: url, maxPixel: maxPixel)
-        if let hit = cache.object(forKey: key.cacheKey) { return hit }
-        if let task = inFlight[key] { return await task.value }
-        let task = Task<UIImage?, Never> {
-            guard let data = await self.downloadData(for: url) else { return nil }
-            return await Task.detached(priority: .utility) {
-                Self.downsample(data, maxPixel: CGFloat(key.pixelWidth))
-            }.value
-        }
-        inFlight[key] = task
-        let image = await task.value
-        inFlight[key] = nil
-        if let image {
-            let cost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
-            cache.setObject(image, forKey: key.cacheKey, cost: cost)
-        }
-        return image
-    }
-
-    /// Different decode sizes for one source share the same in-flight response body.
-    private func downloadData(for url: URL) async -> Data? {
-        if let task = downloads[url] { return await task.value }
-        let session = session
-        let task = Task<Data?, Never> {
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 20
-            request.setValue("image/*", forHTTPHeaderField: "Accept")
-            guard let (data, response) = try? await session.data(for: request),
-                  let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  http.mimeType?.hasPrefix("image/") == true else { return nil }
-            return data
-        }
-        downloads[url] = task
-        let data = await task.value
-        downloads[url] = nil
-        return data
-    }
-
-    nonisolated private static func downsample(_ data: Data, maxPixel: CGFloat) -> UIImage? {
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
-        ]
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return UIImage(cgImage: image)
+        return await ArtworkDecoding.publicImage(for: key(url, maxPixel: maxPixel),
+                                                  lane: ArtworkFetchLane(visible: !prefetch), longestEdge: true)
     }
 }
 
@@ -95,20 +33,22 @@ struct TMDBImageView: View {
     var cornerRadius: CGFloat = 14
     var fitImage = false
     @State private var image: UIImage?
-    @State private var loadedKey: TMDBImageRequestKey?
+    @State private var loadedKey: ArtworkRequestKey?
 
     var body: some View {
         let url = TMDBImage.url(path: path, size: size)
         let pixelWidth = min(size.maxPixel, targetPixelWidth ?? size.maxPixel)
-        let requestKey = url.map { TMDBImageRequestKey(url: $0, maxPixel: pixelWidth) }
+        let requestKey = url.map { TMDBImageLoader.shared.key($0, maxPixel: pixelWidth) }
+        let shown = (loadedKey == requestKey ? image : nil)
+            ?? url.flatMap { TMDBImageLoader.shared.cached($0, maxPixel: pixelWidth) }
         ZStack {
             // The placeholder is only drawn until the image arrives. A fitted image must not sit
             // on an opaque slab that hides whatever its parent composed behind it.
-            if image == nil || loadedKey != requestKey {
+            if shown == nil {
                 LinearGradient(colors: [KyroTheme.surface.opacity(0.92), KyroTheme.background],
                                startPoint: .top, endPoint: .bottom)
             }
-            if let image, loadedKey == requestKey {
+            if let image = shown {
                 if fitImage {
                     Image(uiImage: image).resizable().scaledToFit().transition(.opacity)
                 } else {
@@ -119,6 +59,7 @@ struct TMDBImageView: View {
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
         .task(id: requestKey) {
             guard let url, let requestKey else { image = nil; loadedKey = nil; return }
+            if loadedKey == requestKey, image != nil { return }
             if let cached = TMDBImageLoader.shared.cached(url, maxPixel: pixelWidth) {
                 image = cached; loadedKey = requestKey; return
             }
@@ -130,7 +71,7 @@ struct TMDBImageView: View {
                 guard !Task.isCancelled else { return }
                 loaded = await TMDBImageLoader.shared.image(for: url, maxPixel: pixelWidth)
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, let loaded else { return }
             withAnimation(.easeOut(duration: 0.2)) { image = loaded; loadedKey = requestKey }
         }
     }
@@ -150,10 +91,8 @@ struct TMDBMediaArtworkView: View {
     @State private var paths: TMDBArtworkPaths?
     @State private var episodeStillPath: String?
     @State private var loadedIdentity: String?
-    @State private var resolvedTMDBID: Int?
     private var identity: String {
-        if item.kind == .episode { return "episode:\(item.id):\(service.artworkScope)" }
-        return "\(item.kind.rawValue):\(item.id):\(service.artworkScope)"
+        "\(item.kind.rawValue):\(item.id):\(service.artworkAccountScope)"
     }
 
     private var kind: TrendingKind? {
@@ -203,14 +142,17 @@ struct TMDBMediaArtworkView: View {
                     }
             }
         }
-        .task(id: "\(identity):\(enabled)") {
+        .task(id: "\(identity):\(item.tmdbID ?? 0):\(enabled)") {
             guard enabled else { return }
-            if item.kind == .episode {
+            if loadedIdentity != identity {
                 paths = nil
+                episodeStillPath = nil
+            }
+            if item.kind == .episode {
                 guard let seriesID = item.seriesID,
                       let seasonNumber = item.seasonNumber, seasonNumber >= 0,
                       let episodeNumber = item.episodeNumber, episodeNumber > 0 else {
-                    episodeStillPath = nil; loadedIdentity = identity; return
+                    loadedIdentity = identity; return
                 }
                 var still = await stillLookup(seriesID: seriesID, season: seasonNumber, episode: episodeNumber)
                 if still == .failed, !Task.isCancelled {
@@ -219,13 +161,15 @@ struct TMDBMediaArtworkView: View {
                     still = await stillLookup(seriesID: seriesID, season: seasonNumber, episode: episodeNumber)
                 }
                 guard !Task.isCancelled else { return }
-                if case .found(let path) = still { episodeStillPath = path } else { episodeStillPath = nil }
+                if case .found(let path) = still { episodeStillPath = path }
                 loadedIdentity = identity
                 return
             }
-            episodeStillPath = nil
-            guard let kind, let id = await service.tmdbID(for: item) else { paths = nil; loadedIdentity = identity; return }
-            resolvedTMDBID = id
+            guard let kind, let id = await service.tmdbID(for: item) else {
+                if !Task.isCancelled { loadedIdentity = identity }
+                return
+            }
+            guard !Task.isCancelled else { return }
             var resolved = await TMDBArtworkCatalog.shared.paths(kind: kind, id: id)
             if resolved == nil, !Task.isCancelled {
                 try? await Task.sleep(for: TMDBArtworkRetry.delay)
@@ -233,7 +177,7 @@ struct TMDBMediaArtworkView: View {
                 resolved = await TMDBArtworkCatalog.shared.paths(kind: kind, id: id)
             }
             guard !Task.isCancelled else { return }
-            paths = resolved
+            if let resolved { paths = resolved }
             loadedIdentity = identity
         }
     }

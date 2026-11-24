@@ -85,6 +85,45 @@ struct SiloNativeCollectionsClientTests {
         FixtureProtocol.handler = { request in
             let cursor = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems?
                 .first(where: { $0.name == "cursor" })?.value
+            precondition(request.value(forHTTPHeaderField: "X-Profile-Id") == "child")
+            if cursor == nil {
+                return (200, #"{"items":[{"id":"first","name":"First","item_count":1}],"page":{"has_more":true,"next_cursor":"opaque+/="}}"#)
+            }
+            precondition(cursor == "opaque+/=")
+            return (200, #"{"items":[{"id":"second","name":"Second","item_count":2}],"page":{"has_more":false}}"#)
+        }
+        let pagedPersonal = try await client.personalCollections(bearer: auth.accessToken, identity: identity)
+        precondition(pagedPersonal.map(\.id) == ["first", "second"])
+        FixtureProtocol.handler = { request in
+            let cursor = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems?
+                .first(where: { $0.name == "cursor" })?.value
+            if cursor == nil {
+                return (200, #"{"items":[{"id":"one","name":"One","has_pin":false}],"page":{"has_more":true,"next_cursor":"more"}}"#)
+            }
+            return (200, #"{"items":[{"id":"two","name":"Two","has_pin":true}],"page":{"has_more":false}}"#)
+        }
+        let pagedProfiles = try await client.profiles(bearer: auth.accessToken)
+        precondition(pagedProfiles.map(\.id) == ["one", "two"])
+        FixtureProtocol.handler = { request in
+            let cursor = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems?
+                .first(where: { $0.name == "cursor" })?.value
+            if cursor == nil {
+                return (200, #"{"items":[{"id":"a","name":"A","type":"movie"}],"page":{"has_more":true,"next_cursor":"more"}}"#)
+            }
+            return (200, #"{"items":[{"id":"b","name":"B","type":"show"}],"page":{"has_more":false}}"#)
+        }
+        let pagedLibraries = try await client.libraries(bearer: auth.accessToken, identity: identity)
+        precondition(pagedLibraries.map(\.id) == ["a", "b"])
+
+        FixtureProtocol.handler = { _ in (200, #"{"items":[],"page":{"has_more":true,"next_cursor":"loop"}}"#) }
+        do {
+            _ = try await client.personalCollections(bearer: auth.accessToken, identity: identity)
+            preconditionFailure("Duplicate personal-collection cursor was accepted")
+        } catch SiloNativeCollectionsError.incompletePage {}
+
+        FixtureProtocol.handler = { request in
+            let cursor = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems?
+                .first(where: { $0.name == "cursor" })?.value
             precondition(cursor == nil || cursor == "loop")
             return (200, #"{"items":[{"content_id":"native-1","title":"Movie","type":"movie"}],"page":{"has_more":true,"next_cursor":"loop"}}"#)
         }

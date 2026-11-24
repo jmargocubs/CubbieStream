@@ -75,17 +75,19 @@ struct SiloNativeCollectionsClient: Sendable {
     }
 
     func profiles(bearer: String) async throws -> [Profile] {
-        let data = try await request("/api/v2/profiles", bearer: bearer)
-        let list = try decode(ProfileList.self, data)
-        guard list.page?.hasMore != true else { throw SiloNativeCollectionsError.incompletePage }
-        return list.items.map { Profile(id: $0.id, name: $0.name, hasPIN: $0.hasPin) }
+        let rows: [ProfileRow] = try await paged("/api/v2/profiles", bearer: bearer) { data in
+            let list = try decode(ProfileList.self, data)
+            return (list.items, list.page)
+        }
+        return rows.map { Profile(id: $0.id, name: $0.name, hasPIN: $0.hasPin) }
     }
 
     func libraries(bearer: String, identity: SiloNativeIdentity) async throws -> [Library] {
-        let data = try await request("/api/v2/user/libraries", bearer: bearer, identity: identity)
-        let list = try decode(LibraryList.self, data)
-        guard list.page?.hasMore != true else { throw SiloNativeCollectionsError.incompletePage }
-        return list.items.map { Library(id: $0.id, name: $0.name, type: $0.type) }
+        let rows: [LibraryRow] = try await paged("/api/v2/user/libraries", bearer: bearer, identity: identity) { data in
+            let list = try decode(LibraryList.self, data)
+            return (list.items, list.page)
+        }
+        return rows.map { Library(id: $0.id, name: $0.name, type: $0.type) }
     }
 
     func collections(libraryID: String, bearer: String, identity: SiloNativeIdentity) async throws -> [SiloNativeCollection] {
@@ -110,11 +112,35 @@ struct SiloNativeCollectionsClient: Sendable {
     }
 
     func personalCollections(bearer: String, identity: SiloNativeIdentity) async throws -> [SiloNativeCollection] {
-        let data = try await request("/api/v2/collections", bearer: bearer, identity: identity)
-        let list = try decode(PersonalList.self, data)
-        guard list.page?.hasMore != true else { throw SiloNativeCollectionsError.incompletePage }
-        return list.items.map { SiloNativeCollection(id: $0.id, title: $0.name,
+        let rows: [PersonalRow] = try await paged("/api/v2/collections", bearer: bearer, identity: identity) { data in
+            let list = try decode(PersonalList.self, data)
+            return (list.items, list.page)
+        }
+        return rows.map { SiloNativeCollection(id: $0.id, title: $0.name,
             artwork: artworkURL($0.posterUrl), itemCount: $0.itemCount, kind: .personal) }
+    }
+
+    private func paged<Row>(_ path: String, bearer: String, identity: SiloNativeIdentity? = nil,
+                            parse: (Data) throws -> ([Row], Page?)) async throws -> [Row] {
+        var rows: [Row] = []
+        var cursor: String?
+        var seen = Set<String>()
+        for _ in 0..<100 {
+            try Task.checkCancellation()
+            let data = try await request(path, query: cursor.map { ["cursor": $0] } ?? [:],
+                                         bearer: bearer, identity: identity)
+            let (items, page) = try parse(data)
+            rows += items
+            guard page?.hasMore == true else {
+                guard page?.nextCursor == nil else { throw SiloNativeCollectionsError.incompletePage }
+                return rows
+            }
+            guard let next = page?.nextCursor, !next.isEmpty, seen.insert(next).inserted else {
+                throw SiloNativeCollectionsError.incompletePage
+            }
+            cursor = next
+        }
+        throw SiloNativeCollectionsError.incompletePage
     }
 
     /// Reads every cursor under one immutable account/profile scope. Partial results are never

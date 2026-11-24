@@ -15,6 +15,7 @@ struct IPTVGuideCatalog: Sendable {
     /// Sorted with the same rules the Live TV home used (`localizedStandardCompare`).
     let categories: [IPTVCategory]
     private let indicesByCategory: [String: [Int]]
+    private let indexByID: [String: Int]
 
     static let empty = IPTVGuideCatalog(channels: [], providerID: nil)
 
@@ -22,12 +23,16 @@ struct IPTVGuideCatalog: Sendable {
     init(channels all: [IPTVChannel], providerID: UUID?) {
         let source = providerID.map { id in all.filter { $0.providerID == id } } ?? all
         var indices: [String: [Int]] = [:]
+        var byID: [String: Int] = [:]
+        byID.reserveCapacity(source.count)
         for (offset, channel) in source.enumerated() {
             indices[channel.category, default: []].append(offset)
+            if byID[channel.id] == nil { byID[channel.id] = offset }
         }
         self.providerID = providerID
         channels = source
         indicesByCategory = indices
+        indexByID = byID
         categories = indices
             .map { IPTVCategory(id: $0.key, name: $0.key, channelCount: $0.value.count) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -37,6 +42,18 @@ struct IPTVGuideCatalog: Sendable {
 
     func contains(category: String) -> Bool { indicesByCategory[category] != nil }
 
+    func preview(category: String, limit: Int) -> [IPTVChannel] {
+        (indicesByCategory[category] ?? []).prefix(max(0, limit)).map { channels[$0] }
+    }
+
+    func channels(for ids: [String]) -> [IPTVChannel] {
+        ids.compactMap { indexByID[$0].map { channels[$0] } }
+    }
+
+    func favorites(for ids: Set<String>) -> [IPTVChannel] {
+        ids.compactMap { indexByID[$0] }.sorted().map { channels[$0] }
+    }
+
     /// The grid rows for a category / favorites filter, in catalog order.
     func rows(category: String?, favoritesOnly: Bool, favoriteIDs: Set<String>) -> [IPTVChannel] {
         var rows: [IPTVChannel]
@@ -45,6 +62,7 @@ struct IPTVGuideCatalog: Sendable {
         } else {
             rows = channels
         }
+        if favoritesOnly && category == nil { return favorites(for: favoriteIDs) }
         if favoritesOnly { rows = rows.filter { favoriteIDs.contains($0.id) } }
         return rows
     }

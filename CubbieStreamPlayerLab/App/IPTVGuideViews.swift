@@ -41,10 +41,12 @@ struct IPTVChannelArtwork: View {
 /// The grid's live scroll offset, written on scroll without invalidating any view.
 final class IPTVGuideScrollTracker {
     var offset: CGPoint = .zero
+    var listOffset: CGFloat = 0
     var timeline: IPTVGuideTimeline?
+    var restoredLeadingTime: Date?
 
     /// The instant at the grid's leading edge, for saving the guide's time position.
-    var leadingTime: Date? { timeline.map { $0.date(forX: offset.x) } }
+    var leadingTime: Date? { restoredLeadingTime ?? timeline.map { $0.date(forX: offset.x) } }
 }
 
 private extension View {
@@ -67,6 +69,7 @@ struct IPTVGuideView: View {
     let tracker: IPTVGuideScrollTracker
     let playingChannelID: String?
     let isGuideLoading: Bool
+    var initialRow = 0
     let onTune: (IPTVChannel) -> Void
     @Environment(\.timeZone) private var timeZone
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -99,10 +102,18 @@ struct IPTVGuideView: View {
         .onChange(of: timeline) { _, value in tracker.timeline = value }
         .onAppear {
             if timeline.timeZone != timeZone { timeline = IPTVGuideTimeline(now: .now, timeZone: timeZone) }
-            tracker.timeline = timeline
             guard !hasPlacedInitialPosition else { return }
+            let previousTime = tracker.leadingTime
+            tracker.restoredLeadingTime = nil
+            tracker.timeline = timeline
             hasPlacedInitialPosition = true
-            if let request = model.restoreRequest { restore(request) } else { scrollToNow() }
+            if let request = model.restoreRequest {
+                restore(request)
+            } else {
+                let x = IPTVGuideRestore.offsetX(leadingTime: previousTime, timeline: timeline)
+                    ?? timeline.scrollOffset(showing: .now)
+                position.scrollTo(x: x, y: initialRow == 0 ? 0 : IPTVGuideRestore.offsetY(rowIndex: initialRow, metrics: metrics))
+            }
         }
         .onChange(of: model.restoreRequest) { _, request in
             if let request { restore(request) }

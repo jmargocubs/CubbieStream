@@ -86,7 +86,7 @@ final class IPTVGuideModel {
 
     /// Regroups the selected provider's channels off the main actor, restores that provider's saved
     /// browsing context the first time it is shown, and bumps `catalogRevision` so rows re-derive.
-    func rebuildCatalog(service: IPTVService) async {
+    func rebuildCatalog(service: IPTVService, restoresSearch: Bool = true) async {
         let providerID = service.selectedProviderID
         let source = service.channels
         isBuildingCatalog = true
@@ -102,7 +102,7 @@ final class IPTVGuideModel {
             if let saved = store.context(for: providerID)?.reconciled(with: built) {
                 category = saved.category
                 favoritesOnly = saved.favoritesOnly
-                query = saved.searchQuery
+                query = restoresSearch ? saved.searchQuery : ""
                 pendingRestore = saved
                 lastOpenedChannelID = saved.channelID
             } else {
@@ -120,14 +120,14 @@ final class IPTVGuideModel {
     /// Favorites and recents are UserDefaults-backed in the service and not observable, so the guide
     /// mirrors them: on appear, after a catalog change, and after every toggle made here.
     func refreshPersonalLists(service: IPTVService) {
-        let favorites = service.favorites
+        let favorites = catalog.favorites(for: service.liveFavoriteIDs)
         favoriteChannels = favorites
         let ids = Set(favorites.map(\.id))
         if ids != favoriteIDs {
             favoriteIDs = ids
             favoritesRevision &+= 1
         }
-        recentChannels = service.recentlyWatched
+        recentChannels = catalog.channels(for: service.liveRecentIDs)
     }
 
     func toggleFavorite(_ channel: IPTVChannel, service: IPTVService) {

@@ -174,6 +174,16 @@ struct IPTVGuideModelTests {
         await relaunched.rebuildCatalog(service: service)
         check(relaunched.category == "Category 7", "the first provider's context returns")
 
+        // The Classic Favorites destination includes both providers, even
+        // when both have a identically named channel with the same EPG ID.
+        let pair = service.channels.filter { $0.name == "Channel 0" }
+        check(pair.count == 2 && pair[0].id != pair[1].id, "provider channel identities are distinct")
+        for channel in pair where !service.isFavorite(channel) { service.toggleFavorite(channel) }
+        let globalFavorites = await service.liveFavoritesAcrossProviders()
+        check(Set(pair.map(\.id)).isSubset(of: Set(globalFavorites.map(\.id))), "all-provider favorites")
+        let newService = IPTVService(keychain: MemoryStore(), defaults: defaults, cacheDirectory: cache)
+        check(pair.allSatisfy { newService.isFavorite($0) }, "favorites survive service recreation")
+
         relaunched.forget(providerID: big)
         check(store.context(for: big) == nil, "forget drops the saved context")
 

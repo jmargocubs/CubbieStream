@@ -109,6 +109,23 @@ final class IPTVService {
         return visibleChannels.filter { ids.contains($0.id) }
     }
 
+    func liveFavoritesAcrossProviders() async -> [IPTVChannel] {
+        let ids = favoriteIDs
+        guard !ids.isEmpty else { return [] }
+        let snapshot = channels
+        return (try? await Self.runDetached { snapshot.filter { ids.contains($0.id) } }) ?? []
+    }
+
+    func searchLivePrograms(query: String, limit: Int, now: Date = .now) async -> [LiveTVProgramMatch] {
+        guard let providerID = selectedProviderID, let guide = guides[providerID], !guide.isEmpty else { return [] }
+        let snapshot = channels
+        let task = Task.detached(priority: .userInitiated) {
+            guide.searchChannels(snapshot, providerID: providerID, query: query, now: now, limit: limit)
+        }
+        let results = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        return Task.isCancelled || selectedProviderID != providerID ? [] : results
+    }
+
     var recentlyWatched: [IPTVChannel] {
         let lookup = Dictionary(visibleChannels.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return recentIDs.compactMap { lookup[$0] }
@@ -164,6 +181,9 @@ final class IPTVService {
     }
 
     func isFavorite(_ channel: IPTVChannel) -> Bool { favoriteIDs.contains(channel.id) }
+
+    var liveFavoriteIDs: Set<String> { favoriteIDs }
+    var liveRecentIDs: [String] { recentIDs }
 
     func toggleFavorite(_ channel: IPTVChannel) {
         var ids = favoriteIDs

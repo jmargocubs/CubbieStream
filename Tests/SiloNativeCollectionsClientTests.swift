@@ -1,0 +1,112 @@
+import Foundation
+
+private final class FixtureProtocol: URLProtocol {
+    static var handler: ((URLRequest) throws -> (Int, String))!
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        do {
+            let (status, body) = try Self.handler(request)
+            let response = HTTPURLResponse(url: request.url!, statusCode: status,
+                                           httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        } catch { client?.urlProtocol(self, didFailWithError: error) }
+    }
+    override func stopLoading() {}
+}
+
+@main
+struct SiloNativeCollectionsClientTests {
+    static func main() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FixtureProtocol.self]
+        let client = try SiloNativeCollectionsClient(serverURL: URL(string: "https://fixture.invalid/silo")!,
+                                                     session: URLSession(configuration: configuration))
+        let identity = try SiloNativeIdentity(accountID: "owner", profileID: "child", profileToken: "proof")
+        var paths: [String] = []
+        FixtureProtocol.handler = { request in
+            let url = request.url!
+            paths.append(url.path)
+            if url.path.hasSuffix("/auth/login") {
+                precondition(request.value(forHTTPHeaderField: "Authorization") == nil)
+                precondition(request.httpMethod == "POST")
+                // URLSession may supply the body as httpBodyStream to URLProtocol.
+                return (200, #"{"user":{"id":"owner"},"access_token":"bearer","refresh_token":"refresh"}"#)
+            }
+            precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer bearer")
+            if url.path.hasSuffix("/profiles") {
+                return (200, #"{"items":[{"id":"child","name":"Child","has_pin":true}]}"#)
+            }
+            precondition(request.value(forHTTPHeaderField: "X-Profile-Id") == "child")
+            precondition(request.value(forHTTPHeaderField: "X-Profile-Token") == "proof")
+            switch url.path {
+            case "/silo/api/v2/user/libraries":
+                return (200, #"{"items":[{"id":"movie-lib","name":"Movies","type":"movie"},{"id":"tv-lib","name":"Shows","type":"show"}]}"#)
+            case "/silo/api/v2/library/movie-lib/collections":
+                return (200, #"{"library_id":"movie-lib","collections":[{"id":"curated","title":"Favorites","poster_url":"/art/1","item_count":3}],"groups":[{"kind":"user_collections","collections":[{"id":"personal","title":"Family","item_count":2}]}],"ungrouped":{"collections":[{"id":"curated","title":"Favorites","item_count":3}]}}"#)
+            case "/silo/api/v2/collections":
+                return (200, #"{"items":[{"id":"personal","name":"Family","item_count":2}],"groups":[]}"#)
+            case "/silo/api/v2/catalog":
+                let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
+                let value = { (key: String) in query.first(where: { $0.name == key })?.value }
+                if value("collection_id") == "personal" {
+                    precondition(value("source") == "user_collection" && value("library_id") == nil)
+                    return (200, #"{"items":[{"content_id":"native-personal","title":"Family Movie","type":"movie"}],"page":{"has_more":false}}"#)
+                }
+                precondition(value("collection_id") == "curated" && value("source") == "library_collection")
+                precondition(value("library_id") == nil)
+                if value("cursor") == nil {
+                    return (200, #"{"items":[{"content_id":"native-1","title":"Movie","type":"movie"},{"content_id":"native-2","title":"Series","type":"series"}],"page":{"has_more":true,"next_cursor":"opaque+/="}}"#)
+                }
+                precondition(value("cursor") == "opaque+/=")
+                return (200, #"{"items":[{"content_id":"native-3","title":"Another","type":"movie"}],"page":{"has_more":false}}"#)
+            default: preconditionFailure("Unexpected path: \(url.path)")
+            }
+        }
+        let auth = try await client.login(username: "sam", password: "password")
+        precondition(auth.accountID == identity.accountID)
+        let profiles = try await client.profiles(bearer: auth.accessToken)
+        precondition(profiles == [.init(id: "child", name: "Child", hasPIN: true)])
+        let libraries = try await client.libraries(bearer: auth.accessToken, identity: identity)
+        precondition(libraries.count == 2)
+        let curated = try await client.collections(libraryID: "movie-lib", bearer: auth.accessToken, identity: identity)
+        precondition(curated.count == 2 && curated.first?.artwork?.path == "/art/1")
+        precondition(curated.last?.kind == .personal)
+        let personal = try await client.personalCollections(bearer: auth.accessToken, identity: identity)
+        precondition(personal.count == 1)
+        let members = try await client.members(of: curated[0], bearer: auth.accessToken, identity: identity)
+        precondition(members.map(\.type) == ["movie", "series", "movie"])
+        let personalMembers = try await client.members(of: personal[0], bearer: auth.accessToken, identity: identity)
+        precondition(personalMembers.map(\.contentID) == ["native-personal"])
+        precondition(paths.filter { $0.hasSuffix("/catalog") }.count == 3)
+
+        FixtureProtocol.handler = { request in
+            let cursor = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems?
+                .first(where: { $0.name == "cursor" })?.value
+            precondition(cursor == nil || cursor == "loop")
+            return (200, #"{"items":[{"content_id":"native-1","title":"Movie","type":"movie"}],"page":{"has_more":true,"next_cursor":"loop"}}"#)
+        }
+        do {
+            _ = try await client.members(of: curated[0], bearer: auth.accessToken, identity: identity)
+            preconditionFailure("Duplicate continuation was accepted")
+        } catch SiloNativeCollectionsError.incompletePage {}
+        FixtureProtocol.handler = { _ in (200, #"{"library_id":"different","collections":[],"groups":[]}"#) }
+        do {
+            _ = try await client.collections(libraryID: "movie-lib", bearer: auth.accessToken, identity: identity)
+            preconditionFailure("A different library's collections were accepted")
+        } catch SiloNativeCollectionsError.invalidResponse {}
+        FixtureProtocol.handler = { _ in (200, #"{"items":[],"page":{"has_more":true}}"#) }
+        do {
+            _ = try await client.members(of: curated[0], bearer: auth.accessToken, identity: identity)
+            preconditionFailure("Missing cursor was treated as complete")
+        } catch SiloNativeCollectionsError.incompletePage {}
+        FixtureProtocol.handler = { _ in (403, "{}") }
+        do {
+            _ = try await client.members(of: curated[0], bearer: auth.accessToken, identity: identity)
+            preconditionFailure("Failure was reported as an empty collection")
+        } catch SiloNativeCollectionsError.unauthorized {}
+        print("Silo native Collections transport fixtures passed")
+    }
+}

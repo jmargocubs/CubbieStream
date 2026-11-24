@@ -79,11 +79,36 @@ struct MediaItem: Identifiable, Hashable {
     /// these are the episode's IDs; the parent series is looked up separately.
     let tvdbID: Int?
     let imdbID: String?
+    var movieMetadata: MovieProviderMetadata? = nil
 
     init(id: String, title: String, subtitle: String, kind: MediaKind, imageURL: URL?, backdropURL: URL? = nil, thumbURL: URL? = nil, logoURL: URL? = nil, accent: String, overview: String? = nil, year: Int? = nil, genres: [String] = [], runtimeMinutes: Int? = nil, dateCreated: String? = nil, rating: Double? = nil, isPlayed: Bool = false, isFavorite: Bool = false, resumePositionTicks: Int64 = 0, seriesName: String? = nil, seriesID: String? = nil, seasonNumber: Int? = nil, episodeNumber: Int? = nil, unplayedItemCount: Int? = nil, cast: [MediaCastMember] = [], tmdbID: Int? = nil, tvdbID: Int? = nil, imdbID: String? = nil) {
         self.id = id; self.title = title; self.subtitle = subtitle; self.kind = kind; self.imageURL = imageURL; self.backdropURL = backdropURL; self.thumbURL = thumbURL; self.logoURL = logoURL; self.accent = accent; self.overview = overview; self.year = year; self.genres = genres; self.runtimeMinutes = runtimeMinutes
         self.dateCreated = dateCreated; self.rating = rating; self.isPlayed = isPlayed; self.isFavorite = isFavorite; self.resumePositionTicks = resumePositionTicks; self.seriesName = seriesName; self.seriesID = seriesID; self.seasonNumber = seasonNumber; self.episodeNumber = episodeNumber;         self.unplayedItemCount = unplayedItemCount; self.cast = cast; self.tmdbID = tmdbID
         self.tvdbID = tvdbID; self.imdbID = imdbID
+    }
+}
+
+/// Optional facts from a provider's catalog record, not inferred from titles or probed streams.
+struct MovieProviderMetadata: Hashable {
+    var studios: [String]? = nil
+    var criticRating: Double? = nil
+    var width: Int? = nil
+    var height: Int? = nil
+    var videoRange: String? = nil
+    var audioCodec: String? = nil
+    var audioChannels: Int? = nil
+
+    static func videoRangeLabel(_ raw: String?) -> String? {
+        switch raw?.uppercased() {
+        case "DOVI", "DOVIWITHHDR10", "DOVIWITHHDR10PLUS", "DOVIWITHHLG", "DOVIWITHSDR", "DOVIENHANCEMENTLAYER":
+            "Dolby Vision"
+        case "HDR10PLUS": "HDR10+"
+        case "HDR10": "HDR10"
+        case "HDR": "HDR"
+        case "HLG": "HLG"
+        case "SDR": "SDR"
+        default: nil
+        }
     }
 }
 

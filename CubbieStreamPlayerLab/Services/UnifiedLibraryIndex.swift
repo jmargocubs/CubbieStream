@@ -28,11 +28,14 @@ actor UnifiedLibraryIndex {
     private var importsInFlight = Set<String>()
     private let pageSize = 250
     private var movieSnapshot: [UnifiedLibraryItem]?
+    private var movieDiscoverySnapshot: MoviesDiscovery?
+    private var movieResumeRecords: [UnifiedLibraryItem]?
+    private var movieResults: (query: MoviesBrowseQuery, items: [UnifiedLibraryItem], genres: [String])?
 
     init(directory: URL) { self.directory = directory }
 
     func register(_ source: any UnifiedLibraryProviderSource) {
-        movieSnapshot = nil
+        invalidateMovies()
         sources[source.providerID] = source
         sourceGeneration[source.providerID, default: 0] &+= 1
     }
@@ -40,7 +43,7 @@ actor UnifiedLibraryIndex {
     /// Removes a disconnected provider from live queries while retaining its disk snapshot for a
     /// later reconnect. Callers must re-register the provider before its snapshot is visible again.
     func unregister(providerID: UnifiedProviderID) {
-        movieSnapshot = nil
+        invalidateMovies()
         sources[providerID] = nil
         sourceGeneration[providerID, default: 0] &+= 1
         importsInFlight = importsInFlight.filter { !$0.hasPrefix("\(providerID.rawValue)|") }
@@ -90,29 +93,69 @@ actor UnifiedLibraryIndex {
               sources[providerID] != nil else { throw UnifiedLibraryIndexError.providerDisconnected }
         if FileManager.default.fileExists(atPath: destination.path) { _ = try FileManager.default.replaceItemAt(destination, withItemAt: temporary) }
         else { try FileManager.default.moveItem(at: temporary, to: destination) }
-        if kind == .movie { movieSnapshot = nil }
+        if kind == .movie { invalidateMovies() }
         return UnifiedLibraryRefreshResult(importedRecords: count, providerID: providerID, kind: kind)
     }
 
     /// Movies needs catalog-wide sort/facets and identity reconciliation before paging. Cache
     /// just the current browse scope, never artwork or credentials, until an index changes.
     func movies(_ query: MoviesBrowseQuery, offset: Int, limit: Int) throws -> MoviesBrowsePage {
-        let records: [UnifiedLibraryItem]
-        if let movieSnapshot {
-            records = movieSnapshot
-        } else {
-            var raw: [UnifiedLibraryItem] = []
-            for provider in sources.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
-                try Task.checkCancellation()
-                let url = fileURL(providerID: provider, kind: .movie)
-                guard FileManager.default.fileExists(atPath: url.path) else { continue }
-                raw += try readWindow(url, count: .max, search: nil, cancellable: true).items
-            }
-            records = MoviesBrowseQuery.reconcile(raw)
-            movieSnapshot = records
-        }
         try Task.checkCancellation()
-        return query.page(records, offset: offset, limit: limit)
+        if let movieResults, movieResults.query == query {
+            return MoviesBrowseQuery.page(movieResults.items, genres: movieResults.genres, offset: offset, limit: limit)
+        }
+        let records = try query.shelf == .resume ? (movieResumeRecords ?? movieRecords()) : movieRecords()
+        let (items, genres) = query.results(records)
+        try Task.checkCancellation()
+        movieResults = (query, items, genres)
+        return MoviesBrowseQuery.page(items, genres: genres, offset: offset, limit: limit)
+    }
+
+    func movieCount() throws -> Int { try movieRecords().count }
+
+    func movieDiscovery() throws -> MoviesDiscovery {
+        if let movieDiscoverySnapshot { return movieDiscoverySnapshot }
+        let result = try MoviesBrowseQuery.discovery(movieRecords(), resumeRecords: movieResumeRecords)
+        try Task.checkCancellation()
+        movieDiscoverySnapshot = result
+        return result
+    }
+
+    func updateMovieResume(_ live: [UnifiedProviderID: [String: UnifiedPlaybackProgress]]) throws -> MoviesDiscovery {
+        let records = try movieRecords()
+        let active = live.filter { sources[$0.key] != nil }
+        movieResumeRecords = MoviesBrowseQuery.resumed(records, live: active)
+        if movieResults?.query.shelf == .resume { movieResults = nil }
+        let cached = try movieDiscovery()
+        let query = MoviesBrowseQuery(shelf: .resume)
+        let nonResume = cached.shelves.filter { $0.query.shelf != .resume }
+        let preview = Array((movieResumeRecords ?? []).prefix(16))
+        let shelves = preview.isEmpty ? nonResume : [MoviesShelf(title: "Continue Watching", query: query, items: preview)] + nonResume
+        let updated = MoviesDiscovery(totalCount: cached.totalCount, shelves: shelves)
+        movieDiscoverySnapshot = updated
+        return updated
+    }
+
+    private func invalidateMovies() {
+        movieSnapshot = nil
+        movieDiscoverySnapshot = nil
+        movieResumeRecords = nil
+        movieResults = nil
+    }
+
+    private func movieRecords() throws -> [UnifiedLibraryItem] {
+        try Task.checkCancellation()
+        if let movieSnapshot { return movieSnapshot }
+        var raw: [UnifiedLibraryItem] = []
+        for provider in sources.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
+            try Task.checkCancellation()
+            let url = fileURL(providerID: provider, kind: .movie)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            raw += try readWindow(url, count: .max, search: nil, cancellable: true).items
+        }
+        let records = MoviesBrowseQuery.reconcile(raw.filter { $0.availability.contains(where: \.isPlayable) })
+        movieSnapshot = records
+        return records
     }
 
     /// Reads only bounded provider windows. Results merge provider availability without exposing

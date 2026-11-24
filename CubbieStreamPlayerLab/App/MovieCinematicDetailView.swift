@@ -5,6 +5,7 @@ import SwiftUI
 struct MovieCinematicDetailView: View {
     let movie: UnifiedLibraryItem
     let runtime: UnifiedLibraryRuntime
+    var autoplayResume = false
     @Environment(PlaybackCoordinator.self) private var playback
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var metadata: [String: MediaItem] = [:]
@@ -18,6 +19,7 @@ struct MovieCinematicDetailView: View {
     @State private var attemptID: UUID?
     @State private var revision = 0
     @State private var sourceSettings = UnifiedSourceSettingsModel()
+    @State private var attemptedAutoplay = false
 
     private var sources: [UnifiedAvailability] {
         let connected = Set(runtime.providers.map(\.id))
@@ -26,6 +28,9 @@ struct MovieCinematicDetailView: View {
             if let item = metadata[source.id] {
                 value.progress = UnifiedPlaybackProgress(positionSeconds: Double(item.resumePositionTicks) / 10_000_000,
                                                         isPlayed: item.isPlayed)
+                if let height = item.movieMetadata?.height, height > 0 {
+                    value.quality = UnifiedQuality(height: height, bitrate: source.quality?.bitrate)
+                }
             }
             return value
         }
@@ -71,15 +76,15 @@ struct MovieCinematicDetailView: View {
         .toolbarColorScheme(.dark, for: .navigationBar)
         .task(id: "\(movie.id)|\(runtime.catalogGeneration)|\(revision)") { await loadMetadata() }
         .task(id: movie.externalIDs.tmdb) { await loadCreditsAndRelated() }
+        .task {
+            guard autoplayResume, !attemptedAutoplay else { return }
+            attemptedAutoplay = true
+            if !resumable.isEmpty { begin(.resume) }
+        }
         .onChange(of: playback.presentation) { previous, current in
             if previous == .fullscreen && current != .fullscreen { revision &+= 1 }
         }
-        .confirmationDialog("Choose a playback source", isPresented: $showsSources, titleVisibility: .visible) {
-            ForEach(candidates(for: sourceIntent ?? .play)) { source in
-                Button(sourceLabel(source)) { begin(sourceIntent ?? .play, selected: source) }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
+        .sheet(isPresented: $showsSources) { sourcePicker }
     }
 
     private func artwork(width: CGFloat) -> some View {
@@ -115,14 +120,12 @@ struct MovieCinematicDetailView: View {
             SiloPrimaryPillButton(icon: "play.fill", title: intent.rawValue,
                                   action: { begin(intent) }, progress: resumeFraction)
                 .disabled(starting || sources.isEmpty)
-            if !resumable.isEmpty || sources.count > 1 {
+            if !sources.isEmpty {
                 HStack(alignment: .top, spacing: 20) {
                     if !resumable.isEmpty {
                         SiloLabeledAction(icon: "arrow.counterclockwise", label: "Start Over") { begin(.startOver) }
                     }
-                    if sources.count > 1 {
-                        SiloLabeledAction(icon: "square.stack", label: "Sources") { choose(.play) }
-                    }
+                    SiloLabeledAction(icon: "square.stack", label: "Sources") { choose(.play) }
                 }.disabled(starting)
             }
         }
@@ -175,12 +178,12 @@ struct MovieCinematicDetailView: View {
 
     private func loadMetadata() async {
         let current = sources
-        var resolved = metadata.filter { key, _ in current.contains { $0.id == key } }
-        for source in current {
-            guard !Task.isCancelled else { return }
+        let order = ([displayedSource].compactMap { $0 } + current.filter { $0.id != displayedSource?.id })
+        metadata = metadata.filter { key, _ in current.contains { $0.id == key } }
+        for source in order {
+            if Task.isCancelled { return }
             if let item = await runtime.movieMetadata(for: source), !Task.isCancelled {
-                resolved[source.id] = item
-                metadata = resolved
+                metadata[source.id] = item
             }
         }
     }
@@ -202,10 +205,58 @@ struct MovieCinematicDetailView: View {
         intent == .resume ? resumable : sources
     }
 
-    private func sourceLabel(_ source: UnifiedAvailability) -> String {
-        let name = runtime.providers.first { $0.id == source.providerID }?.name ?? "Source"
-        let position = resumePosition(source)
-        return position > 0 ? "\(name) · Resume" : name
+    private var sourcePicker: some View {
+        let intent = sourceIntent ?? .play
+        return NavigationStack {
+            List(candidates(for: intent)) { source in
+                Button {
+                    showsSources = false
+                    begin(intent, selected: source)
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(runtime.providers.first { $0.id == source.providerID }?.name ?? "Source")
+                                .font(.siloSubheadline).foregroundStyle(SiloColor.onSurface)
+                            let facts = sourceFacts(source)
+                            if !facts.isEmpty {
+                                Text(facts.joined(separator: " · "))
+                                    .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
+                            }
+                            if resumePosition(source) > 0, intent != .startOver {
+                                let seconds = Int(resumePosition(source))
+                                Text(seconds >= 60 ? "Resume at \(HomeFeedMeta.runtime(minutes: seconds / 60))" : "Resume at \(seconds)s")
+                                    .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
+                            }
+                        }
+                        Spacer()
+                        Image(systemName: "play.fill").foregroundStyle(SiloColor.onSurface).accessibilityHidden(true)
+                    }
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .listStyle(.plain)
+            .navigationTitle("Sources").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showsSources = false } } }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func sourceFacts(_ source: UnifiedAvailability) -> [String] {
+        let details = metadata[source.id]?.movieMetadata
+        var facts: [String] = []
+        if let height = source.quality?.height, height > 0 {
+            if let width = details?.width, width > 0 { facts.append("\(width) × \(height)") }
+            else { facts.append("\(height)p") }
+        }
+        if let range = MovieProviderMetadata.videoRangeLabel(details?.videoRange) { facts.append(range) }
+        if let codec = details?.audioCodec?.trimmingCharacters(in: .whitespacesAndNewlines), !codec.isEmpty {
+            facts.append(codec.uppercased())
+        }
+        if let channels = details?.audioChannels, channels > 0 { facts.append("\(channels) ch") }
+        return facts
     }
 
     private func resumePosition(_ source: UnifiedAvailability) -> Double {

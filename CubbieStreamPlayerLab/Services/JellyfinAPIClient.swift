@@ -134,7 +134,8 @@ struct JellyfinAPIClient {
     func itemPage(userID: String, types: String, startIndex: Int = 0, limit: Int = 50,
                   sortBy: String = "SortName", sortOrder: String = "Ascending",
                   genre: String? = nil, isPlayed: Bool? = nil, isFavorite: Bool? = nil,
-                  searchTerm: String? = nil) async throws -> JellyfinItemsPage {
+                  searchTerm: String? = nil, parentID: String? = nil,
+                  includeStudios: Bool = false) async throws -> JellyfinItemsPage {
         var query: [URLQueryItem] = [
             .init(name: "IncludeItemTypes", value: types),
             .init(name: "StartIndex", value: String(startIndex)),
@@ -142,10 +143,11 @@ struct JellyfinAPIClient {
             .init(name: "Recursive", value: "true"),
             .init(name: "SortBy", value: sortBy),
             .init(name: "SortOrder", value: sortOrder),
-            .init(name: "Fields", value: "DateCreated,Genres,Overview,People,ProviderIds"),
+            .init(name: "Fields", value: "DateCreated,Genres,Overview,People,ProviderIds" + (includeStudios ? ",Studios" : "")),
             .init(name: "EnableUserData", value: "true")
         ]
         if let genre { query.append(.init(name: "Genres", value: genre)) }
+        if let parentID { query.append(.init(name: "ParentId", value: parentID)) }
         if let isPlayed { query.append(.init(name: "IsPlayed", value: String(isPlayed))) }
         if let isFavorite { query.append(.init(name: "IsFavorite", value: String(isFavorite))) }
         if let searchTerm, !searchTerm.isEmpty { query.append(.init(name: "SearchTerm", value: searchTerm)) }
@@ -206,6 +208,10 @@ struct JellyfinAPIClient {
     /// A single item with the detail fields the detail page uses.
     func item(userID: String, itemID: String) async throws -> JellyfinItem {
         try await request(path: "Users/\(userID)/Items/\(itemID)?Fields=DateCreated,Genres,Overview,People,ProviderIds")
+    }
+
+    func movieDetails(userID: String, itemID: String) async throws -> JellyfinItem {
+        try await request(path: "Users/\(userID)/Items/\(itemID)?Fields=DateCreated,Genres,Overview,People,ProviderIds,MediaStreams,Studios")
     }
 
     func mediaSegments(itemID: String) async throws -> [JellyfinMediaSegmentDTO] {

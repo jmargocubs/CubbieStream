@@ -115,6 +115,13 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
         return map(try await client.discoveryPage(kind, userID: session.userID, startIndex: startIndex), client: client)
     }
 
+    func movieCatalogPage(session: MediaServerSession, startIndex: Int) async throws -> MediaServerPage {
+        let client = client(for: session)
+        let page = try await client.itemPage(userID: session.userID, types: "Movie", startIndex: startIndex,
+                                             includeStudios: true)
+        return map(page, client: client)
+    }
+
     func search(session: MediaServerSession, query: String, startIndex: Int) async throws -> MediaServerPage {
         let client = client(for: session)
         return map(try await client.itemPage(userID: session.userID, types: "Movie,Series",
@@ -141,6 +148,22 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
         return try await client.items(userID: session.userID, parentID: collectionID, limit: 200)
             .filter { $0.type == "Movie" || $0.type == "Series" }
             .map { mediaItem(from: $0, client: client) }
+    }
+
+    func movieCollectionItemIDs(session: MediaServerSession, collectionID: String) async throws -> Set<String> {
+        let client = client(for: session)
+        var ids = Set<String>()
+        var offset = 0
+        while true {
+            try Task.checkCancellation()
+            let page = try await client.itemPage(userID: session.userID, types: "Movie", startIndex: offset,
+                                                 limit: 100, parentID: collectionID)
+            let count = ids.count
+            ids.formUnion(page.items.filter { $0.type == "Movie" }.map(\.id))
+            guard !page.items.isEmpty, ids.count > count else { return ids }
+            offset += page.items.count
+            if offset >= page.totalCount { return ids }
+        }
     }
 
     func genres(session: MediaServerSession) async throws -> [String] {
@@ -172,6 +195,11 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
     func item(session: MediaServerSession, id: String) async throws -> MediaItem {
         let client = client(for: session)
         return mediaItem(from: try await client.item(userID: session.userID, itemID: id), client: client)
+    }
+
+    func movieDetails(session: MediaServerSession, id: String) async throws -> MediaItem {
+        let client = client(for: session)
+        return mediaItem(from: try await client.movieDetails(userID: session.userID, itemID: id), client: client)
     }
 
     func providerIDPage(session: MediaServerSession, kind: MediaKind,
@@ -295,7 +323,7 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
             MediaCastMember(id: person.id ?? "\(item.id)-\(person.name)", name: person.name, role: person.role,
                             imageURL: person.id.flatMap { client.personImageURL(personID: $0, tag: person.primaryImageTag) })
         }
-        return MediaItem(id: item.id, title: item.name, subtitle: subtitle, kind: kind,
+        var result = MediaItem(id: item.id, title: item.name, subtitle: subtitle, kind: kind,
                          imageURL: primaryTag.flatMap { client.imageURL(itemID: item.id, tag: $0) },
                          backdropURL: backdrop, thumbURL: thumb, logoURL: logo,
                          accent: kind == .movie ? "purple" : "orange", overview: item.overview,
@@ -309,6 +337,14 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
                          tmdbID: Self.verifiedTMDBID(item.providerIds),
                          tvdbID: Self.verifiedTVDBID(item.providerIds),
                          imdbID: Self.verifiedIMDbID(item.providerIds))
+        if kind == .movie {
+            let video = item.mediaStreams?.first { $0.type.caseInsensitiveCompare("Video") == .orderedSame }
+            let audio = item.mediaStreams?.first { $0.type.caseInsensitiveCompare("Audio") == .orderedSame }
+            result.movieMetadata = MovieProviderMetadata(studios: item.studios?.compactMap(\.name),
+                criticRating: item.criticRating, width: video?.width, height: video?.height,
+                videoRange: video?.videoRangeType, audioCodec: audio?.codec, audioChannels: audio?.channels)
+        }
+        return result
     }
 
     static func verifiedTMDBID(_ providerIDs: [String: String]?) -> Int? {

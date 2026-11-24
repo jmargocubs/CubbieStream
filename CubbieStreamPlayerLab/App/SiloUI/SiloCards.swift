@@ -261,6 +261,8 @@ struct SiloFeedRow: View {
 struct SiloGridPosterCard: View {
     let item: MediaItem
     let loader: SiloArtworkLoader
+    var watched: Bool? = nil
+    var reservesYear = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -268,12 +270,12 @@ struct SiloGridPosterCard: View {
                 .aspectRatio(SiloMetrics.posterCardWidth / SiloMetrics.posterCardHeight, contentMode: .fit)
                 .frame(maxWidth: .infinity)
                 .overlay(alignment: .bottom) {
-                    if let progress = HomeFeedMeta.progress(for: item), !item.isPlayed {
+                    if let progress = HomeFeedMeta.progress(for: item), !(watched ?? item.isPlayed) {
                         SiloProgressBar(value: progress)
                     }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if item.isPlayed {
+                    if watched ?? item.isPlayed {
                         SiloWatchedCheck(size: 20).padding(6)
                     } else if let count = item.unplayedItemCount, count > 0 {
                         Text("\(count)")
@@ -290,8 +292,9 @@ struct SiloGridPosterCard: View {
                 .font(.siloSubheadline).foregroundStyle(SiloColor.onSurface)
                 .lineLimit(2, reservesSpace: true)
                 .multilineTextAlignment(.leading)
-            if let second = HomeFeedMeta.siloSecondLine(for: item) {
-                Text(second).font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
+            let second = HomeFeedMeta.siloSecondLine(for: item)
+            if second != nil || reservesYear {
+                Text(second ?? " ").font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
                     .lineLimit(1).truncationMode(.tail)
             }
         }

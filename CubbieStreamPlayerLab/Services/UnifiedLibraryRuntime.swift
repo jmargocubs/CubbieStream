@@ -28,9 +28,12 @@ private final class UnifiedMediaServerSource: UnifiedLibraryProviderSource {
         guard kind == .movie || kind == .series else {
             return UnifiedLibraryPage(items: [], totalCount: 0, nextOffset: nil)
         }
-        let mediaKind: MediaKind = kind == .movie ? .movie : .series
-        let page = try await adapter.libraryPage(session: session, kind: mediaKind, startIndex: offset,
-                                                sort: .title, genre: nil, watchFilter: .all)
+        let page = if kind == .movie {
+            try await adapter.movieCatalogPage(session: session, startIndex: offset)
+        } else {
+            try await adapter.libraryPage(session: session, kind: .series, startIndex: offset,
+                                          sort: .title, genre: nil, watchFilter: .all)
+        }
         let items = page.items.compactMap { UnifiedProviderMapping.item($0, providerID: providerID) }
         let next = offset + page.items.count < page.totalCount ? offset + page.items.count : nil
         return UnifiedLibraryPage(items: items, totalCount: page.totalCount, nextOffset: next)
@@ -161,6 +164,39 @@ final class UnifiedLibraryRuntime {
         try await index.movies(query, offset: offset, limit: limit)
     }
 
+    func movieCount() async throws -> Int { try await index.movieCount() }
+
+    func movieDiscovery() async throws -> MoviesDiscovery { try await index.movieDiscovery() }
+
+    /// Refresh only the bounded first page of resume items, after drawing cached discovery.
+    func refreshMovieResume() async throws -> MoviesDiscovery {
+        let generation = catalogGeneration
+        let context = serverSessions
+        guard !context.isEmpty else { return try await index.movieDiscovery() }
+        let live = await withTaskGroup(of: (UnifiedProviderID, [String: UnifiedPlaybackProgress])?.self) { group in
+            for (provider, (adapter, session)) in context {
+                group.addTask {
+                    guard let page = try? await adapter.discoveryPage(session: session, kind: .continueWatching, startIndex: 0)
+                    else { return nil }
+                    var progress: [String: UnifiedPlaybackProgress] = [:]
+                    for item in page.items.prefix(50) where item.kind == .movie {
+                        if let source = UnifiedProviderMapping.item(item, providerID: provider)?.availability.first {
+                            progress[source.id] = source.progress
+                        }
+                    }
+                    return (provider, progress)
+                }
+            }
+            var feeds: [UnifiedProviderID: [String: UnifiedPlaybackProgress]] = [:]
+            for await result in group {
+                if let (provider, progress) = result { feeds[provider] = progress }
+            }
+            return feeds
+        }
+        guard generation == catalogGeneration, !Task.isCancelled else { throw CancellationError() }
+        return try await index.updateMovieResume(live)
+    }
+
     var movieCollectionProviders: Set<UnifiedProviderID> {
         Set(serverSessions.compactMap { id, context in context.0.supportsCollections ? id : nil })
     }
@@ -172,16 +208,18 @@ final class UnifiedLibraryRuntime {
 
     func movieCollectionMembers(providerID: UnifiedProviderID, collectionID: String) async throws -> Set<String> {
         guard let (adapter, session) = serverSessions[providerID], adapter.supportsCollections else { return [] }
-        let items = try await adapter.collectionItems(session: session, collectionID: collectionID)
-        return Set(items.filter { $0.kind == .movie }.compactMap {
-            UnifiedProviderMapping.item($0, providerID: providerID)?.availability.first?.id
-        })
+        let ids = try await adapter.movieCollectionItemIDs(session: session, collectionID: collectionID)
+        return Set(ids.map { UnifiedAvailability(providerID: providerID, providerItemID: $0, isPlayable: true).id })
     }
 
     /// Detail requests preserve provider IDs. The browse snapshot is only a fallback for
     /// metadata and progress when a source is temporarily unreachable.
     func movieMetadata(for availability: UnifiedAvailability) async -> MediaItem? {
         if let (adapter, session) = serverSessions[availability.providerID] {
+            if let details = try? await adapter.movieDetails(session: session, id: availability.providerItemID) {
+                return details
+            }
+            guard !Task.isCancelled else { return nil }
             return try? await adapter.item(session: session, id: availability.providerItemID)
         }
         guard let parsed = IPTVVODItemID.parse(availability.providerItemID),
@@ -268,6 +306,23 @@ final class UnifiedLibraryRuntime {
 
     func refreshAll() async {
         for provider in providers { try? await refresh(providerID: provider.id) }
+    }
+
+    func refreshMovies() async {
+        for provider in providers {
+            guard !Task.isCancelled else { return }
+            do {
+                if provider.id.rawValue.hasPrefix("xtream:"), let iptvService,
+                   let uuid = UUID(uuidString: String(provider.id.rawValue.dropFirst("xtream:".count))) {
+                    try await iptvService.refreshVODCatalog(providerID: uuid, kind: .movie)
+                }
+                if try await index.refresh(providerID: provider.id, kind: .movie, force: true) != nil {
+                    catalogGeneration &+= 1
+                }
+            } catch {
+                // Keep the working on-disk snapshot if the source is temporarily unavailable.
+            }
+        }
     }
 
     func mediaItem(_ item: UnifiedLibraryItem, availability chosen: UnifiedAvailability? = nil) -> MediaItem {

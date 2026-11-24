@@ -124,10 +124,19 @@ struct JellyfinItem: Codable, Identifiable {
     let people: [JellyfinPerson]?
     /// External IDs (Imdb, Tmdb, Tvdb) when the request asks for the ProviderIds field.
     var providerIds: [String: String]? = nil
+    var studios: [JellyfinStudio]? = nil
+    var criticRating: Double? = nil
+    var mediaStreams: [JellyfinMediaStream]? = nil
 
     enum CodingKeys: String, CodingKey {
         case id = "Id", name = "Name", type = "Type", overview = "Overview", imageTags = "ImageTags", backdropImageTags = "BackdropImageTags", premiereDate = "PremiereDate", genres = "Genres", runTimeTicks = "RunTimeTicks", collectionType = "CollectionType", indexNumber = "IndexNumber", parentIndexNumber = "ParentIndexNumber", dateCreated = "DateCreated", communityRating = "CommunityRating", seriesName = "SeriesName", seriesID = "SeriesId", userData = "UserData", people = "People", providerIds = "ProviderIds"
+        case studios = "Studios", criticRating = "CriticRating", mediaStreams = "MediaStreams"
     }
+}
+
+struct JellyfinStudio: Codable {
+    let name: String?
+    enum CodingKeys: String, CodingKey { case name = "Name" }
 }
 
 struct JellyfinPerson: Codable {
@@ -175,10 +184,15 @@ struct JellyfinMediaSource: Decodable, Identifiable {
     }
 }
 
-struct JellyfinMediaStream: Decodable {
+struct JellyfinMediaStream: Codable {
     let type: String
     let codec: String?
     let width: Int?
     let height: Int?
-    enum CodingKeys: String, CodingKey { case type = "Type", codec = "Codec", width = "Width", height = "Height" }
+    var channels: Int? = nil
+    var videoRangeType: String? = nil
+    enum CodingKeys: String, CodingKey {
+        case type = "Type", codec = "Codec", width = "Width", height = "Height"
+        case channels = "Channels", videoRangeType = "VideoRangeType"
+    }
 }

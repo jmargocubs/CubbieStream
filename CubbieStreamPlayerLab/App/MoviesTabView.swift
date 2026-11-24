@@ -1,39 +1,55 @@
 import SwiftUI
 
-/// Uses the in-tree Kyro phone library controls and poster cards. Only this tab uses the
-/// Movies query; Home and TV Shows keep their existing routes, models and artwork behavior.
+// Adapted from Silo (AGPL-3.0-or-later), Copyright (C) 2026 Silo Media L.L.C. and contributors.
+// Donor: jmargocubs/Kyro @ ae62d49f8ecb7d4cd4f8ba7a76d98e15b46bf0ca, iosApp/iosApp:
+// Screens/Browse/BrowseView.swift (LibraryPageTabSelector, LibraryRecommendedView.content);
+// Screens/Home/SectionRow.swift, Components/MediaRow.swift (horizontal rails and section routing).
+// Modified 2026-11-23: unified, locally indexed catalog; no donor router, server or auth.
 struct MoviesTabView: View {
     let runtime: UnifiedLibraryRuntime
     let onAddSource: () -> Void
     @State private var query = MoviesBrowseQuery()
     @State private var search = ""
     @State private var showsSearch = false
-    @State private var choosesProvider = false
-    @State private var tab: SiloLibraryTab = .library
+    @State private var mode = MoviesMode.initial
+    @State private var movieCount: Int?
+    @State private var discovery: MoviesDiscovery?
+    @State private var discoveryError = false
+    @State private var trending: MoviesShelf?
+    @State private var trendIDs: [String] = []
+    @State private var trendsFetchedAt: Date?
     @State private var retry = 0
     @State private var collections: [MovieCollectionRoute] = []
     @State private var collectionLoadID: String?
     @State private var collectionError = false
     @FocusState private var searchFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(PlaybackCoordinator.self) private var playback
 
-    private var providerIDs: [UnifiedProviderID] { runtime.providers.map(\.id) }
     private var collectionProviders: [UnifiedProviderID] {
-        providerIDs.filter { runtime.movieCollectionProviders.contains($0) && (query.providerID == nil || query.providerID == $0) }
+        runtime.providers.map(\.id).filter { runtime.movieCollectionProviders.contains($0) }
     }
     private var collectionsKey: String { "\(runtime.catalogGeneration)|\(collectionProviders)|\(retry)" }
 
     var body: some View {
         Group {
-            if tab == .collections && !collectionProviders.isEmpty {
+            switch mode {
+            case .recommended:
+                recommended
+            case .collections:
                 ScrollView {
                     header
-                    collectionGrid
-                        .padding(.horizontal, SiloMetrics.padding)
+                    if collectionProviders.isEmpty {
+                        SiloEmptyStateView(icon: "square.stack", title: "No collections available",
+                                           subtitle: "Collections appear here when a connected source provides them.")
+                            .frame(minHeight: 280)
+                    } else {
+                        collectionGrid.padding(.horizontal, SiloMetrics.padding)
+                    }
                 }
                 .refreshable { retry &+= 1; await refreshCatalog() }
                 .task(id: collectionsKey) { await loadCollections(key: collectionsKey) }
-            } else {
+            case .browse:
                 MoviesGridPage(runtime: runtime, query: query, onRefresh: refreshCatalog, onAddSource: onAddSource) { genres in
                     header
                     filters(genres: genres)
@@ -43,48 +59,190 @@ struct MoviesTabView: View {
         .background(SiloColor.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .scrollIndicators(.hidden)
-        .kyroBottomClearance()
+        .safeAreaInset(edge: .bottom, spacing: 0) { modeSelector }
+        .kyroBottomClearance(base: 4)
         .navigationDestination(for: MovieDetailRoute.self) { route in
-            MovieCinematicDetailView(movie: route.movie, runtime: runtime)
+            MovieCinematicDetailView(movie: route.movie, runtime: runtime, autoplayResume: route.autoplayResume)
         }
         .navigationDestination(for: MovieCollectionRoute.self) { collection in
             MovieCollectionPage(route: collection, runtime: runtime)
         }
-        .sheet(isPresented: $choosesProvider) {
-            SiloSourcePickerSheet(options: sourceOptions, selectedID: query.providerID?.rawValue ?? "all") { option in
-                query.providerID = option.id == "all" ? nil : UnifiedProviderID(option.id)
-                query.genre = nil
+        .navigationDestination(for: MovieShelfRoute.self) { route in
+            MoviesGridPage(runtime: runtime, query: route.query, onRefresh: refreshCatalog) { _ in
+                EmptyView()
             }
+            .navigationTitle(route.title).navigationBarTitleDisplayMode(.inline)
+            .toolbar(.visible, for: .navigationBar)
         }
-        .onChange(of: providerIDs) { _, ids in
-            if let selected = query.providerID, !ids.contains(selected) { query.providerID = nil; query.genre = nil }
+        .task(id: runtime.catalogGeneration) {
+            let count = try? await runtime.movieCount()
+            if !Task.isCancelled { movieCount = count }
         }
-        .onChange(of: collectionProviders) { _, providers in if providers.isEmpty { tab = .library } }
+        .onChange(of: playback.presentation) { previous, current in
+            if previous == .fullscreen && current != .fullscreen { retry &+= 1 }
+        }
     }
 
-    private var sourceOptions: [SiloSourceOption] {
-        [SiloSourceOption(id: "all", title: "All Libraries", caption: "Movies from every connected source", icon: "square.stack")]
-        + runtime.providers.map { SiloSourceOption(id: $0.id.rawValue, title: $0.name, caption: "Movies", icon: "film") }
+    private var recommended: some View {
+        GeometryReader { geometry in
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(spacing: 0) {
+                    header
+                    if !recommendedShelves.isEmpty {
+                        LazyVStack(spacing: SiloMetrics.largePadding) {
+                            ForEach(recommendedShelves) { shelf in
+                                MovieShelfRow(shelf: shelf, runtime: runtime, viewportWidth: geometry.size.width)
+                            }
+                        }
+                        .padding(.bottom, SiloMetrics.largePadding)
+                    } else if discoveryError {
+                        SiloErrorView(message: "Couldn’t read movie recommendations.", onRetry: { retry &+= 1 })
+                            .frame(minHeight: 280)
+                    } else if discovery == nil || runtime.isPreparing {
+                        SiloPosterRowsSkeleton(leadingStillRow: true)
+                    } else {
+                        VStack(spacing: SiloMetrics.smallPadding) {
+                            SiloEmptyStateView(icon: "film", title: discovery?.totalCount == 0
+                                               ? "No movies available" : "No discovery shelves yet",
+                                               subtitle: runtime.preparationError)
+                            if runtime.providers.isEmpty {
+                                Button("Add a source", action: onAddSource)
+                                    .buttonStyle(SiloSecondaryButtonStyle()).frame(width: 200)
+                            } else if (discovery?.totalCount ?? 0) > 0 {
+                                Button("Browse Movies") { select(.browse) }
+                                    .buttonStyle(SiloSecondaryButtonStyle()).frame(width: 200)
+                            }
+                        }.frame(minHeight: 280)
+                    }
+                }
+            }
+        }
+        .task(id: "\(runtime.catalogGeneration)|\(retry)") { await loadDiscovery() }
+        .task(id: runtime.catalogGeneration) { await loadTrending() }
+        .refreshable { await refreshCatalog(); retry &+= 1 }
+    }
+
+    private var recommendedShelves: [MoviesShelf] {
+        var shelves = discovery?.shelves ?? []
+        if let trending {
+            let index = shelves.prefix { $0.query.shelf == .resume || $0.query.shelf == .added }.count
+            shelves.insert(trending, at: index)
+        }
+        return shelves
+    }
+
+    private func loadTrending() async {
+        let generation = runtime.catalogGeneration
+        trending = nil
+        guard let count = try? await runtime.movieCount(), count > 0, !Task.isCancelled else { return }
+        let client = TMDBTrendingClient()
+        guard client.isConfigured else { return }
+        if trendsFetchedAt.map({ Date().timeIntervalSince($0) < TrendingModel.refreshInterval }) != true {
+            guard let titles = try? await client.weeklyTrending(.movie), !Task.isCancelled else { return }
+            var seen = Set<String>()
+            trendIDs = titles.map { String($0.tmdbID) }.filter { seen.insert($0).inserted }
+            trendsFetchedAt = Date()
+        }
+        let query = MoviesBrowseQuery(shelf: .trending(trendIDs))
+        guard !trendIDs.isEmpty, let page = try? await runtime.movies(query),
+              !Task.isCancelled, generation == runtime.catalogGeneration, !page.items.isEmpty else { return }
+        trending = MoviesShelf(title: "Trending on TMDB", query: query, items: page.items)
     }
 
     private var header: some View {
-        SiloLibraryPageControls(title: runtime.providers.first { $0.id == query.providerID }?.name ?? "Movies",
-                                caption: query.providerID == nil ? "All Libraries" : "Movies",
-                                canSwitch: !providerIDs.isEmpty, onSwitch: { choosesProvider = true },
-                                selectedTab: $tab, tabs: collectionProviders.isEmpty ? [.library] : [.library, .collections]) {
-            Button {
-                tab = .library
-                showsSearch.toggle()
-                if showsSearch { searchFocused = true }
-                else { search = ""; query.search = "" }
-            } label: {
-                Image(systemName: showsSearch ? "xmark" : "magnifyingglass")
-                    .font(.system(size: 18, weight: .semibold))
-                    .frame(width: 44, height: 44)
-                    .foregroundStyle(SiloColor.onSurface)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Movies").font(.siloTitle).foregroundStyle(SiloColor.onSurface)
+                        .accessibilityAddTraits(.isHeader)
+                    if let movieCount {
+                        Text(movieCount == 1 ? "1 movie" : "\(movieCount.formatted()) movies")
+                            .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
+                    }
+                }
+                Spacer(minLength: 8)
+                Button {
+                    if showsSearch { closeSearch() }
+                    else {
+                        select(.browse)
+                        showsSearch = true
+                    }
+                } label: {
+                    Image(systemName: showsSearch ? "xmark" : "magnifyingglass")
+                        .font(.system(size: 18, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .foregroundStyle(SiloColor.onSurface)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(showsSearch ? "Close movie search" : "Search movies")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(showsSearch ? "Close movie search" : "Search movies")
+            .padding(.horizontal, SiloMetrics.padding)
+            .padding(.vertical, SiloMetrics.smallPadding)
+        }
+    }
+
+    /// Movie-local chrome stays above the system tab bar and mini-player clearance.
+    private var modeSelector: some View {
+        ViewThatFits(in: .horizontal) {
+            modeChips
+            ScrollView(.horizontal, showsIndicators: false) { modeChips }
+        }
+        .padding(.horizontal, 5)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(SiloColor.outline, lineWidth: 1))
+        .padding(.horizontal, SiloMetrics.padding)
+    }
+
+    private var modeChips: some View {
+        HStack(spacing: 0) {
+            Image(systemName: "film").font(.siloSubheadline)
+                .foregroundStyle(SiloColor.onSurface)
+                .padding(.horizontal, 11)
+                .accessibilityHidden(true)
+            ForEach(MoviesMode.allCases) { option in
+                let selected = mode == option
+                Button { select(option) } label: {
+                    Text(option.rawValue)
+                        .font(.siloCaption).fontWeight(.semibold)
+                        .foregroundStyle(selected ? SiloColor.background : SiloColor.onSurface)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Capsule().fill(selected ? SiloColor.onSurface : Color.clear))
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }.fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func select(_ option: MoviesMode) {
+        guard mode != option else { return }
+        if option != .browse { closeSearch() }
+        withAnimation(.easeInOut(duration: SiloMetrics.normalDuration)) { mode = option }
+    }
+
+    private func closeSearch() {
+        searchFocused = false
+        showsSearch = false
+        search = ""
+        query.search = ""
+    }
+
+    private func loadDiscovery() async {
+        let generation = runtime.catalogGeneration
+        do {
+            let data = try await runtime.movieDiscovery()
+            guard !Task.isCancelled, generation == runtime.catalogGeneration else { return }
+            discovery = data
+            discoveryError = false
+            if let fresh = try? await runtime.refreshMovieResume(),
+               !Task.isCancelled, generation == runtime.catalogGeneration {
+                discovery = fresh
+            }
+        } catch {
+            guard !Task.isCancelled, generation == runtime.catalogGeneration else { return }
+            discovery = nil
+            discoveryError = true
         }
     }
 
@@ -95,6 +253,7 @@ struct MoviesTabView: View {
                     Image(systemName: "magnifyingglass").foregroundStyle(SiloColor.secondaryText)
                     TextField("Search movies", text: $search)
                         .focused($searchFocused).submitLabel(.search).autocorrectionDisabled()
+                        .onAppear { searchFocused = true }
                         .onSubmit { query.search = search }
                     if !search.isEmpty {
                         Button { search = ""; query.search = "" } label: { Image(systemName: "xmark.circle.fill") }
@@ -183,11 +342,66 @@ struct MoviesTabView: View {
         collectionLoadID = key
     }
 
-    private func refreshCatalog() async { await runtime.refreshAll() }
+    private func refreshCatalog() async { await runtime.refreshMovies() }
 }
 
 struct MovieDetailRoute: Hashable {
     let movie: UnifiedLibraryItem
+    var autoplayResume = false
+}
+
+private struct MovieShelfRoute: Hashable {
+    let title: String
+    let query: MoviesBrowseQuery
+}
+
+private struct MovieShelfRow: View {
+    let shelf: MoviesShelf
+    let runtime: UnifiedLibraryRuntime
+    let viewportWidth: CGFloat
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var landscape: Bool { shelf.query.shelf == .resume }
+    private var cardSpacing: CGFloat { landscape ? HomeFeedMetrics.cardSpacing : SiloMetrics.spacing }
+    private var cardWidth: CGFloat {
+        if landscape { return HomeFeedMetrics.stillWidth }
+        let visible: CGFloat = typeSize.isAccessibilitySize ? 2 : 3
+        let gutter = HomeFeedMetrics.gutter
+        return max(80, min(160, (viewportWidth - gutter - cardSpacing * (visible - 1) + 6) / visible))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            NavigationLink(value: MovieShelfRoute(title: shelf.title, query: shelf.query)) {
+                HStack(spacing: 8) {
+                    if landscape {
+                        Image(systemName: "play.circle.fill").font(.footnote.weight(.semibold))
+                            .foregroundStyle(SiloColor.secondaryText).accessibilityHidden(true)
+                    }
+                    Text(shelf.title).font(.siloHeadline).tracking(-0.3)
+                        .foregroundStyle(SiloColor.onSurface)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                        .foregroundStyle(SiloColor.secondaryText).accessibilityHidden(true)
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 32)
+                .contentShape(Rectangle())
+                .padding(.horizontal, HomeFeedMetrics.gutter)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityHint("See all movies in this shelf")
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: cardSpacing) {
+                    ForEach(shelf.items) { item in
+                        MoviePosterLink(item: item, runtime: runtime, landscape: landscape)
+                            .frame(width: cardWidth)
+                    }
+                }
+                .padding(.horizontal, HomeFeedMetrics.gutter)
+            }
+        }
+    }
 }
 
 private struct MovieCollectionRoute: Hashable, Identifiable {
@@ -266,7 +480,7 @@ private struct MoviesGridPage<Header: View>: View {
                 } else {
                     LazyVGrid(columns: columns, spacing: SiloPosterGrid.rowSpacing) {
                         ForEach(records) { item in
-                            MoviePosterLink(item: item, runtime: runtime, providerID: query.providerID)
+                            MoviePosterLink(item: item, runtime: runtime)
                         }
                     }.padding(.horizontal, SiloMetrics.padding).scrollTargetLayout()
                     if let next {
@@ -342,27 +556,84 @@ private struct MoviesGridPage<Header: View>: View {
 struct MoviePosterLink: View {
     let item: UnifiedLibraryItem
     let runtime: UnifiedLibraryRuntime
-    var providerID: UnifiedProviderID? = nil
+    var landscape = false
     @State private var artwork: (key: String, item: MediaItem)?
 
     var body: some View {
-        let availability = providerID.flatMap { provider in item.availability.first { $0.providerID == provider } }
+        let availability = (landscape ? MoviePlaybackIntent.resumeSource(for: item) : nil)
             ?? runtime.displayAvailability(for: item)
-        let key = "\(runtime.catalogGeneration)|\(availability?.id ?? "")"
+        let key = "\(runtime.catalogGeneration)|\(item.id)|\(availability?.id ?? "")|\(availability?.progress?.positionSeconds ?? 0)"
         let loader = movieArtworkLoader(runtime, providerID: availability?.providerID)
+        let display = artwork.flatMap { $0.key == key ? $0.item : nil }
+            ?? runtime.mediaItem(item, availability: availability)
         NavigationLink(value: MovieDetailRoute(movie: item)) {
-            // The donor-style card already owns the title, year and accessibility label.
-            SiloGridPosterCard(item: artwork.flatMap { $0.key == key ? $0.item : nil }
-                                ?? runtime.mediaItem(item, availability: availability), loader: loader)
+            if landscape {
+                MovieResumeCard(item: display, loader: loader)
+            } else {
+                SiloGridPosterCard(item: display, loader: loader,
+                                  watched: item.availability.contains { $0.progress?.isPlayed == true },
+                                  reservesYear: true)
+            }
         }
         .buttonStyle(.plain)
         .accessibilityHint(item.availability.count > 1 ? "Available from \(item.availability.count) sources" : "")
+        .overlay(alignment: .top) {
+            if landscape {
+                NavigationLink(value: MovieDetailRoute(movie: item, autoplayResume: true)) {
+                    Image(systemName: "play.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(.black.opacity(0.4)))
+                        .overlay(Circle().stroke(.white.opacity(0.38), lineWidth: 0.75))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Resume \(item.title)")
+                .padding(.top, (HomeFeedMetrics.stillHeight() - 44) / 2)
+            }
+        }
         .task(id: key) {
             guard artwork?.key != key else { return }
             let resolved = await runtime.displayMediaItem(item, availability: availability)
             guard !Task.isCancelled else { return }
             artwork = (key, resolved)
         }
+    }
+}
+
+// Movie-only adaptation of the donor HomeFeed row's still, play badge and resume caption.
+// The surrounding card and play links use the same detail route and playback policy.
+private struct MovieResumeCard: View {
+    let item: MediaItem
+    let loader: SiloArtworkLoader
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SiloItemArtwork(item: item, loader: loader, style: .still, targetPixelWidth: 720)
+                .frame(width: HomeFeedMetrics.stillWidth, height: HomeFeedMetrics.stillHeight())
+                .clipped()
+                .overlay(alignment: .bottom) {
+                    LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
+                        .frame(height: HomeFeedMetrics.stillHeight() * 0.6)
+                }
+                .overlay(alignment: .bottom) {
+                    if let progress = HomeFeedMeta.progress(for: item) {
+                        SiloProgressBar(value: progress).padding(.horizontal, 8).padding(.bottom, 7)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: HomeFeedMetrics.stillRadius, style: .continuous))
+            Text(item.title).font(.siloSubheadline).foregroundStyle(SiloColor.onSurface)
+                .lineLimit(2, reservesSpace: true)
+            Text(HomeFeedMeta.siloSecondLine(for: item) ?? " ")
+                .font(.siloCaption).foregroundStyle(SiloColor.secondaryText).lineLimit(1)
+            Text(HomeFeedMeta.remaining(for: item) ?? " ")
+                .font(.siloCaption).foregroundStyle(SiloColor.secondaryText).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(HomeCardPresentation.accessibilityLabel(for: item, includesResume: true))
     }
 }
 

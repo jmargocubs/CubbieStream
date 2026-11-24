@@ -66,6 +66,8 @@ struct UnifiedLibraryItem: Codable, Hashable, Sendable, Identifiable {
     var runtimeMinutes: Int? = nil
     var rating: Double? = nil
     var dateAdded: String? = nil
+    var criticRating: Double? = nil
+    var studios: [String]? = nil
     var normalizedTitle: String { UnifiedLibraryIdentity.normalize(title) }
 }
 
@@ -106,7 +108,8 @@ enum UnifiedLibraryIdentity {
     /// Matches exact external IDs first, but refuses a transitive merge when any two records
     /// in the resulting cluster report conflicting IDs. Name matching is used only when every
     /// provider contributes exactly one non-conflicting candidate for that title/year/kind.
-    static func reconcile(_ records: [UnifiedLibraryItem]) -> [UnifiedLibraryItem] {
+    static func reconcile(_ records: [UnifiedLibraryItem], matchTitleAndYear: Bool = true,
+                          requireUnambiguousIDs: Bool = false) -> [UnifiedLibraryItem] {
         var parent = Array(records.indices)
         func root(_ i: Int) -> Int { var n = i; while parent[n] != n { n = parent[n] }; return n }
         var members = Dictionary(uniqueKeysWithValues: records.indices.map { ($0, [$0]) })
@@ -138,9 +141,20 @@ enum UnifiedLibraryIdentity {
                 for key in item.externalIDs.identifiers(for: item.kind) { exactBuckets[key, default: []].append(i) }
             }
         }
-        for ids in exactBuckets.values where ids.count > 1 { for i in ids.dropFirst() { joinSafely(ids[0], i) } }
+        let buckets = requireUnambiguousIDs ? exactBuckets.keys.sorted().compactMap { exactBuckets[$0] } : Array(exactBuckets.values)
+        for ids in buckets where ids.count > 1 {
+            if requireUnambiguousIDs {
+                // Do not use a shared ID to arbitrarily assign an incomplete record to
+                // one of several editions that disagree on another external ID.
+                let conflicting = [\UnifiedExternalIDs.tmdb, \.tvdb, \.imdb].contains { key in
+                    Set(ids.compactMap { records[$0].externalIDs[keyPath: key]?.lowercased() }).count > 1
+                }
+                if conflicting { continue }
+            }
+            for i in ids.dropFirst() { joinSafely(ids[0], i) }
+        }
         var titleBuckets: [String: [Int]] = [:]
-        for (i, item) in records.enumerated() where item.kind != .episode && item.year != nil && !item.normalizedTitle.isEmpty {
+        for (i, item) in records.enumerated() where matchTitleAndYear && item.kind != .episode && item.year != nil && !item.normalizedTitle.isEmpty {
             titleBuckets["\(item.kind.rawValue)|\(item.normalizedTitle)|\(item.year!)", default: []].append(i)
         }
         for ids in titleBuckets.values where ids.count > 1 {
@@ -172,16 +186,18 @@ enum UnifiedLibraryIdentity {
             if merged.genres?.isEmpty != false { merged.genres = group.compactMap(\.genres).first(where: { !$0.isEmpty }) }
             if merged.runtimeMinutes == nil { merged.runtimeMinutes = group.compactMap(\.runtimeMinutes).first }
             if merged.rating == nil { merged.rating = group.compactMap(\.rating).first }
+            if merged.criticRating == nil { merged.criticRating = group.compactMap(\.criticRating).first }
+            let studios = Set(group.flatMap { $0.studios ?? [] })
+            if !studios.isEmpty { merged.studios = studios.sorted() }
             if merged.kind == .episode, let episode = merged.episode {
                 merged.id = stableID(kind: .episode, externalIDs: merged.externalIDs, title: merged.title, year: merged.year, episode: episode, fallback: merged.id)
             } else {
                 merged.id = group.flatMap { $0.externalIDs.identifiers(for: $0.kind) }.sorted().first ?? "\(merged.kind.rawValue):title:\(merged.normalizedTitle):\(merged.year ?? 0)"
             }
             return merged
-        }.sorted {
-            let lhs = ($0.normalizedTitle, $0.year ?? 0, $0.kind.rawValue, $0.id)
-            let rhs = ($1.normalizedTitle, $1.year ?? 0, $1.kind.rawValue, $1.id)
-            return lhs < rhs
-        }
+        }.map { (key: $0.normalizedTitle, item: $0) }.sorted {
+            ($0.key, $0.item.year ?? 0, $0.item.kind.rawValue, $0.item.id)
+                < ($1.key, $1.item.year ?? 0, $1.item.kind.rawValue, $1.item.id)
+        }.map(\.item)
     }
 }

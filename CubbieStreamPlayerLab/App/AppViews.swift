@@ -158,8 +158,8 @@ struct CubbieStreamRootView: View {
     @ViewBuilder private func destination(for tab: AppTab) -> some View {
         switch tab {
         case .home: HomeView(model: model, path: $homePath)
-        case .movies: UnifiedMediaCatalogView(title: "Movies", kind: .movie, runtime: model.unifiedLibrary,
-                                               artworkService: model.libraryService)
+        case .movies: MoviesTabView(runtime: model.unifiedLibrary,
+                                    onAddSource: { model.isPresentingSourcePicker = true })
         case .shows: UnifiedMediaCatalogView(title: "TV Shows", kind: .series, runtime: model.unifiedLibrary,
                                               artworkService: model.libraryService)
         case .live: LiveTVView(service: iptv)

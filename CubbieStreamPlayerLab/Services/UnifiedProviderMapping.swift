@@ -42,6 +42,6 @@ enum UnifiedProviderMapping {
                                   externalIDs: externalIDs, episode: episode,
                                   availability: [availability], overview: item.overview,
                                   genres: item.genres, runtimeMinutes: item.runtimeMinutes,
-                                  rating: item.rating)
+                                  rating: item.rating, dateAdded: kind == .movie ? item.dateCreated : nil)
     }
 }

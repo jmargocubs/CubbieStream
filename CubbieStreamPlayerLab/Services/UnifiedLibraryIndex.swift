@@ -27,10 +27,12 @@ actor UnifiedLibraryIndex {
     private var sourceGeneration: [UnifiedProviderID: UInt64] = [:]
     private var importsInFlight = Set<String>()
     private let pageSize = 250
+    private var movieSnapshot: [UnifiedLibraryItem]?
 
     init(directory: URL) { self.directory = directory }
 
     func register(_ source: any UnifiedLibraryProviderSource) {
+        movieSnapshot = nil
         sources[source.providerID] = source
         sourceGeneration[source.providerID, default: 0] &+= 1
     }
@@ -38,6 +40,7 @@ actor UnifiedLibraryIndex {
     /// Removes a disconnected provider from live queries while retaining its disk snapshot for a
     /// later reconnect. Callers must re-register the provider before its snapshot is visible again.
     func unregister(providerID: UnifiedProviderID) {
+        movieSnapshot = nil
         sources[providerID] = nil
         sourceGeneration[providerID, default: 0] &+= 1
         importsInFlight = importsInFlight.filter { !$0.hasPrefix("\(providerID.rawValue)|") }
@@ -87,7 +90,29 @@ actor UnifiedLibraryIndex {
               sources[providerID] != nil else { throw UnifiedLibraryIndexError.providerDisconnected }
         if FileManager.default.fileExists(atPath: destination.path) { _ = try FileManager.default.replaceItemAt(destination, withItemAt: temporary) }
         else { try FileManager.default.moveItem(at: temporary, to: destination) }
+        if kind == .movie { movieSnapshot = nil }
         return UnifiedLibraryRefreshResult(importedRecords: count, providerID: providerID, kind: kind)
+    }
+
+    /// Movies needs catalog-wide sort/facets and identity reconciliation before paging. Cache
+    /// just the current browse scope, never artwork or credentials, until an index changes.
+    func movies(_ query: MoviesBrowseQuery, offset: Int, limit: Int) throws -> MoviesBrowsePage {
+        let records: [UnifiedLibraryItem]
+        if let movieSnapshot {
+            records = movieSnapshot
+        } else {
+            var raw: [UnifiedLibraryItem] = []
+            for provider in sources.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
+                try Task.checkCancellation()
+                let url = fileURL(providerID: provider, kind: .movie)
+                guard FileManager.default.fileExists(atPath: url.path) else { continue }
+                raw += try readWindow(url, count: .max, search: nil, cancellable: true).items
+            }
+            records = MoviesBrowseQuery.reconcile(raw)
+            movieSnapshot = records
+        }
+        try Task.checkCancellation()
+        return query.page(records, offset: offset, limit: limit)
     }
 
     /// Reads only bounded provider windows. Results merge provider availability without exposing
@@ -124,7 +149,7 @@ actor UnifiedLibraryIndex {
         return UnifiedLibraryPage(items: items, totalCount: nil, nextOffset: next)
     }
 
-    private func readWindow(_ url: URL, count: Int, search: String?) throws -> (items: [UnifiedLibraryItem], hasMore: Bool) {
+    private func readWindow(_ url: URL, count: Int, search: String?, cancellable: Bool = false) throws -> (items: [UnifiedLibraryItem], hasMore: Bool) {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var results: [UnifiedLibraryItem] = []
@@ -140,6 +165,7 @@ actor UnifiedLibraryIndex {
             return false
         }
         while let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
+            if cancellable { try Task.checkCancellation() }
             for byte in chunk {
                 if byte == 0x0a {
                     let reachedLookahead = accept(line)

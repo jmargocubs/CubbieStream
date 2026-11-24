@@ -159,8 +159,13 @@ private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked S
         let page2 = try await runtime.query(UnifiedLibraryQuery(kind: .movie, providerID: provider1, limit: 10))
         try expect(page2.items.count == 3,
                    "User refresh must reload provider catalog and replace index atomically")
+        let movieArt = URL(string: "https://srv2.local/art/movie-9")!
+        let providerMovie = MediaItem(id: "movie/9:opaque", title: "Provider Two Film", subtitle: "", kind: .movie,
+                                      imageURL: movieArt, accent: "purple", year: 2025,
+                                      runtimeMinutes: 90, resumePositionTicks: 870_000_000)
         let seriesArt = URL(string: "https://srv2.local/art/series-9")!
         adapter2.catalogItems = [
+            providerMovie,
             MediaItem(id: "series-9", title: "A Series", subtitle: "", kind: .series,
                       imageURL: seriesArt, accent: "purple", year: 2021)
         ]
@@ -175,7 +180,7 @@ private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked S
                                          imageURL: nil, accent: "purple", seriesID: "series-9",
                                          seasonNumber: 1, episodeNumber: 1)]
         let home = await runtime.homeData()
-        try expect(home.movies.count == 3 && home.series.count == 1,
+        try expect(home.movies.count == 4 && home.series.count == 1,
                    "Home shelves must use the same indexed movies and shows as catalog tabs")
         try expect(home.continueWatching.first?.availability.first?.providerItemID == "resume-9"
                    && home.nextUp.first?.availability.first?.providerItemID == "episode-9",
@@ -186,6 +191,17 @@ private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked S
         let artBytes = await runtime.homeArtworkData(at: seriesArt, providerID: provider2)
         try expect(artBytes == Data("srv2.local|/art/series-9".utf8),
                    "Authenticated artwork bytes are requested with the selected provider session")
+        let movies = try await runtime.movies(MoviesBrowseQuery(), limit: 10)
+        try expect(movies.items.count == 4, "Movies browse reads the merged catalog without a Silo connection")
+        guard let movie = movies.items.first(where: { $0.title == providerMovie.title }),
+              let availability = movie.availability.first else { throw TestFailure("Movie route missing") }
+        let resolvedMovie = await runtime.movieMetadata(for: availability)
+        try expect(resolvedMovie?.imageURL == movieArt && resolvedMovie?.resumePositionTicks == 870_000_000,
+                   "Movie detail artwork and resume metadata must come from the exact provider item")
+        let movieBytes = await runtime.homeArtworkData(at: movieArt, providerID: availability.providerID)
+        try expect(movieBytes == Data("srv2.local|/art/movie-9".utf8), "Movie artwork must use the owning session")
+        _ = try await runtime.playbackSource(for: MoviePlaybackIntent.startOver.availability(availability))
+        try expect(adapter2.lastRequestedPlaybackItemID == "movie/9:opaque", "Movie start-over preserves the opaque playback ID")
         let searched = try await runtime.query(UnifiedLibraryQuery(kind: .movie, searchText: "Gamma", limit: 10))
         try expect(searched.items.count == 1 && searched.items[0].title == "Gamma Movie",
                    "unified search must match indexed browsing content")
@@ -195,7 +211,7 @@ private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked S
             throw TestFailure("failed provider refresh should report an error")
         } catch MediaServerError.unauthorized { }
         let afterFailure = try await runtime.query(UnifiedLibraryQuery(kind: .movie, limit: 10))
-        try expect(afterFailure.items.count == 3,
+        try expect(afterFailure.items.count == 4,
                    "a failed provider refresh must preserve its last good snapshot")
         let healthyShows = try await runtime.query(UnifiedLibraryQuery(kind: .series, providerID: provider2, limit: 10))
         try expect(healthyShows.items.count == 1,
@@ -213,6 +229,9 @@ private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked S
         let queryAfterUnregister = try await runtime.query(UnifiedLibraryQuery(kind: .movie, limit: 10))
         try expect(queryAfterUnregister.items.allSatisfy { !$0.availability.contains(where: { $0.providerID == provider1 }) },
                    "Unregistered provider must immediately be excluded from unified queries")
+        let moviesAfterDisconnect = try await runtime.movies(MoviesBrowseQuery(), limit: 10)
+        try expect(moviesAfterDisconnect.items.map(\.id) == [movie.id],
+                   "Movies invalidates its sorted snapshot on disconnect and retains healthy providers")
 
         print("Unified provider playback identity and refresh tests passed")
     }

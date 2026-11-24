@@ -65,6 +65,7 @@ struct UnifiedLibraryItem: Codable, Hashable, Sendable, Identifiable {
     var genres: [String]? = nil
     var runtimeMinutes: Int? = nil
     var rating: Double? = nil
+    var dateAdded: String? = nil
     var normalizedTitle: String { UnifiedLibraryIdentity.normalize(title) }
 }
 

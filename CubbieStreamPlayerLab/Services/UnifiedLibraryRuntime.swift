@@ -157,6 +157,38 @@ final class UnifiedLibraryRuntime {
         try await index.query(query)
     }
 
+    func movies(_ query: MoviesBrowseQuery, offset: Int = 0, limit: Int = 48) async throws -> MoviesBrowsePage {
+        try await index.movies(query, offset: offset, limit: limit)
+    }
+
+    var movieCollectionProviders: Set<UnifiedProviderID> {
+        Set(serverSessions.compactMap { id, context in context.0.supportsCollections ? id : nil })
+    }
+
+    func movieCollections(providerID: UnifiedProviderID, offset: Int) async throws -> [MediaCollection] {
+        guard let (adapter, session) = serverSessions[providerID], adapter.supportsCollections else { return [] }
+        return try await adapter.collections(session: session, startIndex: offset)
+    }
+
+    func movieCollectionMembers(providerID: UnifiedProviderID, collectionID: String) async throws -> Set<String> {
+        guard let (adapter, session) = serverSessions[providerID], adapter.supportsCollections else { return [] }
+        let items = try await adapter.collectionItems(session: session, collectionID: collectionID)
+        return Set(items.filter { $0.kind == .movie }.compactMap {
+            UnifiedProviderMapping.item($0, providerID: providerID)?.availability.first?.id
+        })
+    }
+
+    /// Detail requests preserve provider IDs. The browse snapshot is only a fallback for
+    /// metadata and progress when a source is temporarily unreachable.
+    func movieMetadata(for availability: UnifiedAvailability) async -> MediaItem? {
+        if let (adapter, session) = serverSessions[availability.providerID] {
+            return try? await adapter.item(session: session, id: availability.providerItemID)
+        }
+        guard let parsed = IPTVVODItemID.parse(availability.providerItemID),
+              UnifiedProviderMapping.iptvID(providerID: parsed.providerID) == availability.providerID else { return nil }
+        return await iptvService?.vodItem(id: availability.providerItemID)
+    }
+
     /// Bounded Home surfaces: provider-reported Continue Watching / Next Up are fetched from every
     /// saved authenticated server; the main movie and series shelves are unified index pages.
     func homeData() async -> UnifiedHomeData {

@@ -405,7 +405,7 @@ final class LibraryService {
     }
 
     func logout() {
-        if provider == .jellyfin {
+        if provider == .jellyfin || provider == .emby {
             if let id = connectionID { connectionStore?.clearCredential(id: id) }
         } else {
             keychain.delete(account: "session")

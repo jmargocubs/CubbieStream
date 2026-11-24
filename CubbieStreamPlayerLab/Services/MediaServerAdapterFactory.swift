@@ -30,7 +30,8 @@ enum MediaServerAdapterFactory {
         switch provider {
         case .silo: SiloMediaServerAdapter(session: session)
         case .jellyfin: SiloMediaServerAdapter(session: session, flavor: .jellyfin(identity()))
-        case .emby, .plex: nil
+        case .emby: EmbyMediaServerAdapter(session: session, identity: identity())
+        case .plex: nil
         }
     }
 
@@ -47,6 +48,17 @@ enum MediaServerAdapterFactory {
     /// name, so an Emby server or a Silo endpoint picked as "Jellyfin" is flagged, not guessed.
     static func probe(provider: MediaServerProvider, serverURL: URL,
                       session: URLSession = .shared) async throws -> ProbeResult {
+        if provider == .emby {
+            let client = EmbyAPIClient(serverURL: serverURL, session: session)
+            let info: EmbyServerInfo
+            do {
+                info = try await client.publicServerInfo()
+            } catch EmbyAPIError.requestFailed(let status) where status == 404 || status == 405 {
+                throw EmbyAPIError.signInRouteMissing(status)
+            }
+            return ProbeResult(serverName: info.serverName, version: info.version, productName: info.productName,
+                               warning: warning(for: provider, productName: info.productName))
+        }
         let client = JellyfinAPIClient(serverURL: serverURL, session: session)
         let info: JellyfinServerInfo
         do {
@@ -67,12 +79,20 @@ enum MediaServerAdapterFactory {
     }
 
     static func warning(for provider: MediaServerProvider, productName: String?) -> String? {
+        if provider == .emby {
+            guard let product = productName?.lowercased() else {
+                return "This server did not identify itself as an Emby server."
+            }
+            if product.contains("emby") { return nil }
+            if product.contains("jellyfin") { return "This is a Jellyfin server. Choose Jellyfin instead." }
+            return "This server identifies as \(productName ?? "another product"), not Emby."
+        }
         guard provider == .jellyfin else { return nil }
         guard let product = productName?.lowercased() else {
             return "This server did not identify itself as Jellyfin. If it is a Silo server, choose Silo instead."
         }
         if product.contains("jellyfin") { return nil }
-        if product.contains("emby") { return "This is an Emby server. Emby support is planned but not available yet." }
+        if product.contains("emby") { return "This is an Emby server. Choose Emby instead." }
         return "This server identifies as \(productName ?? "another product"), not Jellyfin."
     }
 

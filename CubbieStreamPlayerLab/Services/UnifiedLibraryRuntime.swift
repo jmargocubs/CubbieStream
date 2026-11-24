@@ -8,6 +8,67 @@ private func nativeSiloProviderID(_ session: SiloNativeSession) -> UnifiedProvid
     return UnifiedProviderID("silo-native:\(digest)")
 }
 
+private actor NativeSiloPlaybackReporter: PlaybackReportTransport {
+    let providerID: UnifiedProviderID
+    let sessionID: String
+    let installationID: String
+    private var sequence = 0
+
+    init(providerID: UnifiedProviderID, sessionID: String, installationID: String) {
+        self.providerID = providerID; self.sessionID = sessionID; self.installationID = installationID
+    }
+
+    func send(_ event: PlaybackReportEvent) async throws {
+        let connection = await SiloNativeConnection()
+        guard let session = try await connection.validSession(),
+              nativeSiloProviderID(session) == providerID,
+              let url = URL(string: session.serverURL) else { throw MediaServerError.unauthorized }
+        let client = try SiloNativeCollectionsClient(serverURL: url)
+        let identity = try SiloNativeIdentity(accountID: session.accountID, profileID: session.profileID,
+                                              profileToken: session.profileToken)
+        sequence += 1
+        switch event {
+        case .start(let ticks, let paused):
+            try await client.progress(sessionID: sessionID, installationID: installationID, sequence: sequence,
+                                      seconds: Double(ticks ?? 0) / 10_000_000, paused: paused,
+                                      bearer: session.accessToken, identity: identity)
+        case .progress(let ticks, let paused):
+            try await client.progress(sessionID: sessionID, installationID: installationID, sequence: sequence,
+                                      seconds: Double(ticks) / 10_000_000, paused: paused,
+                                      bearer: session.accessToken, identity: identity)
+        case .stop(let ticks):
+            try await client.stop(sessionID: sessionID, installationID: installationID, sequence: sequence,
+                                  seconds: ticks.map { Double($0) / 10_000_000 },
+                                  bearer: session.accessToken, identity: identity)
+        }
+    }
+}
+
+private struct NativeCollectionKey: Codable {
+    let id: String
+    let libraryID: String?
+    let personal: Bool
+
+    var encoded: String {
+        let data = (try? JSONEncoder().encode(self)) ?? Data()
+        return "native:" + data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+
+    init(id: String, libraryID: String?, personal: Bool) {
+        self.id = id; self.libraryID = libraryID; self.personal = personal
+    }
+
+    init?(_ encoded: String) {
+        guard encoded.hasPrefix("native:") else { return nil }
+        var base64 = String(encoded.dropFirst(7)).replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
+        guard let data = Data(base64Encoded: base64), let value = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+        self = value
+    }
+}
+
 struct UnifiedProviderOption: Identifiable, Hashable, Sendable {
     let id: UnifiedProviderID
     let name: String
@@ -47,8 +108,20 @@ private actor UnifiedNativeSiloSource: UnifiedLibraryProviderSource {
                                               profileToken: session.profileToken)
         if offset == 0 { cursors[kind] = nil; nextOffsets[kind] = 0; seen[kind] = [] }
         guard offset == nextOffsets[kind, default: 0] else { throw UnifiedLibraryIndexError.providerPageDidNotAdvance }
-        let page = try await client.catalogPage(type: kind == .movie ? "movie" : "series",
-            cursor: cursors[kind], bearer: session.accessToken, identity: identity)
+        let connection = await SiloNativeConnection()
+        guard let current = try await connection.validSession(), nativeSiloProviderID(current) == providerID else {
+            throw MediaServerError.unauthorized
+        }
+        let page: SiloNativeCollectionsClient.CatalogPage
+        do {
+            page = try await client.catalogPage(type: kind == .movie ? "movie" : "series",
+                cursor: cursors[kind], bearer: current.accessToken, identity: identity)
+        } catch SiloNativeCollectionsError.unauthorized {
+            guard let renewed = try await connection.refreshAfterRejection(),
+                  nativeSiloProviderID(renewed) == providerID else { throw MediaServerError.unauthorized }
+            page = try await client.catalogPage(type: kind == .movie ? "movie" : "series",
+                cursor: cursors[kind], bearer: renewed.accessToken, identity: identity)
+        }
         if let next = page.nextCursor {
             guard seen[kind, default: []].insert(next).inserted, !page.items.isEmpty else {
                 throw SiloNativeCollectionsError.incompletePage
@@ -60,7 +133,7 @@ private actor UnifiedNativeSiloSource: UnifiedLibraryProviderSource {
             UnifiedLibraryItem(id: row.contentID, title: row.title, year: nil, kind: kind,
                 externalIDs: UnifiedExternalIDs(tmdb: nil, tvdb: nil, imdb: nil), episode: nil,
                 availability: [UnifiedAvailability(providerID: providerID, providerItemID: row.contentID,
-                    isPlayable: false, progress: nil, quality: nil, compatibility: nil, dataCost: nil)],
+                    isPlayable: true, progress: nil, quality: nil, compatibility: nil, dataCost: nil)],
                 overview: row.overview)
         }
         return UnifiedLibraryPage(items: items, totalCount: nil,
@@ -196,6 +269,7 @@ final class UnifiedLibraryRuntime {
         var current = Set<UnifiedProviderID>()
         var restored: [UnifiedProviderID: (any MediaServerAdapter, MediaServerSession)] = [:]
         var jellyfin: [(SavedConnection, String, SiloMediaServerAdapter, MediaServerSession)] = []
+        var emby: [(SavedConnection, String, EmbyMediaServerAdapter, MediaServerSession)] = []
         for connection in connectionStore?.connections ?? [] {
             guard connection.provider.isAvailable,
                   let credential = connectionStore?.credential(for: connection.id),
@@ -206,6 +280,13 @@ final class UnifiedLibraryRuntime {
                       connection.serverURL == session.serverURL.absoluteString,
                       connection.userID == session.userID else { continue }
                 jellyfin.append((connection, credential, adapter, session))
+                continue
+            }
+            if connection.provider == .emby {
+                guard let adapter = adapter as? EmbyMediaServerAdapter,
+                      connection.serverURL == session.serverURL.absoluteString,
+                      connection.userID == session.userID else { continue }
+                emby.append((connection, credential, adapter, session))
                 continue
             }
             let id = UnifiedProviderMapping.mediaServerID(connectionID: connection.id)
@@ -229,6 +310,31 @@ final class UnifiedLibraryRuntime {
             }
             for await (offset, verified, revoked) in group {
                 let (connection, credential, adapter, session) = jellyfin[offset]
+                guard !Task.isCancelled, connectionStore?.credential(for: connection.id) == credential else { continue }
+                if revoked { connectionStore?.clearCredential(id: connection.id) }
+                if verified {
+                    let id = UnifiedProviderMapping.mediaServerID(connectionID: connection.id)
+                    current.insert(id)
+                    restored[id] = (adapter, session)
+                }
+            }
+        }
+        // Inactive saved Emby accounts similarly feed the unified catalog.
+        await withTaskGroup(of: (Int, Bool, Bool).self) { group in
+            for (offset, (_, _, adapter, session)) in emby.enumerated() {
+                group.addTask {
+                    do {
+                        _ = try await adapter.validateEmbySession(session)
+                        return (offset, true, false)
+                    } catch EmbyAPIError.unauthorized {
+                        return (offset, false, true)
+                    } catch {
+                        return (offset, false, false)
+                    }
+                }
+            }
+            for await (offset, verified, revoked) in group {
+                let (connection, credential, adapter, session) = emby[offset]
                 guard !Task.isCancelled, connectionStore?.credential(for: connection.id) == credential else { continue }
                 if revoked { connectionStore?.clearCredential(id: connection.id) }
                 if verified {
@@ -413,6 +519,17 @@ final class UnifiedLibraryRuntime {
                        let season = episode.seasonNumber {
                         inventory.nextUp.append((Self.seriesSourceID(source.providerID, episode.id), season))
                     }
+                } else if let native = try await activeNativeSession(for: source.providerID),
+                          let url = URL(string: native.serverURL) {
+                    let client = try SiloNativeCollectionsClient(serverURL: url)
+                    let identity = try SiloNativeIdentity(accountID: native.accountID, profileID: native.profileID,
+                                                          profileToken: native.profileToken)
+                    let seasons = try await client.seasons(seriesID: source.providerItemID,
+                                                           bearer: native.accessToken, identity: identity)
+                    for season in seasons where season.number >= 0 {
+                        inventory.seasons[season.number, default: []].append(.init(series: source,
+                                                                                   seasonID: String(season.number)))
+                    }
                 } else if let iptvService, IPTVVODItemID.parse(source.providerItemID)?.part == .series {
                     let episodes = try await iptvService.seriesEpisodes(itemID: source.providerItemID)
                     for (number, items) in Dictionary(grouping: episodes, by: \.seasonNumber) {
@@ -432,11 +549,26 @@ final class UnifiedLibraryRuntime {
             do {
                 let items: [MediaItem]
                 if let season = ref.seasonID {
+                    if let native = try await activeNativeSession(for: ref.series.providerID),
+                       let number = Int(season), let url = URL(string: native.serverURL) {
+                        let client = try SiloNativeCollectionsClient(serverURL: url)
+                        let identity = try SiloNativeIdentity(accountID: native.accountID, profileID: native.profileID,
+                                                              profileToken: native.profileToken)
+                        let episodes = try await client.episodes(seriesID: ref.series.providerItemID,
+                            seasonNumber: number, bearer: native.accessToken, identity: identity)
+                        items = episodes.map {
+                            MediaItem(id: $0.id, title: $0.title, subtitle: "", kind: .episode,
+                                      imageURL: $0.still, thumbURL: $0.still, accent: "purple",
+                                      overview: $0.overview, seriesID: ref.series.providerItemID,
+                                      seasonNumber: $0.seasonNumber, episodeNumber: $0.episodeNumber)
+                        }
+                    } else {
                     guard let (adapter, session) = serverSessions[ref.series.providerID] else {
                         result.partial = true
                         continue
                     }
                     items = try await adapter.televisionEpisodes(session: session, seriesID: ref.series.providerItemID, seasonID: season)
+                    }
                 } else { items = ref.embedded }
                 for item in items where item.seasonNumber == number &&
                     (item.seriesID == nil || item.seriesID == ref.series.providerItemID) {
@@ -482,9 +614,36 @@ final class UnifiedLibraryRuntime {
 
     var movieCollectionProviders: Set<UnifiedProviderID> {
         Set(serverSessions.compactMap { id, context in context.0.supportsCollections ? id : nil })
+            .union(nativeSilo.map { [nativeSiloProviderID($0)] } ?? [])
     }
 
     func movieCollections(providerID: UnifiedProviderID, offset: Int) async throws -> MediaServerCollectionPage {
+        if let native = try await activeNativeSession(for: providerID),
+           let url = URL(string: native.serverURL) {
+            let client = try SiloNativeCollectionsClient(serverURL: url)
+            let identity = try SiloNativeIdentity(accountID: native.accountID, profileID: native.profileID,
+                                                  profileToken: native.profileToken)
+            let libraries = try await client.libraries(bearer: native.accessToken, identity: identity)
+            var collections: [MediaCollection] = []
+            for library in libraries where library.type == "movie" || library.type == "show" || library.type == "series" {
+                let rows = try await client.collections(libraryID: library.id, bearer: native.accessToken, identity: identity)
+                collections += rows.map { row in
+                    let key = NativeCollectionKey(id: row.id, libraryID: library.id,
+                        personal: row.kind == .personal)
+                    return MediaCollection(id: key.encoded, title: row.title, imageURL: row.artwork)
+                }
+            }
+            let personal = try await client.personalCollections(bearer: native.accessToken, identity: identity)
+            collections += personal.map { row in
+                MediaCollection(id: NativeCollectionKey(id: row.id, libraryID: nil, personal: true).encoded,
+                                title: row.title, imageURL: row.artwork)
+            }
+            let unique = Dictionary(grouping: collections, by: \.id).compactMap { $0.value.first }
+                .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            let end = min(unique.count, offset + 100)
+            return MediaServerCollectionPage(items: offset < end ? Array(unique[offset..<end]) : [],
+                                             totalCount: unique.count)
+        }
         guard let (adapter, session) = serverSessions[providerID], adapter.supportsCollections else {
             throw MediaServerError.unsupportedOperation
         }
@@ -497,6 +656,20 @@ final class UnifiedLibraryRuntime {
 
     func collectionContents(providerID: UnifiedProviderID, collectionID: String,
                             kind: MediaKind) async throws -> UnifiedCollectionContents {
+        if let native = try await activeNativeSession(for: providerID),
+           let url = URL(string: native.serverURL), let key = NativeCollectionKey(collectionID) {
+            let client = try SiloNativeCollectionsClient(serverURL: url)
+            let identity = try SiloNativeIdentity(accountID: native.accountID, profileID: native.profileID,
+                                                  profileToken: native.profileToken)
+            let collection = SiloNativeCollection(id: key.id, title: "", artwork: nil, itemCount: nil,
+                kind: key.personal ? .personal : .curated(libraryID: key.libraryID ?? ""))
+            let members = try await client.members(of: collection, bearer: native.accessToken, identity: identity)
+            let media = members.filter { kind == .movie ? $0.type == "movie" : $0.type == "series" }
+                .map { MediaItem(id: $0.contentID, title: $0.title, subtitle: "", kind: kind,
+                                 imageURL: $0.poster, accent: "purple", overview: $0.overview) }
+            let records = media.compactMap { UnifiedProviderMapping.item($0, providerID: providerID) }
+            return UnifiedCollectionContents(members: Set(records.flatMap { $0.availability.map(\.id) }), records: records)
+        }
         guard let (adapter, session) = serverSessions[providerID], adapter.supportsCollections else {
             throw MediaServerError.unsupportedOperation
         }
@@ -644,6 +817,17 @@ final class UnifiedLibraryRuntime {
         let original: MediaItem?
         if let (adapter, session) = serverSessions[availability.providerID] {
             original = try? await adapter.item(session: session, id: availability.providerItemID)
+        } else if let native = try? await activeNativeSession(for: availability.providerID),
+                  let url = URL(string: native.serverURL),
+                  let client = try? SiloNativeCollectionsClient(serverURL: url),
+                  let identity = try? SiloNativeIdentity(accountID: native.accountID, profileID: native.profileID,
+                                                          profileToken: native.profileToken),
+                  let detail = try? await client.detail(itemID: availability.providerItemID,
+                                                         bearer: native.accessToken, identity: identity) {
+            original = MediaItem(id: availability.providerItemID, title: item.title, subtitle: "",
+                kind: item.kind == .movie ? .movie : (item.kind == .series ? .series : .episode),
+                imageURL: detail.poster ?? detail.thumb, backdropURL: detail.backdrop,
+                thumbURL: detail.thumb, accent: "purple", overview: item.overview)
         } else if let iptvService {
             original = await iptvService.vodItem(id: availability.providerItemID)
         } else { original = nil }
@@ -665,6 +849,7 @@ final class UnifiedLibraryRuntime {
 
     func homeArtworkScope(for providerID: UnifiedProviderID) -> String {
         if providerID.rawValue.hasPrefix("xtream:") { return providerID.rawValue }
+        if let nativeSilo, nativeSiloProviderID(nativeSilo) == providerID { return providerID.rawValue }
         guard let (adapter, session) = serverSessions[providerID] else { return "unavailable|\(providerID.rawValue)" }
         return ArtworkRequestKey.accountScope(provider: adapter.provider.rawValue,
                                               server: session.serverURL, userID: session.userID)
@@ -676,12 +861,22 @@ final class UnifiedLibraryRuntime {
     }
 
     func homeArtworkKey(at url: URL, providerID: UnifiedProviderID, pixelWidth: Int) -> ArtworkRequestKey? {
+        if let nativeSilo, nativeSiloProviderID(nativeSilo) == providerID {
+            return ArtworkRequestKey(scope: providerID.rawValue, url: url, pixelWidth: pixelWidth, serverArtwork: true)
+        }
         guard let (adapter, _) = serverSessions[providerID] else { return nil }
         return ArtworkRequestKey(scope: homeArtworkScope(for: providerID), url: ArtworkRequestKey.serverURL(
             url, provider: adapter.provider.rawValue, pixelWidth: pixelWidth), pixelWidth: pixelWidth, serverArtwork: true)
     }
 
     func homeArtworkData(at url: URL, providerID: UnifiedProviderID, scope: String) async -> Data? {
+        if scope == providerID.rawValue, let native = try? await activeNativeSession(for: providerID),
+           let serverURL = URL(string: native.serverURL),
+           let client = try? SiloNativeCollectionsClient(serverURL: serverURL),
+           let identity = try? SiloNativeIdentity(accountID: native.accountID, profileID: native.profileID,
+                                                  profileToken: native.profileToken) {
+            return try? await client.artworkData(at: url, bearer: native.accessToken, identity: identity)
+        }
         guard homeArtworkScope(for: providerID) == scope, let (adapter, session) = serverSessions[providerID] else { return nil }
         return try? await adapter.artworkData(session: session, at: url)
     }
@@ -694,6 +889,25 @@ final class UnifiedLibraryRuntime {
     func playbackSource(for availability: UnifiedAvailability) async throws -> PlaybackSource {
         if let (adapter, session) = serverSessions[availability.providerID] {
             return try await adapter.playbackSource(session: session, itemID: availability.providerItemID)
+        }
+        if let native = try await activeNativeSession(for: availability.providerID),
+           let url = URL(string: native.serverURL) {
+            let client = try SiloNativeCollectionsClient(serverURL: url)
+            let identity = try SiloNativeIdentity(accountID: native.accountID, profileID: native.profileID,
+                                                  profileToken: native.profileToken)
+            let detail = try await client.detail(itemID: availability.providerItemID,
+                                                 bearer: native.accessToken, identity: identity)
+            guard let version = detail.versions.first(where: { $0.fileID == detail.lastFileID }) ?? detail.versions.first
+            else { throw MediaServerError.unsupportedOperation }
+            let plan = try await client.startPlayback(fileID: version.fileID, profileID: native.profileID,
+                bearer: native.accessToken, identity: identity, startSeconds: detail.resumeSeconds)
+            let reporter = NativeSiloPlaybackReporter(providerID: availability.providerID,
+                sessionID: plan.sessionID, installationID: plan.installationID)
+            let mode: PlaybackMode = plan.delivery.contains("transcode") ? .transcoding :
+                (plan.delivery.contains("remux") ? .directStream : .directPlay)
+            return PlaybackSource(url: plan.url, httpHeaders: plan.headers, mode: mode,
+                container: plan.container, videoCodec: version.videoCodec,
+                audioCodec: version.audioCodec, resolution: version.resolution, reporting: reporter)
         }
         guard let iptvService,
               let parsed = IPTVVODItemID.parse(availability.providerItemID),
@@ -756,7 +970,7 @@ final class UnifiedLibraryRuntime {
                 let externalIDs = mapped?.externalIDs ?? UnifiedExternalIDs()
                 let episodeAvailability = UnifiedAvailability(providerID: availability.providerID,
                                                                providerItemID: providerItem.id,
-                                                               isPlayable: !availability.providerID.rawValue.hasPrefix("silo-native:"),
+                                                               isPlayable: true,
                                                                progress: mapped?.availability.first?.progress,
                                                                quality: nil, compatibility: nil, dataCost: nil)
                 let id = UnifiedLibraryIdentity.stableID(kind: .episode, externalIDs: externalIDs,

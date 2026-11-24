@@ -37,11 +37,19 @@ fi
 
 passed=(); failed=(); uncompilable=(); skipped=()
 shared="$out/host-core"
-mkdir -p "$shared"
+core_snap="$out/core-src"
+mkdir -p "$shared" "$core_snap"
+snap_core=()
+for file in "${core[@]}"; do
+  dir="$core_snap/$(dirname "$file")"
+  mkdir -p "$dir"
+  cp "$file" "$core_snap/$file"
+  snap_core+=("$core_snap/$file")
+done
 if ! xcrun swiftc "${catalyst[@]}" -j 2 -whole-module-optimization -suppress-warnings \
     -parse-as-library -enable-testing -module-name KyroHostCore \
     -emit-module -emit-module-path "$shared/KyroHostCore.swiftmodule" \
-    -emit-library -static -o "$shared/libKyroHostCore.a" "${core[@]}" >"$shared/build.log" 2>&1; then
+    -emit-library -static -o "$shared/libKyroHostCore.a" "${snap_core[@]}" >"$shared/build.log" 2>&1; then
   echo "COMPILE-FAIL host core ($shared/build.log)"; exit 1
 fi
 for name in "${tests[@]}"; do
@@ -59,7 +67,7 @@ for name in "${tests[@]}"; do
   while IFS= read -r flag; do [[ -n "$flag" ]] && defines+=("-D$flag"); done < <(
     sed -n 's|^// host-test-define: *\([A-Za-z_][A-Za-z0-9_]*\) *$|\1|p' "Tests/$name.swift")
   if [[ ${#defines[@]} -gt 0 ]]; then
-    inputs=("${core[@]}")
+    inputs=("${snap_core[@]}")
   else
     inputs=(-I "$shared" -L "$shared" -lKyroHostCore -Xfrontend -testable-import-module -Xfrontend KyroHostCore)
   fi

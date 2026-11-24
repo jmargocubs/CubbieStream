@@ -16,8 +16,8 @@ enum MediaServerProvider: String, Codable, CaseIterable {
     /// as planned and never present a sign-in form.
     var isAvailable: Bool {
         switch self {
-        case .silo, .jellyfin: true
-        case .emby, .plex: false
+        case .silo, .jellyfin, .emby: true
+        case .plex: false
         }
     }
 }
@@ -197,6 +197,20 @@ final class ConnectionStore {
     /// alone interprets this credential after migration.
     func activeSiloCredential() -> String? {
         guard activeSiloSession() != nil, let activeConnectionID else { return nil }
+        return credential(for: activeConnectionID)
+    }
+
+    func activeEmbySession() -> EmbySessionCredential? {
+        guard let activeConnection, activeConnection.provider == .emby,
+              let value = credential(for: activeConnection.id),
+              let session = try? JSONDecoder().decode(EmbySessionCredential.self, from: Data(value.utf8)),
+              session.serverURL == activeConnection.serverURL,
+              session.userID == activeConnection.userID else { return nil }
+        return session
+    }
+
+    func activeEmbyCredential() -> String? {
+        guard activeEmbySession() != nil, let activeConnectionID else { return nil }
         return credential(for: activeConnectionID)
     }
 

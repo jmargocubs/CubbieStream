@@ -557,11 +557,13 @@ struct KyroXJellyfinTests {
         precondition(MediaServerAdapterFactory.adapter(for: .silo, identity: identity)?.provider == .silo)
         precondition(MediaServerAdapterFactory.adapter(for: .jellyfin, identity: identity)?.provider == .jellyfin)
         precondition(MediaServerAdapterFactory.adapter(for: .plex, identity: identity) == nil)
-        precondition(MediaServerAdapterFactory.adapter(for: .emby, identity: identity) == nil)
-        precondition(MediaServerProvider.allCases.filter(\.isAvailable) == [.silo, .jellyfin])
+        precondition(MediaServerAdapterFactory.adapter(for: .emby, identity: identity)?.provider == .emby)
+        precondition(MediaServerProvider.allCases.filter(\.isAvailable) == [.silo, .jellyfin, .emby])
 
         precondition(MediaServerAdapterFactory.warning(for: .jellyfin, productName: "Jellyfin Server") == nil)
         precondition(MediaServerAdapterFactory.warning(for: .jellyfin, productName: "Emby Server")?.contains("Emby") == true)
+        precondition(MediaServerAdapterFactory.warning(for: .emby, productName: "Emby Server") == nil)
+        precondition(MediaServerAdapterFactory.warning(for: .emby, productName: "Jellyfin Server")?.contains("Jellyfin") == true)
         precondition(MediaServerAdapterFactory.warning(for: .jellyfin, productName: nil)?.contains("Silo") == true)
         precondition(MediaServerAdapterFactory.warning(for: .silo, productName: nil) == nil)
 

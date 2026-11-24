@@ -88,7 +88,7 @@ final class AppViewModel {
         wire(service)
         serviceGeneration += 1
         refreshConnections()
-        if service.provider == .jellyfin, service.isAuthenticated {
+        if (service.provider == .jellyfin || service.provider == .emby), service.isAuthenticated {
             Task { await service.refreshLibraries() }
         }
     }
@@ -120,6 +120,22 @@ final class AppViewModel {
                     try? await adapter.endJellyfinSession(session)
                 }
                 jellyfinSignOutPending.remove(connection.id)
+            }
+            return
+        }
+        if connection.provider == .emby {
+            guard let store = connectionStore, let credential = store.credential(for: connection.id) else { return }
+            let adapter = MediaServerAdapterFactory.adapter(for: .emby) as? EmbyMediaServerAdapter
+            let session = adapter?.restoreSession(from: credential)
+            if connection.id == activeConnectionID { libraryService.logout() }
+            else { store.clearCredential(id: connection.id) }
+            refreshConnections()
+            Task {
+                await unifiedLibrary.unregisterSession(providerID: UnifiedProviderMapping.mediaServerID(connectionID: connection.id))
+                if let adapter, let session, session.serverURL.absoluteString == connection.serverURL,
+                   session.userID == connection.userID {
+                    try? await adapter.endEmbySession(session)
+                }
             }
             return
         }
@@ -166,7 +182,7 @@ final class AppViewModel {
         }
     }
 
-    private static func makeService(provider: MediaServerProvider, store: ConnectionStore?,
+    static func makeService(provider: MediaServerProvider, store: ConnectionStore?,
                                     restoresActive: Bool = true) -> LibraryService {
         let adapter = MediaServerAdapterFactory.adapter(for: provider) ?? SiloMediaServerAdapter()
         if restoresActive {

@@ -156,6 +156,22 @@ struct ServerConnectView: View {
     @State private var quickConnectAttempt: UUID?
     @State private var quickConnectCode: String?
 
+    // Emby Connect & Local Discovery states
+    enum EmbyConnectMode: String, CaseIterable, Identifiable {
+        case manual = "Direct Server"
+        case embyConnect = "Emby Connect"
+        var id: Self { self }
+    }
+    @State private var embyMode: EmbyConnectMode = .manual
+    @State private var isDiscoveringLAN = false
+    @State private var discoveredServers: [DiscoveredEmbyServer] = []
+    @State private var embyConnectUser = ""
+    @State private var embyConnectPassword = ""
+    @State private var embyConnectServers: [EmbyConnectServer] = []
+    @State private var embyConnectUserId: String?
+    @State private var isConnectingEmbyConnect = false
+    @State private var embyConnectError: String?
+
     private var serverURL: URL? { MediaServerAdapterFactory.normalizedServerURL(address) }
 
     var body: some View {
@@ -163,56 +179,20 @@ struct ServerConnectView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text(existing == nil ? "Connect to \(provider.displayName)" : "Sign in to \(existing!.displayName)")
                     .font(.title.bold()).foregroundStyle(KyroTheme.textPrimary)
-                field("Connection name", text: $name, prompt: provider.displayName)
-                field("Server address", text: $address, prompt: "https://media.example.com")
-                    .keyboardType(.URL).textContentType(.URL)
-                    .disabled(existing != nil || quickConnectAttempt != nil || (provider == .jellyfin && isSigningIn))
-                Text("Include the port or path if your server uses one, for example https://host:8096 or https://host/jellyfin.")
-                    .font(.caption).foregroundStyle(KyroTheme.textSecondary)
-                Button { Task { await test() } } label: {
-                    Label(isTesting ? "Testing…" : "Test Connection", systemImage: "network")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(serverURL == nil || isTesting)
-                if let probe {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label("Reached \(probe.serverName ?? "server")", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                        if let product = probe.productName ?? probe.version {
-                            Text([probe.productName, probe.version.map { "version \($0)" }].compactMap { $0 }.joined(separator: " · "))
-                                .font(.caption).foregroundStyle(KyroTheme.textSecondary)
-                                .accessibilityLabel(product)
-                        }
-                        if let warning = probe.warning {
-                            Label(warning, systemImage: "exclamationmark.triangle.fill")
-                                .font(.footnote).foregroundStyle(.orange)
+
+                if provider == .emby && existing == nil {
+                    Picker("Mode", selection: $embyMode) {
+                        ForEach(EmbyConnectMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
                         }
                     }
+                    .pickerStyle(.segmented)
                 }
-                if let probeError { Text(probeError).font(.footnote).foregroundStyle(.red) }
-                field("Username", text: $username, prompt: "Username")
-                    .textContentType(.username)
-                SecureField("Password", text: $password)
-                    .textContentType(.password)
-                    .padding(14).background(KyroTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-                if let error = service?.errorMessage {
-                    Text(error).font(.footnote).foregroundStyle(.red)
-                }
-                Button { Task { await signIn() } } label: {
-                    HStack {
-                        Spacer()
-                        if isSigningIn { ProgressView().tint(KyroTheme.textPrimary) }
-                        Text(isSigningIn ? "Connecting…" : "Sign In")
-                        Spacer()
-                    }
-                    .font(.headline).foregroundStyle(KyroTheme.textPrimary)
-                    .padding(16).background(KyroTheme.accent, in: RoundedRectangle(cornerRadius: 14))
-                }
-                .disabled(serverURL == nil || username.isEmpty || isSigningIn || quickConnectAttempt != nil)
-                .accessibilityIdentifier("connect.signIn")
-                if provider == .jellyfin {
-                    quickConnectControls
+
+                if provider == .emby && embyMode == .embyConnect && existing == nil {
+                    embyConnectView
+                } else {
+                    manualConnectView
                 }
             }
             .padding(20)
@@ -232,6 +212,192 @@ struct ServerConnectView: View {
                 name = existing.displayName
                 address = existing.serverURL
             }
+        }
+    }
+
+    @ViewBuilder
+    private var manualConnectView: some View {
+        if provider == .emby && existing == nil {
+            Button {
+                Task {
+                    isDiscoveringLAN = true
+                    defer { isDiscoveringLAN = false }
+                    discoveredServers = await EmbyDiscoveryService.discover()
+                }
+            } label: {
+                Label(isDiscoveringLAN ? "Searching local network…" : "Scan Local Network", systemImage: "antenna.radiowaves.left.and.right")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(isDiscoveringLAN)
+
+            if !discoveredServers.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Discovered Servers").font(.caption.bold()).foregroundStyle(KyroTheme.textSecondary)
+                    ForEach(discoveredServers) { server in
+                        Button {
+                            address = server.address
+                            if name.isEmpty { name = server.name }
+                            Task { await test() }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(server.name).font(.subheadline.bold()).foregroundStyle(KyroTheme.textPrimary)
+                                    Text(server.address).font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                                }
+                                Spacer()
+                                Image(systemName: "arrow.right.circle.fill").foregroundStyle(KyroTheme.highlight)
+                            }
+                            .padding(10)
+                            .background(KyroTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+
+        field("Connection name", text: $name, prompt: provider.displayName)
+        field("Server address", text: $address, prompt: "https://media.example.com")
+            .keyboardType(.URL).textContentType(.URL)
+            .disabled(existing != nil || quickConnectAttempt != nil || (provider == .jellyfin && isSigningIn))
+        Text("Include the port or path if your server uses one, for example https://host:8096 or https://host/emby.")
+            .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+        Button { Task { await test() } } label: {
+            Label(isTesting ? "Testing…" : "Test Connection", systemImage: "network")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+        .disabled(serverURL == nil || isTesting)
+        if let probe {
+            VStack(alignment: .leading, spacing: 4) {
+                Label("Reached \(probe.serverName ?? "server")", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                if let product = probe.productName ?? probe.version {
+                    Text([probe.productName, probe.version.map { "version \($0)" }].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                        .accessibilityLabel(product)
+                }
+                if let warning = probe.warning {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote).foregroundStyle(.orange)
+                }
+            }
+        }
+        if let probeError { Text(probeError).font(.footnote).foregroundStyle(.red) }
+        field("Username", text: $username, prompt: "Username")
+            .textContentType(.username)
+        SecureField("Password", text: $password)
+            .textContentType(.password)
+            .padding(14).background(KyroTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+        if let error = service?.errorMessage {
+            Text(error).font(.footnote).foregroundStyle(.red)
+        }
+        Button { Task { await signIn() } } label: {
+            HStack {
+                Spacer()
+                if isSigningIn { ProgressView().tint(KyroTheme.textPrimary) }
+                Text(isSigningIn ? "Connecting…" : "Sign In")
+                Spacer()
+            }
+            .font(.headline).foregroundStyle(KyroTheme.textPrimary)
+            .padding(16).background(KyroTheme.accent, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .disabled(serverURL == nil || username.isEmpty || isSigningIn || quickConnectAttempt != nil)
+        .accessibilityIdentifier("connect.signIn")
+        if provider == .jellyfin {
+            quickConnectControls
+        }
+    }
+
+    @ViewBuilder
+    private var embyConnectView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Sign in with your Emby Connect account to browse your available servers.")
+                .font(.subheadline).foregroundStyle(KyroTheme.textSecondary)
+            field("Emby Connect Email or Username", text: $embyConnectUser, prompt: "user@example.com")
+                .textContentType(.username)
+            SecureField("Password", text: $embyConnectPassword)
+                .textContentType(.password)
+                .padding(14).background(KyroTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+            if let embyConnectError {
+                Text(embyConnectError).font(.footnote).foregroundStyle(.red)
+            }
+            Button { Task { await loginEmbyConnect() } } label: {
+                HStack {
+                    Spacer()
+                    if isConnectingEmbyConnect { ProgressView().tint(KyroTheme.textPrimary) }
+                    Text(isConnectingEmbyConnect ? "Connecting to Emby Connect…" : "Find My Servers")
+                    Spacer()
+                }
+                .font(.headline).foregroundStyle(KyroTheme.textPrimary)
+                .padding(16).background(KyroTheme.accent, in: RoundedRectangle(cornerRadius: 14))
+            }
+            .disabled(embyConnectUser.isEmpty || embyConnectPassword.isEmpty || isConnectingEmbyConnect)
+
+            if !embyConnectServers.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Select a Server").font(.headline).foregroundStyle(KyroTheme.textPrimary)
+                    ForEach(embyConnectServers) { server in
+                        Button { Task { await selectEmbyConnectServer(server) } } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(server.name).font(.subheadline.bold()).foregroundStyle(KyroTheme.textPrimary)
+                                    Text(server.localAddress ?? server.url ?? "Server").font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(KyroTheme.textSecondary)
+                            }
+                            .padding(12)
+                            .background(KyroTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isConnectingEmbyConnect)
+                    }
+                }
+                .padding(.top, 10)
+            }
+        }
+    }
+
+    private func loginEmbyConnect() async {
+        isConnectingEmbyConnect = true
+        embyConnectError = nil
+        defer { isConnectingEmbyConnect = false }
+        do {
+            let connectService = EmbyConnectService()
+            let result = try await connectService.authenticate(nameOrEmail: embyConnectUser, rawPassword: embyConnectPassword)
+            embyConnectUserId = result.connectUserId
+            embyConnectServers = result.servers
+            if result.servers.isEmpty {
+                embyConnectError = "No servers found for this Emby Connect account."
+            }
+        } catch {
+            embyConnectError = error.localizedDescription
+        }
+    }
+
+    private func selectEmbyConnectServer(_ server: EmbyConnectServer) async {
+        guard let connectUserId = embyConnectUserId,
+              let store = model.connectionStore else { return }
+        isConnectingEmbyConnect = true
+        embyConnectError = nil
+        defer { isConnectingEmbyConnect = false }
+        do {
+            let connectService = EmbyConnectService()
+            let (targetURL, token, userID) = try await connectService.exchangeServerToken(server: server, connectUserId: connectUserId)
+            let adapter = EmbyMediaServerAdapter()
+            let session = MediaServerSession(serverURL: targetURL, userID: userID, userName: embyConnectUser, credential: token)
+            let stored = try adapter.storedCredential(for: session)
+            _ = try store.saveSession(stored, provider: .emby, connectionID: nil,
+                                      displayName: server.name, serverURL: targetURL.absoluteString,
+                                      serverID: server.systemId, userID: userID)
+            let attempt = AppViewModel.makeService(provider: .emby, store: store)
+            model.adopt(attempt)
+            Task { await attempt.restoreSavedSessionIfNeeded() }
+            onConnected()
+        } catch {
+            embyConnectError = error.localizedDescription
         }
     }
 

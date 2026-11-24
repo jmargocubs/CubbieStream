@@ -39,7 +39,8 @@ struct KyroXConnectionTests {
         precondition(!AppTab.movies.needsMediaServer && !AppTab.shows.needsMediaServer,
                      "Movies and TV Shows can browse IPTV VOD without a media server")
         precondition(model.makeConnectService(provider: .plex) == nil, "Planned providers cannot connect")
-        precondition(model.makeConnectService(provider: .emby) == nil)
+        let emby = model.makeConnectService(provider: .emby)
+        precondition(emby?.provider == .emby && emby?.isAuthenticated == false)
         let jellyfin = model.makeConnectService(provider: .jellyfin)
         precondition(jellyfin?.provider == .jellyfin && jellyfin?.isAuthenticated == false)
         precondition(model.makeConnectService(provider: .silo)?.provider == .silo)
@@ -100,8 +101,18 @@ struct KyroXConnectionTests {
         let keychain = MemoryCredentials()
 
         let restored = LibraryService(keychain: keychain, connectionStore: store, adapter: jellyfin, introDB: nil)
-        precondition(restored.isAuthenticated && restored.provider == .jellyfin)
+        precondition(restored.canRetryJellyfinValidation && restored.provider == .jellyfin)
         precondition(restored.serverURL == session.serverURL && restored.connectionID == connection.id)
+
+        let emby = EmbyMediaServerAdapter(identity: identity)
+        let embySession = MediaServerSession(serverURL: URL(string: "https://vault.example.test/emby")!,
+                                             userID: "u2", userName: "Alice", credential: "tok")
+        let embyConnection = try store.saveSession(try emby.storedCredential(for: embySession), provider: .emby,
+                                                   connectionID: nil, displayName: "Vault",
+                                                   serverURL: embySession.serverURL.absoluteString, serverID: nil, userID: "u2")
+        let restoredEmby = LibraryService(keychain: keychain, connectionStore: store, adapter: emby, introDB: nil)
+        precondition(restoredEmby.isAuthenticated && restoredEmby.provider == .emby)
+        precondition(restoredEmby.serverURL == embySession.serverURL && restoredEmby.connectionID == embyConnection.id)
 
         let wrongProvider = LibraryService(keychain: keychain, connectionStore: store,
                                            adapter: SiloMediaServerAdapter(), introDB: nil)
@@ -132,13 +143,22 @@ struct KyroXConnectionTests {
                 serverURL: URL(string: "https://den.example.test")!, userID: "u1", userName: "J", credential: "jt")),
             provider: .jellyfin, connectionID: nil, displayName: "Den", serverURL: "https://den.example.test",
             serverID: nil, userID: "u1")
+        let embyAdapter = EmbyMediaServerAdapter(identity: identity)
+        let emby = try store.saveSession(
+            try embyAdapter.storedCredential(for: MediaServerSession(
+                serverURL: URL(string: "https://vault.example.test")!, userID: "e1", userName: "E", credential: "et")),
+            provider: .emby, connectionID: nil, displayName: "Vault", serverURL: "https://vault.example.test",
+            serverID: nil, userID: "e1")
         let model = AppViewModel(connectionStore: store)
-        precondition(model.activeConnectionID == jellyfin.id && model.libraryService.provider == .jellyfin)
+        precondition(model.activeConnectionID == emby.id && model.libraryService.provider == .emby)
         precondition(model.libraryService.isAuthenticated)
         let generation = model.serviceGeneration
+        model.selectConnection(jellyfin.id)
+        precondition(model.activeConnectionID == jellyfin.id && model.libraryService.provider == .jellyfin)
+        precondition(model.libraryService.canRetryJellyfinValidation && model.serviceGeneration == generation + 1)
         model.selectConnection(silo.id)
         precondition(model.activeConnectionID == silo.id && model.libraryService.provider == .silo)
-        precondition(model.libraryService.isAuthenticated && model.serviceGeneration == generation + 1)
+        precondition(model.libraryService.isAuthenticated && model.serviceGeneration == generation + 2)
         model.rename(silo, to: "Basement Silo")
         precondition(model.activeConnection?.displayName == "Basement Silo")
     }

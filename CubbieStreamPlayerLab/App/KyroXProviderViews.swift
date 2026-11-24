@@ -68,7 +68,11 @@ struct ProviderSelectionView: View {
                             ForEach(ProviderCard.allCases) { card in
                                 if let provider = card.server, card.isAvailable {
                                     NavigationLink {
-                                        ServerConnectView(model: model, provider: provider) { dismiss() }
+                                        if provider.newConnectionUsesNativeAPI {
+                                            NativeSiloConnectView(model: model, onConnected: { dismiss() })
+                                        } else {
+                                            ServerConnectView(model: model, provider: provider) { dismiss() }
+                                        }
                                     } label: { ProviderCardView(card: card) }
                                     .buttonStyle(.plain)
                                 } else if card == .liveTV {

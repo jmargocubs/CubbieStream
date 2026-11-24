@@ -396,12 +396,16 @@ struct SiloNativeCollectionsClient: Sendable {
     /// Reads every cursor under one immutable account/profile scope. Partial results are never
     /// returned on an HTTP failure, malformed continuation, duplicate cursor, or page limit.
     func members(of collection: SiloNativeCollection, bearer: String,
-                 identity: SiloNativeIdentity) async throws -> [SiloNativeMember] {
+                 identity: SiloNativeIdentity, mediaType: String? = nil) async throws -> [SiloNativeMember] {
         guard !collection.id.isEmpty else { throw SiloNativeCollectionsError.invalidResponse }
         var query = ["source": collection.kind == .personal ? "user_collection" : "library_collection",
                      "collection_id": collection.id, "limit": "100", "match": "all"]
-        // Build 111 only sends library_id together with a media-scope type.
-        // For a mixed collection, source + collection_id is the server's full scope.
+        // Scope curated collections to their owning library and requested medium. A bare
+        // collection ID is not a sufficient catalog identity across libraries.
+        if case .curated(let libraryID) = collection.kind, !libraryID.isEmpty {
+            query["library_id"] = libraryID
+        }
+        if let mediaType { query["type"] = mediaType }
         var seen = Set<String>()
         var result: [SiloNativeMember] = []
         for _ in 0..<100 {

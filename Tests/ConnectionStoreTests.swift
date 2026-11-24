@@ -28,6 +28,9 @@ private final class MemoryCredentials: SessionStorage {
 @main
 struct ConnectionStoreTests {
     static func main() throws {
+        precondition(MediaServerProvider.silo.newConnectionUsesNativeAPI)
+        precondition(!MediaServerProvider.jellyfin.newConnectionUsesNativeAPI)
+        precondition(!MediaServerProvider.emby.newConnectionUsesNativeAPI)
         let metadata = MemoryMetadata()
         let credentials = MemoryCredentials()
         let date = Date(timeIntervalSince1970: 1_000)

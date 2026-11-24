@@ -161,8 +161,9 @@ struct SiloURLArtwork: View {
     }
 }
 
-/// Movie and series artwork for Silo cards and heroes: TMDB artwork first (Kyro X's established,
-/// prefetched source), then the server's own images, then the placeholder. Episodes use the
+/// Movie and series artwork uses the provider's available images directly. TMDB is only a
+/// fallback when the provider supplied no artwork, avoiding a metadata and image request for
+/// every visible card. Episodes use the
 /// server's own still, then the parent series' artwork (see `SiloArtworkPlan`).
 struct SiloItemArtwork: View {
     let item: MediaItem
@@ -182,7 +183,10 @@ struct SiloItemArtwork: View {
     }
     // Xtream-only libraries have no authenticated media-server artwork service, but their
     // catalog can still carry an exact TMDB ID. Do not depend on the active server for it.
-    private var usesTMDB: Bool { tmdbKind != nil && (item.tmdbID != nil || loader.service != nil) }
+    private var usesTMDB: Bool {
+        tmdbKind != nil && (item.tmdbID != nil || loader.service != nil)
+            && SiloArtworkPlan.candidates(for: item, style: style, seriesFallback: seriesFallback).isEmpty
+    }
 
     var body: some View {
         Group {

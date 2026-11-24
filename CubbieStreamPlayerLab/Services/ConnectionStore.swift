@@ -3,6 +3,10 @@ import Foundation
 enum MediaServerProvider: String, Codable, CaseIterable {
     case silo, jellyfin, emby, plex
 
+    /// New-source routing only. Existing compatibility Silo connections remain
+    /// editable through their saved connection flow.
+    var newConnectionUsesNativeAPI: Bool { self == .silo }
+
     var displayName: String {
         switch self {
         case .silo: "Silo"

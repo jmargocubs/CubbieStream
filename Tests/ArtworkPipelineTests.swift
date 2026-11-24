@@ -80,6 +80,22 @@ struct ArtworkPipelineTests {
         let decodedHitMS = (ProcessInfo.processInfo.systemUptime - warmStart) * 10
         let isolated = await store.data(for: key(42, account: "other-\(scope)"), lane: lane, fetch: fetch)
         precondition(isolated == bytes && calls == 3)
+        // Saturated IPTV work must not hold the authenticated provider's lane.
+        let laneDirectory = root.deletingLastPathComponent().appendingPathComponent("ArtworkLanes-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: laneDirectory) }
+        let contention = ArtworkSourceStore(disk: ArtworkDiskCache(directory: laneDirectory))
+        let slow = (0..<4).map { index in
+            Task { await contention.data(for: key(20_000 + index, account: "xtream:slow"), lane: lane) { _ in
+                try? await Task.sleep(for: .milliseconds(300))
+                return bytes
+            } }
+        }
+        try await Task.sleep(for: .milliseconds(60))
+        let otherStarted = ProcessInfo.processInfo.systemUptime
+        let other = await contention.data(for: key(30_000, account: "silo:visible"), lane: lane) { _ in bytes }
+        let otherMS = (ProcessInfo.processInfo.systemUptime - otherStarted) * 1_000
+        precondition(other == bytes && otherMS < 250, "IPTV saturation blocked another provider: \(otherMS) ms")
+        for task in slow { _ = await task.value }
         await store.discard(bytes, for: poster)
         let retry = key(43)
         let failure = await store.data(for: retry, lane: lane) { _ in nil }

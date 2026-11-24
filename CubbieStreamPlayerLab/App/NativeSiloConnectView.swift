@@ -2,6 +2,7 @@ import SwiftUI
 
 struct NativeSiloConnectView: View {
     let model: AppViewModel
+    var onConnected: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
     @State private var username = ""
@@ -12,12 +13,17 @@ struct NativeSiloConnectView: View {
     @State private var selectedProfile = ""
     @State private var error: String?
     @State private var busy = false
+    @State private var connectionStatus: String?
 
     var body: some View {
         Form {
             Section("Native Silo server") {
                 TextField("Server URL", text: $address).textInputAutocapitalization(.never)
                     .keyboardType(.URL).textContentType(.URL)
+                    .disabled(busy || login != nil)
+                Button("Test Connection") { Task { await testConnection() } }
+                    .disabled(busy || url == nil)
+                if let connectionStatus { Text(connectionStatus).font(.footnote) }
                 TextField("Username", text: $username).textContentType(.username)
                 SecureField("Password", text: $password).textContentType(.password)
                 Button(busy ? "Signing in…" : "Sign In") { Task { await signIn() } }
@@ -47,6 +53,17 @@ struct NativeSiloConnectView: View {
 
     private var url: URL? { MediaServerAdapterFactory.normalizedServerURL(address) }
 
+    private func testConnection() async {
+        guard let url else { return }
+        busy = true; error = nil; connectionStatus = nil
+        defer { busy = false }
+        if await SiloNativeAPIProbe.detect(serverURL: url) != nil {
+            connectionStatus = "Native Silo API v2 is available."
+        } else {
+            error = "Could not verify a native Silo API v2 server at this address."
+        }
+    }
+
     private func signIn() async {
         guard let url else { return }
         busy = true; error = nil
@@ -67,7 +84,7 @@ struct NativeSiloConnectView: View {
             try await model.nativeSilo.select(url: url, login: login, profile: profile, pin: pin)
             pin = ""
             try await model.restoreNativeSilo()
-            dismiss()
+            if let onConnected { onConnected() } else { dismiss() }
         } catch { self.error = "Could not connect profile: \(error.localizedDescription)" }
     }
 }

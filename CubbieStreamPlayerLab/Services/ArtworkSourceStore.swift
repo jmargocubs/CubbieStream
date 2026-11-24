@@ -6,7 +6,10 @@ import ImageIO
 final class ArtworkSourceStore {
     static let shared = ArtworkSourceStore()
     private let artworkCache = RawArtworkCache(limit: 20 * 1024 * 1024)
-    private let artworkDownloadGate = ArtworkDownloadGate(limit: 4)
+    // A single gate let slow IPTV hosts occupy every transfer slot while native
+    // Silo and other authenticated providers waited. Scope is already the cache
+    // isolation boundary; give each source its own transfer lane as well.
+    private var downloadGates: [String: ArtworkDownloadGate] = [:]
     private let disk: ArtworkDiskCache
     private var pendingDiskWrites: [Task<Void, Never>] = []
 
@@ -73,7 +76,14 @@ final class ArtworkSourceStore {
 #if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.record("raw-miss asset=\(ArtworkDiagnostics.asset(url))")
 #endif
-            let gate = artworkDownloadGate
+            let gate: ArtworkDownloadGate
+            if let existing = downloadGates[key.scope] {
+                gate = existing
+            } else {
+                let created = ArtworkDownloadGate(limit: 4)
+                downloadGates[key.scope] = created
+                gate = created
+            }
             let downloadLane = lane
             let downloadID = UUID()
             let task = Task<Data?, Never> { @MainActor in

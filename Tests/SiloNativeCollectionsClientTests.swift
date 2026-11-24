@@ -119,7 +119,8 @@ struct SiloNativeCollectionsClientTests {
                     return (200, #"{"items":[{"content_id":"native-personal","title":"Family Movie","type":"movie"}],"page":{"has_more":false}}"#)
                 }
                 precondition(value("collection_id") == "curated" && value("source") == "library_collection")
-                precondition(value("library_id") == nil)
+                precondition(value("library_id") == "movie-lib")
+                precondition(value("type") == "movie")
                 if value("cursor") == nil {
                     return (200, #"{"items":[{"content_id":"native-1","title":"Movie","type":"movie"},{"content_id":"native-2","title":"Series","type":"series"}],"page":{"has_more":true,"next_cursor":"opaque+/="}}"#)
                 }
@@ -179,7 +180,7 @@ struct SiloNativeCollectionsClientTests {
                     return (200, #"{"items":[{"content_id":"native-personal","title":"Family Movie","type":"movie"}],"page":{"has_more":false}}"#)
                 }
                 precondition(value("collection_id") == "curated" && value("source") == "library_collection")
-                precondition(value("library_id") == nil)
+                precondition(value("library_id") == "movie-lib")
                 if value("cursor") == nil {
                     return (200, #"{"items":[{"content_id":"native-1","title":"Movie","type":"movie"},{"content_id":"native-2","title":"Series","type":"series"}],"page":{"has_more":true,"next_cursor":"opaque+/="}}"#)
                 }
@@ -197,7 +198,8 @@ struct SiloNativeCollectionsClientTests {
         precondition(curated.last?.kind == .personal)
         let personal = try await client.personalCollections(bearer: auth.accessToken, identity: identity)
         precondition(personal.count == 1)
-        let members = try await client.members(of: curated[0], bearer: auth.accessToken, identity: identity)
+        let members = try await client.members(of: curated[0], bearer: auth.accessToken,
+                                               identity: identity, mediaType: "movie")
         precondition(members.map(\.type) == ["movie", "series", "movie"])
         let personalMembers = try await client.members(of: personal[0], bearer: auth.accessToken, identity: identity)
         precondition(personalMembers.map(\.contentID) == ["native-personal"])

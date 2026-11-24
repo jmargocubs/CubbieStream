@@ -628,7 +628,7 @@ final class UnifiedLibraryRuntime {
             for library in libraries where ["movies", "movie", "series", "show", "mixed"].contains(library.type) {
                 let rows = try await client.collections(libraryID: library.id, bearer: native.accessToken, identity: identity)
                 collections += rows.map { row in
-                    let key = NativeCollectionKey(id: row.id, libraryID: library.id,
+                    let key = NativeCollectionKey(id: row.id, libraryID: row.kind == .personal ? nil : library.id,
                         personal: row.kind == .personal)
                     return MediaCollection(id: key.encoded, title: row.title, imageURL: row.artwork)
                 }
@@ -663,7 +663,8 @@ final class UnifiedLibraryRuntime {
                                                   profileToken: native.profileToken)
             let collection = SiloNativeCollection(id: key.id, title: "", artwork: nil, itemCount: nil,
                 kind: key.personal ? .personal : .curated(libraryID: key.libraryID ?? ""))
-            let members = try await client.members(of: collection, bearer: native.accessToken, identity: identity)
+            let members = try await client.members(of: collection, bearer: native.accessToken,
+                                                   identity: identity, mediaType: kind == .movie ? "movie" : "series")
             let media = members.filter { kind == .movie ? $0.type == "movie" : $0.type == "series" }
                 .map { MediaItem(id: $0.contentID, title: $0.title, subtitle: "", kind: kind,
                                  imageURL: $0.poster, accent: "purple", overview: $0.overview) }

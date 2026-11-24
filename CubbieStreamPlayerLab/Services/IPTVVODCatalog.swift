@@ -217,6 +217,22 @@ final class IPTVVODStore: @unchecked Sendable {
 
     // MARK: Read
 
+    /// Probe only: read a bounded prefix without building the catalog-wide offset index.
+    func metadataProbeSample() throws -> [IPTVVODRecord] {
+        guard exists else { return [] }
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: 256 * 1024) ?? Data()
+        let lines = data.split(separator: 0x0A)
+        let complete = data.last == 0x0A ? lines[...] : lines.dropLast()
+        let decoder = JSONDecoder()
+        let records = complete.prefix(24).compactMap { try? decoder.decode(IPTVVODRecord.self, from: Data($0)) }
+        var categories = Set<String>()
+        let diverse = records.filter { row in row.categoryID.map { categories.insert($0).inserted } ?? false }
+        let preferred = Set(diverse.map(\.id))
+        return Array((diverse + records.filter { !preferred.contains($0.id) }).prefix(3))
+    }
+
     private func lineOffsets() throws -> [UInt64] {
         lock.lock()
         if let offsets { lock.unlock(); return offsets }

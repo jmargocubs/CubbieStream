@@ -1299,7 +1299,7 @@ struct SettingsView: View {
                 availabilityDiagnosticsSection
                 aboutSection
                 NavigationLink {
-                    DiagnosticsView()
+                    DiagnosticsView(iptv: iptv)
                 } label: {
                     VStack(alignment: .leading, spacing: 8) {
                         Label("Diagnostics", systemImage: "waveform.badge.magnifyingglass")

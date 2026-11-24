@@ -35,6 +35,13 @@ final class IPTVService {
     private let cacheDirectory: URL
     private let retryDelays: [Duration]
     @ObservationIgnored private var vodStores: [String: IPTVVODStore] = [:]
+    private struct ProbeListKey: Hashable {
+        let kind: IPTVVODKind
+        let category: String
+        let ids: [Int]
+    }
+    @ObservationIgnored private var probeProvider: UUID?
+    @ObservationIgnored private var probeLists: [ProbeListKey: (expires: Date, rows: [Int: XtreamVODMetadataProbe.Evidence])] = [:]
     private(set) var vodCatalogStates: [String: IPTVVODCatalogState] = [:]
     @ObservationIgnored private var guides: [UUID: IPTVProviderGuide] = [:]
     @ObservationIgnored private var guideImportTasks: [UUID: Task<IPTVGuideStatus, Never>] = [:]
@@ -603,6 +610,117 @@ final class IPTVService {
 
     func vodCount(providerID: UUID, kind: IPTVVODKind) -> Int {
         (try? vodStore(providerID: providerID, kind: kind).count()) ?? 0
+    }
+
+    /// Manual, read-only diagnostics. The normal import caches slim records, not raw list
+    /// bodies. Reuse sanitized evidence from recent probe runs, otherwise request only the
+    /// sampled categories. Never fall back to an unfiltered list.
+    func probeVODMetadata() async -> [String] {
+        let accounts = providers.filter { $0.kind == .xtream }
+        guard let account = accounts.first(where: { $0.id == selectedProviderID }) ?? accounts.first,
+              let secret = readSecret(providerID: account.id), let server = secret.serverURL,
+              let username = secret.username, let password = secret.password else {
+            return ["No authenticated Xtream connection available."]
+        }
+        if probeProvider != account.id {
+            probeLists.removeAll()
+            probeProvider = account.id
+        }
+        let endpoint = URLComponents(string: server)
+        let redactor = XtreamVODMetadataProbe.Redactor(secrets: [server, username, password, endpoint?.host, endpoint?.user, endpoint?.password].compactMap { $0 }
+            + (endpoint?.queryItems?.compactMap(\.value) ?? []))
+        var lines = ["Manual sample of up to three local entries per kind. Not a catalog-wide coverage estimate.",
+                     "Only metadata presence and types are shown. Episode metadata inspection is bounded."]
+        for kind in IPTVVODKind.allCases {
+            guard !Task.isCancelled, providers.contains(where: { $0.id == account.id }) else { return [] }
+            let store = vodStore(providerID: account.id, kind: kind)
+            let sample = (try? await Self.runDetached { try store.metadataProbeSample() }) ?? []
+            let medium = kind == .movie ? "Movies" : "Series"
+            let detailAction = kind == .movie ? "get_vod_info" : "get_series_info"
+            let detailParameter = kind == .movie ? "vod_id" : "series_id"
+            lines += ["", "\(medium): \(sample.count) local samples"]
+            guard !sample.isEmpty else { continue }
+            var lists: [Int: (label: String, evidence: XtreamVODMetadataProbe.Evidence?)] = [:]
+            var details: [Int: XtreamVODMetadataProbe.Evidence] = [:]
+            let categories = Set(sample.compactMap(\.categoryID)).sorted()
+            for category in categories where !category.isEmpty {
+                guard !Task.isCancelled, providers.contains(where: { $0.id == account.id }) else { return [] }
+                let sortedIDs = sample.filter { $0.categoryID == category }.map(\.id).sorted()
+                let key = ProbeListKey(kind: kind, category: category, ids: sortedIDs)
+                do {
+                    let rows: [Int: XtreamVODMetadataProbe.Evidence]
+                    let source: String
+                    if let cached = probeLists[key], cached.expires > .now {
+                        rows = cached.rows
+                        source = "cached category response evidence"
+                    } else {
+                        let data = try await probeVODResponse(server: server, username: username, password: password,
+                                                              action: kind.action, parameter: .init(name: "category_id", value: category),
+                                                              limit: XtreamVODMetadataProbe.listBytes)
+                        rows = try await Self.runDetached {
+                            try XtreamVODMetadataProbe.list(data, kind: kind, ids: Set(sortedIDs), redactor: redactor)
+                        }
+                        guard !Task.isCancelled, providers.contains(where: { $0.id == account.id }) else { return [] }
+                        if probeLists.count >= 12 { probeLists.removeAll() }
+                        probeLists[key] = (.now.addingTimeInterval(300), rows)
+                        source = "category response"
+                    }
+                    for id in sortedIDs { lists[id] = (rows[id] == nil ? "sample not returned by \(source)" : source, rows[id]) }
+                } catch {
+                    for id in sortedIDs { lists[id] = (Self.probeFailure(error), nil) }
+                }
+            }
+            for (index, row) in sample.enumerated() {
+                guard !Task.isCancelled, providers.contains(where: { $0.id == account.id }) else { return [] }
+                let list = lists[row.id]
+                lines += ["", "\(medium) sample \(index + 1)",
+                          "Local list record: \(redactor.title(row.name)); year: \(row.year.map(String.init) ?? "not recorded"); artwork: \(row.artwork == nil ? "not recorded" : "reference present"); \(XtreamVODMetadataProbe.recognized(tmdb: row.tmdbID, imdb: row.imdbID))",
+                          "\(kind.action): \(list?.label ?? "no category filter available; not requested")"]
+                if let evidence = list?.evidence { lines += evidence.lines }
+                do {
+                    let data = try await probeVODResponse(server: server, username: username, password: password,
+                                                          action: detailAction, parameter: .init(name: detailParameter, value: String(row.id)),
+                                                          limit: kind == .movie ? XtreamVODMetadataProbe.movieBytes : XtreamVODMetadataProbe.seriesBytes)
+                    let evidence = try await Self.runDetached { try XtreamVODMetadataProbe.detail(data, kind: kind, redactor: redactor) }
+                    details[row.id] = evidence
+                    lines += ["\(detailAction): response inspected"] + evidence.lines
+                } catch {
+                    lines.append("\(detailAction): \(Self.probeFailure(error))")
+                }
+            }
+            func coverage(_ evidence: [XtreamVODMetadataProbe.Evidence]) -> String {
+                "\(evidence.count)/\(sample.count) responses inspected; TMDB \(evidence.filter(\.tmdb).count), IMDb \(evidence.filter(\.imdb).count)"
+            }
+            lines += ["", "\(medium) coverage — list: \(coverage(lists.values.compactMap(\.evidence))); detail: \(coverage(Array(details.values)))."]
+        }
+        guard !Task.isCancelled, providers.contains(where: { $0.id == account.id }) else { return [] }
+        return lines
+    }
+
+    private func probeVODResponse(server: String, username: String, password: String, action: String,
+                                  parameter: URLQueryItem, limit: Int) async throws -> Data {
+        guard let base = IPTVXtream.apiURL(server: server, username: username, password: password, action: action),
+              var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { throw IPTVError.invalidSource }
+        components.queryItems = (components.queryItems ?? []) + [parameter]
+        guard let url = components.url else { throw IPTVError.invalidSource }
+        let file = try await IPTVFileDownloader.download(session: session, url: url, maxBytes: Int64(limit),
+                                                         what: "metadata probe", retryDelays: [], request: {
+            var request = IPTVRequestPolicy.request(for: $0, timeout: 12, accept: "application/json")
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            return request
+        })
+        defer { try? FileManager.default.removeItem(at: file) }
+        return try await Self.runDetached { try Data(contentsOf: file) }
+    }
+
+    private static func probeFailure(_ error: Error) -> String {
+        switch error {
+        case IPTVError.sourceExceedsLimit: "response exceeded the probe size limit"
+        case IPTVError.requestFailed(let status): "HTTP \(status)"
+        case IPTVError.unsupportedResponse, is DecodingError: "unexpected response format"
+        case is CancellationError: "cancelled"
+        default: "request or response could not be read"
+        }
     }
 
     func vodItem(id: String) async -> MediaItem? {

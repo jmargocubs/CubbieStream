@@ -109,6 +109,31 @@ private final class VODStub: URLProtocol, @unchecked Sendable {
             fatalError("Cross-provider playback must be rejected")
         } catch IPTVError.invalidSource { }
 
+        // The manual probe uses the saved connection and bounded, category-only lists.
+        service.selectedProviderID = first
+        VODStub.routes[a + "&action=get_vod_streams&category_id=2"] = (200, Data(#"[{"stream_id":1,"name":"[EN] Movie (2020) 4K","tmdb_id":"42","stream_icon":"https://probe-secret.example.test/movie/u/secret/1.mkv"},{"stream_id":3,"name":"Movie Three","external_ids":{"imdb_id":"tt1234"}}]"#.utf8))
+        VODStub.routes[a + "&action=get_vod_streams&category_id=1"] = (200, Data(repeating: 32, count: XtreamVODMetadataProbe.listBytes + 1))
+        VODStub.routes[a + "&action=get_series&category_id=2"] = (200, series)
+        VODStub.routes[a + "&action=get_vod_info&vod_id=1"] = (200, Data(#"{"info":{"name":"Movie Details https://probe-secret.example.test/movie/u/secret/1.mkv token=do-not-export","tmdbId":42,"imdb_id":"tt1234","releasedate":"2020-01-01"}}"#.utf8))
+        let probe = await service.probeVODMetadata().joined(separator: "\n")
+        precondition(probe.contains("Movies: 3 local samples") && probe.contains("Series: 1 local samples"))
+        precondition(probe.contains("get_vod_streams: category response") && probe.contains("get_series: category response"))
+        precondition(probe.contains("get_vod_info: response inspected") && probe.contains("get_series_info: response inspected"))
+        precondition(probe.contains("get_vod_streams: response exceeded the probe size limit"))
+        precondition(probe.contains("tmdb_id (string, present)") && probe.contains("info.tmdbId (number, present)") && probe.contains("external_ids.imdb_id"))
+        precondition(probe.contains("not consumed by current movie importer") && probe.contains("episodes only; external IDs not imported"))
+        precondition(!probe.contains("probe-secret") && !probe.contains("do-not-export") && !probe.contains("tt1234"))
+        VODStub.routes[a + "&action=get_vod_streams&category_id=2"] = (503, Data())
+        let repeated = await service.probeVODMetadata().joined(separator: "\n")
+        precondition(repeated.contains("get_vod_streams: cached category response evidence"))
+        let episodeOnly = try XtreamVODMetadataProbe.detail(Data(#"{"episodes":{"1":[{"info":{"tmdb_id":123,"imdb_id":"tt1234"}}]}}"#.utf8),
+                                                            kind: .series, redactor: .init(secrets: []))
+        precondition(!episodeOnly.tmdb && !episodeOnly.imdb && episodeOnly.fields.contains { $0.contains("episodes.<season>[].info.tmdb_id") })
+        let scrubbed = XtreamVODMetadataProbe.Redactor(secrets: ["FixtureUser", "private pass"]).title(
+            "[EN] Movie (2020) 4K FixtureUser private%20pass //host.internal/a\nBearer abc123")
+        precondition(scrubbed.hasPrefix("[EN] Movie (2020) 4K") && !scrubbed.contains("FixtureUser") && !scrubbed.contains("private")
+                     && !scrubbed.contains("host.internal") && !scrubbed.contains("abc123") && !scrubbed.contains("\n"))
+
         // Refresh failure leaves the saved page available, reports an error, and can be retried.
         VODStub.routes[a + "&action=get_vod_streams"] = (503, Data())
         await browse.select(providerID: first, kind: .movie)

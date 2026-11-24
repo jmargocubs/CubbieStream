@@ -28,7 +28,21 @@ struct ArtworkRequestKey: Hashable, Sendable {
             components.fragment = nil
             identity = components.string ?? identity
         }
-        asset = Self.digest(identity)
+        asset = Self.cachedSiloAsset(url) ?? Self.digest(identity)
+    }
+
+    /// A cache locator, not a request URL. Never serialize Silo's expiring artwork URLs.
+    static func siloCacheLocator(_ url: URL?) -> URL? {
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
+        let identity = revisionedSiloIdentity(url) ?? url.absoluteString
+        return URL(string: "kyro-artwork://silo/\(digest(identity))")
+    }
+
+    static func cachedSiloAsset(_ url: URL) -> String? {
+        guard url.scheme == "kyro-artwork", url.host == "silo", url.pathComponents.count == 2,
+              let asset = url.pathComponents.last, asset.count == 64,
+              asset.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        return asset
     }
 
     static func digest(_ value: String) -> String {

@@ -3,6 +3,7 @@ import Foundation
 protocol UnifiedLibraryProviderSource: Sendable {
     var providerID: UnifiedProviderID { get }
     var catalogScope: String? { get }
+    var catalogRevision: Int { get }
     /// Pages are returned in stable `(normalized title, year, kind, provider item ID)` order.
     /// Queries can then merge bounded prefixes from multiple disk snapshots without a whole-
     /// catalog in-memory sort. Page requests are provider-native and independent of tab lifecycle.
@@ -11,12 +12,14 @@ protocol UnifiedLibraryProviderSource: Sendable {
 
 extension UnifiedLibraryProviderSource {
     var catalogScope: String? { nil }
+    var catalogRevision: Int { 0 }
 }
 
 struct UnifiedLibraryRefreshResult: Sendable {
     var importedRecords: Int
     var providerID: UnifiedProviderID
     var kind: UnifiedMediaKind
+    var replacedSnapshot: Bool = false
 }
 
 enum UnifiedLibraryIndexError: Error, Equatable {
@@ -33,6 +36,7 @@ actor UnifiedLibraryIndex {
     private var importsInFlight = Set<String>()
     private let pageSize = 250
     private var movieSnapshot: [UnifiedLibraryItem]?
+    private var metadataSnapshot: HomeMetadataIndex?
     private var seriesSnapshot: [UnifiedLibraryItem]?
     private var seriesDiscoverySnapshot: MoviesDiscovery?
     private var seriesResults: (query: MoviesBrowseQuery, items: [UnifiedLibraryItem], genres: [String])?
@@ -77,7 +81,6 @@ actor UnifiedLibraryIndex {
         invalidateSeries()
         sources[providerID] = nil
         sourceGeneration[providerID, default: 0] &+= 1
-        importsInFlight = importsInFlight.filter { !$0.hasPrefix("\(providerID.rawValue)|") }
     }
 
     func hasIndex(providerID: UnifiedProviderID, kind: UnifiedMediaKind) -> Bool {
@@ -90,7 +93,9 @@ actor UnifiedLibraryIndex {
         guard let source = sources[providerID] else { return nil }
         let generation = sourceGeneration[providerID, default: 0]
         let destination = fileURL(providerID: providerID, kind: kind)
-        if !force && FileManager.default.fileExists(atPath: destination.path) {
+        let revisionMarker = destination.appendingPathExtension("schema-\(source.catalogRevision)")
+        if !force && FileManager.default.fileExists(atPath: destination.path) &&
+            (source.catalogRevision == 0 || FileManager.default.fileExists(atPath: revisionMarker.path)) {
             return UnifiedLibraryRefreshResult(importedRecords: 0, providerID: providerID, kind: kind)
         }
         let key = "\(providerID.rawValue)|\(kind.rawValue)"
@@ -104,7 +109,7 @@ actor UnifiedLibraryIndex {
         let handle = try FileHandle(forWritingTo: temporary)
         defer { try? handle.close() }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        var offset = 0, count = 0
+        var offset = 0, count = 0, tmdb = 0, imdb = 0
         while true {
             try Task.checkCancellation()
             let page = try await source.page(kind: kind, offset: offset, limit: pageSize)
@@ -114,6 +119,8 @@ actor UnifiedLibraryIndex {
                 item.id = UnifiedLibraryIdentity.stableID(kind: item.kind, externalIDs: item.externalIDs, title: item.title, year: item.year, episode: item.episode, fallback: "\(providerID.rawValue):\(item.availability.first?.providerItemID ?? item.id)")
                 guard let data = try? encoder.encode(item) else { continue }
                 try handle.write(contentsOf: data); try handle.write(contentsOf: Data([0x0a])); count += 1
+                if item.externalIDs.tmdb.flatMap(Int.init).map({ $0 > 0 }) == true { tmdb += 1 }
+                if item.externalIDs.imdb != nil { imdb += 1 }
             }
             guard let nextOffset = page.nextOffset else { break }
             guard nextOffset > offset, !page.items.isEmpty else { throw UnifiedLibraryIndexError.providerPageDidNotAdvance }
@@ -124,9 +131,13 @@ actor UnifiedLibraryIndex {
               sources[providerID] != nil else { throw UnifiedLibraryIndexError.providerDisconnected }
         if FileManager.default.fileExists(atPath: destination.path) { _ = try FileManager.default.replaceItemAt(destination, withItemAt: temporary) }
         else { try FileManager.default.moveItem(at: temporary, to: destination) }
+        if source.catalogRevision > 0 { try? Data().write(to: revisionMarker, options: .atomic) }
         if kind == .movie { invalidateMovies() }
         if kind == .series { invalidateSeries() }
-        return UnifiedLibraryRefreshResult(importedRecords: count, providerID: providerID, kind: kind)
+        let provider = providerID.rawValue.hasPrefix("silo-native:") ? "native-silo" :
+            providerID.rawValue.hasPrefix("xtream:") ? "xtream" : "media-server"
+        ArtworkDiagnostics.record(.providers, "catalog-import provider=\(provider) medium=\(kind.rawValue) schema=\(source.catalogRevision) total=\(count) tmdb=\(tmdb) imdb=\(imdb)")
+        return UnifiedLibraryRefreshResult(importedRecords: count, providerID: providerID, kind: kind, replacedSnapshot: true)
     }
 
     /// Movies needs catalog-wide sort/facets and identity reconciliation before paging. Cache
@@ -147,6 +158,13 @@ actor UnifiedLibraryIndex {
 
     func universalHomeCatalog() throws -> [UnifiedLibraryItem] {
         try movieRecords() + seriesRecords()
+    }
+
+    func homeMetadataIndex() throws -> HomeMetadataIndex {
+        if let metadataSnapshot { return metadataSnapshot }
+        let built = try HomeMetadataIndex(universalHomeCatalog())
+        metadataSnapshot = built
+        return built
     }
 
     func series(_ query: MoviesBrowseQuery, offset: Int, limit: Int) throws -> MoviesBrowsePage {
@@ -187,6 +205,7 @@ actor UnifiedLibraryIndex {
     }
 
     private func invalidateSeries() {
+        metadataSnapshot = nil
         seriesSnapshot = nil
         seriesDiscoverySnapshot = nil
         seriesResults = nil
@@ -231,6 +250,7 @@ actor UnifiedLibraryIndex {
     }
 
     private func invalidateMovies() {
+        metadataSnapshot = nil
         movieSnapshot = nil
         movieDiscoverySnapshot = nil
         movieResumeRecords = nil

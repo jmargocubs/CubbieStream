@@ -20,18 +20,20 @@ enum SiloArtworkLoader {
     case library(LibraryService)
     case publicURL
     case publicAccount(String)
-    case homeProvider(UnifiedLibraryRuntime, UnifiedProviderID)
+    case homeProvider(UnifiedLibraryRuntime, UnifiedProviderID, permitsSnapshotCache: Bool)
     case unavailable
 
-    static func home(_ runtime: UnifiedLibraryRuntime, item: UnifiedLibraryItem) -> Self {
-        unified(runtime, providerID: runtime.displayAvailability(for: item)?.providerID)
+    static func home(_ runtime: UnifiedLibraryRuntime, item: UnifiedLibraryItem,
+                     snapshotNativeProvider: UnifiedProviderID?) -> Self {
+        guard let provider = runtime.displayAvailability(for: item)?.providerID else { return .unavailable }
+        return .homeProvider(runtime, provider, permitsSnapshotCache: provider == snapshotNativeProvider)
     }
 
     static func unified(_ runtime: UnifiedLibraryRuntime, providerID: UnifiedProviderID?,
                         expectedScope: String? = nil) -> Self {
         guard let providerID else { return .unavailable }
         if let expectedScope, runtime.homeArtworkScope(for: providerID) != expectedScope { return .unavailable }
-        return .homeProvider(runtime, providerID)
+        return .homeProvider(runtime, providerID, permitsSnapshotCache: false)
     }
 
     var scope: String {
@@ -39,8 +41,8 @@ enum SiloArtworkLoader {
         case .library(let service): service.artworkAccountScope
         case .publicURL: "public"
         case .publicAccount(let id): id
-        case .homeProvider(let runtime, let provider):
-            runtime.homeArtworkScope(for: provider)
+        case .homeProvider(let runtime, let provider, let permitsSnapshotCache):
+            permitsSnapshotCache ? provider.rawValue : runtime.homeArtworkScope(for: provider)
         case .unavailable: "unavailable"
         }
     }
@@ -64,12 +66,15 @@ enum SiloArtworkLoader {
             return ArtworkDecoding.requestKey(at: url, service: service, targetPixelWidth: width)
         case .publicURL, .publicAccount:
             return ArtworkRequestKey(scope: scope, url: url, pixelWidth: pixels)
-        case .homeProvider(let runtime, let provider):
+        case .homeProvider(let runtime, let provider, let permitsSnapshotCache):
             if provider.rawValue.hasPrefix("xtream:") {
                 return ArtworkRequestKey(scope: scope, url: url, pixelWidth: pixels)
             }
-            return runtime.homeArtworkKey(at: url, providerID: provider,
-                                          pixelWidth: ArtworkDecoding.cardPixelWidth(width))
+            let width = ArtworkDecoding.cardPixelWidth(width)
+            if permitsSnapshotCache, ArtworkRequestKey.cachedSiloAsset(url) != nil {
+                return ArtworkRequestKey(scope: provider.rawValue, url: url, pixelWidth: width)
+            }
+            return runtime.homeArtworkKey(at: url, providerID: provider, pixelWidth: width)
         }
     }
 
@@ -81,7 +86,10 @@ enum SiloArtworkLoader {
             return await ArtworkDecoding.image(for: key, service: service, lane: lane)
         case .publicURL, .publicAccount:
             return await ArtworkDecoding.publicImage(for: key, lane: lane)
-        case .homeProvider(let runtime, let provider):
+        case .homeProvider(let runtime, let provider, let permitsSnapshotCache):
+            if permitsSnapshotCache, ArtworkRequestKey.cachedSiloAsset(key.url) != nil, key.scope == provider.rawValue {
+                return await ArtworkDecoding.image(for: key, lane: lane) { _ in nil }
+            }
             if provider.rawValue.hasPrefix("xtream:") { return await ArtworkDecoding.publicImage(for: key, lane: lane) }
             let result = await ArtworkDecoding.image(for: key, lane: lane) {
                 await runtime.homeArtworkData(at: $0, providerID: provider, scope: key.scope)
@@ -133,6 +141,7 @@ struct SiloURLArtwork: View {
 
     @State private var image: UIImage?
     @State private var loadedKey: ArtworkRequestKey?
+    @State private var decodedKey: ArtworkRequestKey?
     @State private var loadedMedia: String?
     @State private var settledKeys: [ArtworkRequestKey]?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -140,22 +149,27 @@ struct SiloURLArtwork: View {
     var body: some View {
         let keys = candidates.compactMap { loader.key(at: $0, width: targetPixelWidth) }
         let request = ArtworkPresentationIdentity(media: retentionID, candidates: keys)
-        let retained = loadedKey.flatMap { request.retains($0, for: loadedMedia) ? image : nil }
-        let cached = keys.lazy.compactMap { ArtworkDecoding.cachedVariant(for: $0)?.image }.first
+        let retained = loadedKey.flatMap { key in
+            request.retains(key, for: loadedMedia) ? image.map { (decodedKey ?? key, $0) } : nil
+        }
+        let cached = retained == nil ? keys.lazy.compactMap { key in
+            ArtworkDecoding.cachedVariant(for: key).map { ($0.key, $0.image) }
+        }.first : nil
+        let shown = retained ?? cached
         ZStack {
-            if let shown = retained ?? cached {
-                Image(uiImage: shown).resizable().aspectRatio(contentMode: contentMode)
+            if let shown {
+                Image(uiImage: shown.1).resizable().aspectRatio(contentMode: contentMode)
                     .transition(.opacity)
             } else {
                 SiloArtworkPlaceholder(symbol: settledKeys == keys ? placeholderSymbol : nil)
             }
         }
         .clipped()
-        .onAppear {
 #if DEBUG || ARTWORK_DIAGNOSTICS
-            ArtworkDiagnostics.recordFlash("silo-paint media=\(ArtworkDiagnostics.token(retentionID ?? "")) asset=\(keys.first.map { ArtworkDiagnostics.asset($0.url) } ?? "-") source=\(retained != nil ? "state" : cached != nil ? "decoded" : "placeholder")")
-#endif
+        .onChange(of: shown?.0, initial: true) { _, presented in
+            ArtworkDiagnostics.recordFlash("silo-present media=\(ArtworkDiagnostics.token(retentionID ?? "")) asset=\(presented.map { String($0.sourceID.prefix(12)) } ?? "-") width=\(presented?.pixelWidth ?? 0) source=\(retained != nil ? "state" : cached != nil ? "decoded" : "placeholder")")
         }
+#endif
         .task(id: request) {
             if let loadedKey, !request.retains(loadedKey, for: loadedMedia) { image = nil; self.loadedKey = nil }
             for key in keys {
@@ -171,9 +185,10 @@ struct SiloURLArtwork: View {
                     return
                 }
                 if let loaded {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: SiloMetrics.slowDuration)) {
+                    withAnimation(reduceMotion || variant != nil ? nil : .easeOut(duration: SiloMetrics.slowDuration)) {
                         image = loaded
                         loadedKey = key
+                        decodedKey = variant?.sufficient == true ? variant?.key : key
                         loadedMedia = retentionID
                     }
                     return

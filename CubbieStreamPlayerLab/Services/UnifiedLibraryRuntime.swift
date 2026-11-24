@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import CryptoKit
 
-private func nativeSiloProviderID(_ session: SiloNativeSession) -> UnifiedProviderID {
+func nativeSiloProviderID(_ session: SiloNativeSession) -> UnifiedProviderID {
     let scope = "\(session.serverURL)|\(session.accountID)|\(session.profileID)"
     let digest = SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
     return UnifiedProviderID("silo-native:\(digest)")
@@ -107,7 +107,7 @@ private final class UnifiedArtworkSeeds: @unchecked Sendable {
     }
 }
 
-private extension SiloNativeMember {
+extension SiloNativeMember {
     func mediaItem(kind: MediaKind) -> MediaItem {
         MediaItem(id: contentID, title: title, subtitle: year.map(String.init) ?? "", kind: kind,
                   imageURL: poster, backdropURL: backdrop, thumbURL: still, accent: "purple",
@@ -115,7 +115,7 @@ private extension SiloNativeMember {
                   isPlayed: played ?? false,
                   resumePositionTicks: seconds.flatMap { Int64(exactly: ($0 * 10_000_000).rounded()) } ?? 0,
                   seriesName: seriesName, seriesID: seriesID, seasonNumber: season, episodeNumber: episode,
-                  tmdbID: tmdbID)
+                  tmdbID: tmdbID, tvdbID: tvdbID, imdbID: imdbID)
     }
 }
 
@@ -126,6 +126,7 @@ struct UnifiedCollectionContents: Hashable {
 
 /// Native v2 IDs never enter the MediaBrowser adapter namespace.
 private actor UnifiedNativeSiloSource: UnifiedLibraryProviderSource {
+    nonisolated var catalogRevision: Int { 1 }
     let providerID: UnifiedProviderID
     let session: SiloNativeSession
     private let artwork: UnifiedArtworkSeeds
@@ -252,6 +253,7 @@ final class UnifiedLibraryRuntime {
     private(set) var catalogGeneration = 0
     @ObservationIgnored private let connectionStore: ConnectionStore?
     @ObservationIgnored private let index: UnifiedLibraryIndex
+    @ObservationIgnored private let snapshotIO: UnifiedLibraryIndex
     @ObservationIgnored private let artworkSeeds = UnifiedArtworkSeeds()
     private var serverSessions: [UnifiedProviderID: (any MediaServerAdapter, MediaServerSession)] = [:]
     private var nativeSilo: SiloNativeSession?
@@ -271,7 +273,9 @@ final class UnifiedLibraryRuntime {
         self.connectionStore = connectionStore
         let root = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        index = UnifiedLibraryIndex(directory: directory ?? root.appendingPathComponent("KyroUnifiedLibrary", isDirectory: true))
+        let storage = directory ?? root.appendingPathComponent("KyroUnifiedLibrary", isDirectory: true)
+        index = UnifiedLibraryIndex(directory: storage)
+        snapshotIO = UnifiedLibraryIndex(directory: storage)
     }
 
     func registerSession(providerID: UnifiedProviderID, adapter: any MediaServerAdapter, session: MediaServerSession, name: String? = nil) async {
@@ -291,6 +295,10 @@ final class UnifiedLibraryRuntime {
     }
 
     func registerNativeSilo(_ session: SiloNativeSession) async {
+        if let nativeSilo, nativeSiloProviderID(nativeSilo) == nativeSiloProviderID(session) {
+            self.nativeSilo = session
+            return
+        }
         if let former = nativeSilo, nativeSiloProviderID(former) != nativeSiloProviderID(session) {
             await unregisterNativeSilo()
         }
@@ -331,15 +339,15 @@ final class UnifiedLibraryRuntime {
     }
 
     func homeSnapshot(profile: String, scope: String) async -> UniversalHomeSnapshot? {
-        await index.homeSnapshot(profile: profile, scope: scope)
+        await snapshotIO.homeSnapshot(profile: profile, scope: scope)
     }
 
     func saveHomeSnapshot(_ value: UniversalHomeSnapshot, profile: String) async throws {
-        try await index.saveHomeSnapshot(value, profile: profile)
+        try await snapshotIO.saveHomeSnapshot(value, profile: profile)
     }
 
     func invalidateHomeSnapshot(profile: String, unlessScope scope: String) async {
-        await index.invalidateHomeSnapshot(profile: profile, unlessScope: scope)
+        await snapshotIO.invalidateHomeSnapshot(profile: profile, unlessScope: scope)
     }
 
     func unregisterNativeSilo() async {
@@ -449,9 +457,10 @@ final class UnifiedLibraryRuntime {
             return
         }
         if let nativeSilo {
-            let source = UnifiedNativeSiloSource(session: nativeSilo, artwork: artworkSeeds)
-            current.insert(source.providerID)
-            await index.register(source)
+            // Native restore owns its registration and import. Re-registering it here
+            // advances the index generation while its paginated import is suspended,
+            // causing a valid completed import to be discarded.
+            current.insert(nativeSiloProviderID(nativeSilo))
         }
         // Publish atomically; an unrelated provider refresh must not temporarily
         // make the current account's artwork keys disappear between actor hops.
@@ -487,7 +496,9 @@ final class UnifiedLibraryRuntime {
                 catch { preparationError = "One or more IPTV series catalogs could not be refreshed." }
             }
         }
-        for id in current { await refreshIfNeeded(providerID: id) }
+        for id in current where !id.rawValue.hasPrefix("silo-native:") {
+            await refreshIfNeeded(providerID: id)
+        }
         if needsPrepareAgain {
             needsPrepareAgain = false
             isPreparing = false
@@ -973,6 +984,8 @@ final class UnifiedLibraryRuntime {
         try await index.universalHomeCatalog()
     }
 
+    func homeMetadataIndex() async throws -> HomeMetadataIndex { try await index.homeMetadataIndex() }
+
     /// Bounded date-sorted provider requests, independent of the first full import.
     func universalHomeLatest() async -> UniversalHomeSignals {
         await withTaskGroup(of: (String, UniversalHomeSignals).self) { group in
@@ -1026,8 +1039,8 @@ final class UnifiedLibraryRuntime {
             await index.register(UnifiedXtreamSource(uuid: uuid, service: iptvService))
         } else if let (adapter, session) = serverSessions[providerID] {
             await index.register(UnifiedMediaServerSource(providerID: providerID, adapter: adapter, session: session, artwork: artworkSeeds))
-        } else if let native = try await activeNativeSession(for: providerID) {
-            await index.register(UnifiedNativeSiloSource(session: native, artwork: artworkSeeds))
+        } else if nativeSilo.map(nativeSiloProviderID) == providerID {
+            // Native pages renew their saved session on demand. Keep their import generation.
         } else {
             throw MediaServerError.unauthorized
         }
@@ -1068,7 +1081,9 @@ final class UnifiedLibraryRuntime {
         let availability = chosen ?? displayAvailability(for: item)
         let progress = availability?.progress
         return MediaItem(id: item.id, title: item.title, subtitle: item.year.map(String.init) ?? "",
-                         kind: kind, imageURL: nil, accent: "purple", overview: item.overview,
+                         kind: kind, imageURL: availability?.artwork?.poster,
+                         backdropURL: availability?.artwork?.backdrop, thumbURL: availability?.artwork?.thumb,
+                         accent: "purple", overview: item.overview,
                          year: item.year, genres: item.genres ?? [], runtimeMinutes: item.runtimeMinutes,
                          rating: item.rating, isPlayed: progress?.isPlayed ?? false,
                          resumePositionTicks: Int64((progress?.positionSeconds ?? 0) * 10_000_000),
@@ -1152,6 +1167,7 @@ final class UnifiedLibraryRuntime {
     }
 
     func homeArtworkData(at url: URL, providerID: UnifiedProviderID, scope: String) async -> Data? {
+        guard url.scheme != "kyro-artwork" else { return nil }
         if scope == providerID.rawValue, let native = await nativeArtworkSession(for: providerID),
            let serverURL = URL(string: native.serverURL),
            let client = try? SiloNativeCollectionsClient(serverURL: serverURL),
@@ -1283,13 +1299,22 @@ final class UnifiedLibraryRuntime {
     }
 
     private func refreshIfNeeded(providerID: UnifiedProviderID) async {
-        for kind in [UnifiedMediaKind.movie, .series] where !(await index.hasIndex(providerID: providerID, kind: kind)) {
+        var changed = false
+        for kind in [UnifiedMediaKind.movie, .series] {
             do {
-                if let result = try await index.refresh(providerID: providerID, kind: kind), result.importedRecords > 0 {
-                    catalogGeneration &+= 1
+                if let result = try await index.refresh(providerID: providerID, kind: kind), result.replacedSnapshot {
+                    changed = true
                 }
             }
-            catch { preparationError = "Some connected catalogs could not be indexed." }
+            catch {
+                guard !Task.isCancelled else { return }
+                preparationError = "Some connected catalogs could not be indexed."
+                let provider = providerID.rawValue.hasPrefix("silo-native:") ? "native-silo" :
+                    providerID.rawValue.hasPrefix("xtream:") ? "xtream" : "media-server"
+                let reason = error is DecodingError ? "decode-failed" : "request-or-import-failed"
+                ArtworkDiagnostics.record(.providers, "catalog-import provider=\(provider) medium=\(kind.rawValue) outcome=\(reason)")
+            }
         }
+        if changed { catalogGeneration &+= 1 }
     }
 }

@@ -44,7 +44,14 @@ struct UnifiedAvailability: Codable, Hashable, Sendable, Identifiable {
     var quality: UnifiedQuality?
     var compatibility: UnifiedCompatibility?
     var dataCost: UnifiedDataCost?
+    var artwork: UnifiedArtworkReferences? = nil
     var id: String { "\(providerID.rawValue):\(providerItemID)" }
+}
+
+struct UnifiedArtworkReferences: Codable, Hashable, Sendable {
+    var poster: URL?
+    var backdrop: URL?
+    var thumb: URL?
 }
 
 struct UnifiedQuality: Codable, Hashable, Sendable { var height: Int?; var bitrate: Int64? }
@@ -59,8 +66,7 @@ struct UnifiedLibraryItem: Codable, Hashable, Sendable, Identifiable {
     var externalIDs: UnifiedExternalIDs
     var episode: UnifiedEpisodeIdentity?
     var availability: [UnifiedAvailability]
-    /// Safe descriptive metadata. Artwork URLs are intentionally not persisted: providers may
-    /// return URLs containing account credentials. Cards resolve art from exact TMDB IDs instead.
+    /// Safe descriptive metadata. Provider artwork URLs are not persisted.
     var overview: String? = nil
     var genres: [String]? = nil
     var runtimeMinutes: Int? = nil

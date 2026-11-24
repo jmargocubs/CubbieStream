@@ -25,6 +25,7 @@ struct IPTVVODRecord: Codable, Hashable, Sendable {
     let plot: String?
     let genre: String?
     let tmdbID: Int?
+    let imdbID: String?
 }
 
 enum IPTVVODItemID {
@@ -61,7 +62,11 @@ enum IPTVVODRecordParser {
             ext: kind == .movie ? string(object["container_extension"]) : nil,
             plot: string(object["plot"]).map { String($0.prefix(400)) },
             genre: string(object["genre"]),
-            tmdbID: (int(object["tmdb_id"]) ?? int(object["tmdb"])).flatMap { $0 > 0 ? $0 : nil })
+            tmdbID: (int(object["tmdb_id"]) ?? int(object["tmdb"])).flatMap { $0 > 0 ? $0 : nil },
+            imdbID: (string(object["imdb_id"]) ?? string(object["imdb"])).flatMap { value in
+                let id = value.lowercased()
+                return id.range(of: "^tt[0-9]+$", options: .regularExpression) != nil ? id : nil
+            })
     }
 
     private static func yearPrefix(_ value: String) -> Int? {
@@ -313,7 +318,7 @@ enum IPTVVODMapper {
             title: record.name, subtitle: categoryName ?? "", kind: kind.mediaKind, imageURL: art, accent: "orange",
             overview: record.plot, year: record.year,
             genres: [record.genre, categoryName].compactMap { $0 }.prefix(1).map { $0 },
-            dateCreated: date, rating: record.rating, tmdbID: record.tmdbID)
+            dateCreated: date, rating: record.rating, tmdbID: record.tmdbID, imdbID: record.imdbID)
     }
 
     /// Parses an Xtream `get_series_info` reply into episode items ordered by season then episode.

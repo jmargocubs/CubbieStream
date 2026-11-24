@@ -5,7 +5,10 @@ private struct FixtureUnifiedSource: UnifiedLibraryProviderSource {
     let providerID: UnifiedProviderID
     let records: [UnifiedLibraryItem]
     var catalogScope: String? = nil
+    var catalogRevision = 0
+    var fails = false
     func page(kind: UnifiedMediaKind, offset: Int, limit: Int) async throws -> UnifiedLibraryPage {
+        if fails { throw URLError(.notConnectedToInternet) }
         let matching = records.filter { $0.kind == kind }
         let items = Array(matching.dropFirst(offset).prefix(limit))
         let next = offset + items.count < matching.count ? offset + items.count : nil
@@ -28,6 +31,20 @@ private struct FixtureUnifiedSource: UnifiedLibraryProviderSource {
         let iptvPage = try await emptyIndex.query(UnifiedLibraryQuery(kind: .movie, limit: 10))
         try expect(iptvPage.items.count == 1 && iptvPage.items[0].availability[0].providerID == onlyIPTV,
                    "IPTV-only browsing must not depend on Silo registration")
+        await emptyIndex.register(FixtureUnifiedSource(providerID: onlyIPTV, records: [], catalogRevision: 1, fails: true))
+        do {
+            _ = try await emptyIndex.refresh(providerID: onlyIPTV, kind: .movie)
+            preconditionFailure("failed migration should report the request error")
+        } catch is URLError {}
+        let retained = try await emptyIndex.query(UnifiedLibraryQuery(kind: .movie, limit: 10))
+        try expect(retained.items.count == 1, "failed migration must preserve old rows")
+        let corrected = item("IPTV Only", provider: onlyIPTV, key: "vod/movie/1", tmdb: "741", year: 2024)
+        await emptyIndex.register(FixtureUnifiedSource(providerID: onlyIPTV, records: [corrected], catalogRevision: 1))
+        let migrated = try await emptyIndex.refresh(providerID: onlyIPTV, kind: .movie)
+        let indexAfterMigration = try await emptyIndex.homeMetadataIndex()
+        let migrationReuse = try await emptyIndex.refresh(providerID: onlyIPTV, kind: .movie)
+        try expect(migrated?.replacedSnapshot == true && indexAfterMigration.uniqueIDCount == 1 && migrationReuse?.replacedSnapshot == false,
+                   "schema migration populates eligibility and only imports once")
         let one = UnifiedProviderID("silo-account-1")
         let two = UnifiedProviderID("iptv-account-1")
         let a = item("Café Noir", provider: one, key: "server/movie/42", tmdb: "42", year: 2020)

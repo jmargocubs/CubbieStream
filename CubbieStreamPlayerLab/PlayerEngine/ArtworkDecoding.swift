@@ -32,7 +32,11 @@ enum ArtworkDecoding {
         var waiters: Set<UUID>
         var cancelGeneration: UUID?
     }
-    private static var inFlight: [ArtworkRequestKey: DecodeWork] = [:]
+    private struct DecodeKey: Hashable {
+        let artwork: ArtworkRequestKey
+        let cacheOnly: Bool
+    }
+    private static var inFlight: [DecodeKey: DecodeWork] = [:]
     /// Keep shared decode work briefly after the last visible cell recycles so
     /// a neighboring card can join instead of restarting the same download.
     private static let recycleGraceNanoseconds: UInt64 = 350_000_000
@@ -83,7 +87,7 @@ enum ArtworkDecoding {
 
     // Build 111 PosterImageCache.cachedVariant: immediately paint the smallest
     // sufficient decode (or the best smaller one while the new decode runs).
-    static func cachedVariant(for key: ArtworkRequestKey) -> (image: UIImage, sufficient: Bool)? {
+    static func cachedVariant(for key: ArtworkRequestKey) -> (image: UIImage, sufficient: Bool, key: ArtworkRequestKey)? {
         installMemoryWarningHandler()
         return cache.variant(for: key)
     }
@@ -104,7 +108,7 @@ enum ArtworkDecoding {
     }
 
     static func isDecoding(_ key: ArtworkRequestKey) -> Bool {
-        inFlight[key] != nil
+        inFlight[DecodeKey(artwork: key, cacheOnly: false)] != nil || inFlight[DecodeKey(artwork: key, cacheOnly: true)] != nil
     }
 #endif
 
@@ -160,15 +164,16 @@ enum ArtworkDecoding {
             return cached
         }
         let waiterID = UUID()
+        let decodeKey = DecodeKey(artwork: key, cacheOnly: ArtworkRequestKey.cachedSiloAsset(key.url) != nil)
         let work: DecodeWork
-        if var existing = inFlight[key] {
+        if var existing = inFlight[decodeKey] {
 #if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.record("decode-joined asset=\(ArtworkDiagnostics.asset(key.url)) width=\(key.pixelWidth)")
 #endif
             if lane.isVisible { existing.lane.promoteToVisible() }
             existing.waiters.insert(waiterID)
             existing.cancelGeneration = nil
-            inFlight[key] = existing
+            inFlight[decodeKey] = existing
             work = existing
         } else {
             let sharedLane = lane
@@ -179,7 +184,7 @@ enum ArtworkDecoding {
             // gate, not this priority, caps how many run at once.
             let task = Task(priority: lane.isVisible ? .userInitiated : .utility) { @MainActor in
                 defer {
-                    if inFlight[key]?.id == id { inFlight[key] = nil }
+                    if inFlight[decodeKey]?.id == id { inFlight[decodeKey] = nil }
                 }
                 guard let data = await ArtworkSourceStore.shared.data(for: key, lane: sharedLane, fetch: fetch),
                       await decodeGate.acquire(lane: sharedLane) else {
@@ -200,6 +205,7 @@ enum ArtworkDecoding {
                     await ArtworkSourceStore.shared.discard(data, for: key)
                     return nil
                 }
+                if let existing = cache.image(for: key) { return existing }
                 let cost = decoded.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
                 let storedCost = max(1, cost)
                 let evicted = cache.store(decoded, for: key, cost: storedCost)
@@ -214,18 +220,18 @@ enum ArtworkDecoding {
                 return decoded
             }
             work = DecodeWork(id: id, task: task, lane: sharedLane, waiters: [waiterID], cancelGeneration: nil)
-            inFlight[key] = work
+            inFlight[decodeKey] = work
         }
         return await withTaskCancellationHandler {
             let image = await work.task.value
-            releaseWaiter(for: key, workID: work.id, waiterID: waiterID)
+            releaseWaiter(for: decodeKey, workID: work.id, waiterID: waiterID)
             return Task.isCancelled ? nil : image
         } onCancel: {
-            Task { @MainActor in releaseWaiter(for: key, workID: work.id, waiterID: waiterID) }
+            Task { @MainActor in releaseWaiter(for: decodeKey, workID: work.id, waiterID: waiterID) }
         }
     }
 
-    private static func releaseWaiter(for key: ArtworkRequestKey, workID: UUID, waiterID: UUID) {
+    private static func releaseWaiter(for key: DecodeKey, workID: UUID, waiterID: UUID) {
         guard var work = inFlight[key], work.id == workID,
               work.waiters.remove(waiterID) != nil else { return }
         if work.waiters.isEmpty {
@@ -282,12 +288,12 @@ private final class DecodedArtworkCache {
 
     func contains(_ key: ArtworkRequestKey) -> Bool { images[key] != nil }
 
-    func variant(for key: ArtworkRequestKey) -> (UIImage, Bool)? {
+    func variant(for key: ArtworkRequestKey) -> (UIImage, Bool, ArtworkRequestKey)? {
         guard let variants = sizes[key.sourceID],
               let best = variants.filter({ $0.pixelWidth >= key.pixelWidth }).min(by: { $0.pixelWidth < $1.pixelWidth })
                     ?? variants.max(by: { $0.pixelWidth < $1.pixelWidth }),
               let image = image(for: best) else { return nil }
-        return (image, best.pixelWidth >= key.pixelWidth)
+        return (image, best.pixelWidth >= key.pixelWidth, best)
     }
 
     func image(for key: ArtworkRequestKey) -> UIImage? {

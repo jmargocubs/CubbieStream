@@ -50,20 +50,20 @@ struct TMDBTrendingClient {
         try await weeklyTrendingPage(kind, page: 1, limit: limit)
     }
 
-    func weeklyTrending(_ kind: TrendingKind, limit: Int, pageCount: Int) async throws -> [TrendingTitle] {
+    func weeklyTrending(_ kind: TrendingKind, limit: Int, pageCount: Int, requiresPoster: Bool = true) async throws -> [TrendingTitle] {
         var result: [TrendingTitle] = []
         var ids = Set<Int>()
         for page in 1...max(1, min(pageCount, 5)) {
             let remaining = limit - result.count
             if remaining <= 0 { break }
-            let titles = try await weeklyTrendingPage(kind, page: page, limit: remaining)
+            let titles = try await weeklyTrendingPage(kind, page: page, limit: remaining, requiresPoster: requiresPoster)
             result += titles.filter { ids.insert($0.tmdbID).inserted }
             if titles.isEmpty { break }
         }
         return result
     }
 
-    private func weeklyTrendingPage(_ kind: TrendingKind, page: Int, limit: Int) async throws -> [TrendingTitle] {
+    private func weeklyTrendingPage(_ kind: TrendingKind, page: Int, limit: Int, requiresPoster: Bool = true) async throws -> [TrendingTitle] {
         guard let token else { throw TMDBError.notConfigured }
         var components = URLComponents()
         components.scheme = "https"
@@ -93,7 +93,7 @@ struct TMDBTrendingClient {
         default: throw TMDBError.badResponse
         }
         do {
-            let titles = try Self.parse(data, kind: kind, limit: limit)
+            let titles = try Self.parse(data, kind: kind, limit: limit, requiresPoster: requiresPoster)
             ArtworkDiagnostics.recordHomeRequest("tmdb \(operation) decoded=\(titles.count)")
             return titles
         } catch {
@@ -244,6 +244,26 @@ struct TMDBTrendingClient {
         }
     }
 
+    /// A bounded regional candidate feed, not proof of per-title subscription availability.
+    func homeStreamingCandidates(_ kind: TrendingKind, region: String) async throws -> [TrendingTitle] {
+        var results: [TrendingTitle] = []
+        var seen = Set<Int>()
+        for page in 1...3 {
+            let data = try await authorizedData(path: "/3/discover/\(kind.rawValue)", query: [
+                URLQueryItem(name: "watch_region", value: region),
+                URLQueryItem(name: "with_watch_providers", value: HomeStreamingService.order.map(String.init).joined(separator: "|")),
+                URLQueryItem(name: "with_watch_monetization_types", value: "flatrate"),
+                URLQueryItem(name: "sort_by", value: "popularity.desc"),
+                URLQueryItem(name: "include_adult", value: "false"),
+                URLQueryItem(name: "page", value: String(page))
+            ], homeOperation: "regional-discover-\(kind.rawValue) page=\(page)")
+            let titles = try Self.parse(data, kind: kind, limit: 20, requiresPoster: false)
+            results += titles.filter { seen.insert($0.tmdbID).inserted }
+            if titles.isEmpty { break }
+        }
+        return results
+    }
+
     private func homeTransport(_ request: URLRequest, operation: String) async throws -> (Data, URLResponse) {
         guard ArtworkDiagnostics.isEnabled else { return try await transport(request) }
         let start = ProcessInfo.processInfo.systemUptime
@@ -354,7 +374,7 @@ struct TMDBTrendingClient {
     }
     /// Entries without an ID, a title, or a poster are dropped (a numbered poster row needs a
     /// poster), duplicates keep their first position, and the list is cut to `limit`.
-    static func parse(_ data: Data, kind: TrendingKind, limit: Int) throws -> [TrendingTitle] {
+    static func parse(_ data: Data, kind: TrendingKind, limit: Int, requiresPoster: Bool = true) throws -> [TrendingTitle] {
         guard let page = try? JSONDecoder().decode(Page.self, from: data) else { throw TMDBError.badResponse }
         var seen = Set<Int>()
         var titles: [TrendingTitle] = []
@@ -362,13 +382,13 @@ struct TMDBTrendingClient {
             guard titles.count < limit, let id = entry.id, id > 0,
                   let name = (kind == .movie ? entry.title : entry.name)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !name.isEmpty,
-                  let poster = entry.poster_path, poster.hasPrefix("/"),
+                  (!requiresPoster || entry.poster_path?.hasPrefix("/") == true),
                   seen.insert(id).inserted else { continue }
             let date = kind == .movie ? entry.release_date : entry.first_air_date
             titles.append(TrendingTitle(
                 kind: kind, tmdbID: id, title: name, year: date.flatMap { Int($0.prefix(4)) },
                 overview: entry.overview?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
-                posterPath: poster,
+                posterPath: entry.poster_path.flatMap { $0.hasPrefix("/") ? $0 : nil },
                 backdropPath: entry.backdrop_path.flatMap { $0.hasPrefix("/") ? $0 : nil },
                 genreIDs: entry.genre_ids))
         }

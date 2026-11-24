@@ -1,6 +1,6 @@
 import Foundation
 
-enum TrendingKind: String, Codable, Hashable {
+enum TrendingKind: String, Codable, Hashable, Sendable {
     case movie
     case tv
 
@@ -40,7 +40,7 @@ enum VerifiedTMDBIdentity {
 /// item ID and is not a `MediaItem`, so it can never be handed to the library artwork or
 /// playback paths by accident. Equality and hashing use identity (`kind` and `tmdbID`) alone,
 /// so a refresh that changes the overview or artwork does not make an open selection unequal.
-struct TrendingTitle: Identifiable, Hashable, Codable {
+struct TrendingTitle: Identifiable, Hashable, Codable, Sendable {
     let kind: TrendingKind
     let tmdbID: Int
     let title: String

@@ -31,16 +31,27 @@ struct SiloNativeCollectionsClientTests {
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems ?? []
             let cursor = query.first { $0.name == "cursor" }?.value
             if cursor == nil {
-                return (200, #"{"items":[{"content_id":"m1","title":"Movie One","type":"movie"}],"page":{"has_more":true,"next_cursor":"opaque+/="}}"#)
+                return (200, #"{"items":[{"content_id":"m1","title":"Movie One","type":"movie","tmdb_id":"42","imdb_id":"tt0042","tvdb_id":88,"poster_url":"https://fixture.invalid/art/poster/w480.rev.jpg?sig=secret"}],"page":{"has_more":true,"next_cursor":"opaque+/="}}"#)
             }
             precondition(cursor == "opaque+/=")
-            return (200, #"{"items":[{"content_id":"m2","title":"Movie Two","type":"movie"}],"page":{"has_more":false}}"#)
+            return (200, #"{"items":[{"content_id":"m2","title":"Movie Two","type":"movie","tmdb_id":49},{"content_id":"m3","title":"Movie Three","type":"movie","tmdb_id":{"bad":1}}],"page":{"has_more":false}}"#)
         }
         let firstCatalog = try await client.catalogPage(type: "movie", cursor: nil, bearer: "bearer", identity: identity)
         let secondCatalog = try await client.catalogPage(type: "movie", cursor: firstCatalog.nextCursor,
                                                          bearer: "bearer", identity: identity)
         precondition(firstCatalog.items.map(\.contentID) == ["m1"] &&
-                     secondCatalog.items.map(\.contentID) == ["m2"] && secondCatalog.nextCursor == nil)
+                     secondCatalog.items.map(\.contentID) == ["m2", "m3"] && secondCatalog.nextCursor == nil)
+        let media = firstCatalog.items[0].mediaItem(kind: .movie)
+        let unified = UnifiedProviderMapping.item(media, providerID: UnifiedProviderID("silo-native:fixture"))!
+        precondition(unified.externalIDs.tmdb == "42" && unified.externalIDs.imdb == "tt0042" && unified.externalIDs.tvdb == "88")
+        precondition(secondCatalog.items.map { $0.mediaItem(kind: .movie).tmdbID } == [49, nil])
+        let locator = unified.availability[0].artwork!.poster!
+        let original = ArtworkRequestKey(scope: "silo-native:fixture", url: media.imageURL!, pixelWidth: 480)
+        let restored = ArtworkRequestKey(scope: "silo-native:fixture", url: locator, pixelWidth: 480)
+        precondition(original == restored && original.sourceID == restored.sourceID)
+        let persisted = try JSONEncoder().encode(unified)
+        precondition(!String(decoding: persisted, as: UTF8.self).contains("secret"))
+        precondition(ArtworkRequestKey(scope: "silo-native:other", url: locator, pixelWidth: 480).sourceID != restored.sourceID)
         FixtureProtocol.handler = { request in
             precondition(request.value(forHTTPHeaderField: "X-Profile-Id") == "child")
             if request.url!.path.hasSuffix("/seasons") {

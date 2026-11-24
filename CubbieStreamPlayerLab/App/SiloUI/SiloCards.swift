@@ -62,6 +62,7 @@ struct SiloHomePosterCard: View {
     var width: CGFloat = HomeFeedMetrics.posterWidth
     var showsProgress = false
     let onTap: () -> Void
+    @Environment(\.displayScale) private var displayScale
 
     private var height: CGFloat { (width * HomeFeedMetrics.posterAspect).rounded() }
 
@@ -90,7 +91,7 @@ struct SiloHomePosterCard: View {
     }
 
     private var artwork: some View {
-        SiloItemArtwork(item: item, loader: loader, style: .poster, targetPixelWidth: width * 3)
+        SiloItemArtwork(item: item, loader: loader, style: .poster, targetPixelWidth: width * displayScale)
             .frame(width: width, height: height)
             .clipShape(RoundedRectangle(cornerRadius: HomeFeedMetrics.posterRadius, style: .continuous))
             // A hairline lifts the poster off the pure-black background.
@@ -113,6 +114,7 @@ struct SiloHomeStillCard: View {
     let item: MediaItem
     let loader: SiloArtworkLoader
     var width: CGFloat = HomeFeedMetrics.stillWidth
+    @Environment(\.displayScale) private var displayScale
     /// Reserve the resume caption line so every card in a resume row keeps one height.
     var reservesResumeLine = true
     var seriesFallback: [URL] = []
@@ -143,7 +145,7 @@ struct SiloHomeStillCard: View {
 
     private var artwork: some View {
         ZStack(alignment: .bottom) {
-            SiloItemArtwork(item: item, loader: loader, style: .still, targetPixelWidth: width * 3,
+            SiloItemArtwork(item: item, loader: loader, style: .still, targetPixelWidth: width * displayScale,
                             seriesFallback: seriesFallback)
                 .frame(width: width, height: height)
                 .clipped()
@@ -216,9 +218,13 @@ struct SiloFeedRow: View {
     var onLoadMore: (() -> Void)? = nil
     var onAppearItem: ((Int) -> Void)? = nil
     var itemTaskID: ((MediaItem) -> String?)? = nil
-    var onItemTask: ((MediaItem) async -> Void)? = nil
+    var resolveItemArtwork: ((MediaItem) async -> MediaItem?)? = nil
     let onSelect: (MediaItem) -> Void
     var onPlay: ((MediaItem) -> Void)? = nil
+    @Environment(\.displayScale) private var displayScale
+
+    private var style: SiloArtworkStyle { usesStills ? .still : .poster }
+    private var pixelWidth: CGFloat { displayScale * (usesStills ? HomeFeedMetrics.stillWidth : HomeFeedMetrics.posterWidth) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: HomeFeedMetrics.headerGap) {
@@ -227,18 +233,18 @@ struct SiloFeedRow: View {
                 LazyHStack(alignment: .top, spacing: HomeFeedMetrics.cardSpacing) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                         let itemLoader = loaderForItem?(item) ?? loader
-                        Group {
+                        SiloFeedArtworkCell(item: item, loader: itemLoader, style: style, width: pixelWidth,
+                                            identity: itemTaskID?(item), resolve: resolveItemArtwork) { shown in
                             if usesStills {
-                                SiloHomeStillCard(item: item, loader: itemLoader, onTap: { onSelect(item) },
+                                SiloHomeStillCard(item: shown, loader: itemLoader, onTap: { onSelect(item) },
                                                   onPlay: onPlay.map { play in { play(item) } })
                             } else {
-                                SiloHomePosterCard(item: item, loader: itemLoader, showsProgress: showsProgress) {
+                                SiloHomePosterCard(item: shown, loader: itemLoader, showsProgress: showsProgress) {
                                     onSelect(item)
                                 }
                             }
                         }
                         .onAppear { onAppearItem?(index) }
-                        .task(id: itemTaskID?(item)) { await onItemTask?(item) }
                         .task(id: lookaheadID(after: index)) {
                             // Build 111's small, cancellable lookahead warms the same
                             // decode the card will draw, without requesting item detail.
@@ -248,8 +254,7 @@ struct SiloFeedRow: View {
                             for neighbor in items[first..<end] {
                                 guard !Task.isCancelled else { return }
                                 let nextLoader = loaderForItem?(neighbor) ?? loader
-                                await nextLoader.warm(neighbor, style: usesStills ? .still : .poster,
-                                    width: 3 * (usesStills ? HomeFeedMetrics.stillWidth : HomeFeedMetrics.posterWidth))
+                                await nextLoader.warm(neighbor, style: style, width: pixelWidth)
                             }
                         }
                     }
@@ -271,10 +276,47 @@ struct SiloFeedRow: View {
         let first = min(index + 2, items.count)
         let end = min(first + 3, items.count)
         let style: SiloArtworkStyle = usesStills ? .still : .poster
-        let width = 3 * (usesStills ? HomeFeedMetrics.stillWidth : HomeFeedMetrics.posterWidth)
         return items[first..<end].compactMap { item in
             guard let url = SiloArtworkPlan.candidates(for: item, style: style).first else { return nil }
-            return (loaderForItem?(item) ?? loader).scoped(to: item).key(at: url, width: width)
+            return (loaderForItem?(item) ?? loader).scoped(to: item).key(at: url, width: pixelWidth)
+        }
+    }
+}
+
+/// Keep detail fallback local to one cell; artwork arrivals never invalidate the whole feed.
+private struct SiloFeedArtworkCell<Content: View>: View {
+    let item: MediaItem
+    let loader: SiloArtworkLoader
+    let style: SiloArtworkStyle
+    let width: CGFloat
+    let identity: String?
+    let resolve: ((MediaItem) async -> MediaItem?)?
+    @ViewBuilder let content: (MediaItem) -> Content
+    @State private var resolved: MediaItem?
+    @State private var resolvedIdentity: String?
+
+    private struct Request: Hashable {
+        let identity: String?
+        let urls: [URL]
+    }
+
+    var body: some View {
+        let urls = SiloArtworkPlan.candidates(for: item, style: style)
+        let direct = urls.contains { $0.scheme != "kyro-artwork" }
+        let shown = !direct && resolvedIdentity == identity ? resolved ?? item : item
+        content(shown).task(id: Request(identity: identity, urls: urls)) {
+            guard let identity, let resolve, !direct, resolvedIdentity != identity else { return }
+            let scoped = loader.scoped(to: item)
+            for url in urls {
+                guard let key = scoped.key(at: url, width: width) else { continue }
+                if ArtworkDecoding.cachedVariant(for: key) != nil { return }
+                if await scoped.image(for: key) != nil { return }
+                guard !Task.isCancelled else { return }
+            }
+            guard !Task.isCancelled, let result = await resolve(item), !Task.isCancelled,
+                  !SiloArtworkPlan.candidates(for: result, style: style).isEmpty else { return }
+            resolved = result
+            resolvedIdentity = identity
         }
     }
 }

@@ -80,6 +80,20 @@ struct ArtworkPipelineTests {
         let decodedHitMS = (ProcessInfo.processInfo.systemUptime - warmStart) * 10
         let isolated = await store.data(for: key(42, account: "other-\(scope)"), lane: lane, fetch: fetch)
         precondition(isolated == bytes && calls == 3)
+        let liveSigned = URL(string: "https://fixture.invalid/art/poster/w480.rev1.jpg?sig=short-lived")!
+        let nativeScope = "silo-native:\(scope)"
+        let signedKey = ArtworkRequestKey(scope: nativeScope, url: liveSigned, pixelWidth: 480)
+        let reference = ArtworkRequestKey.siloCacheLocator(liveSigned)!
+        let cacheOnly = ArtworkRequestKey(scope: nativeScope, url: reference, pixelWidth: 480)
+        let coldReference = await store.data(for: cacheOnly, lane: lane) { _ in preconditionFailure("cache locator is not networkable") }
+        precondition(coldReference == nil)
+        let filled = await store.data(for: signedKey, lane: lane) { _ in bytes }
+        await store.flushPersistentWrites()
+        let referenceReader = ArtworkSourceStore(disk: ArtworkDiskCache(directory: root, limit: bytes.count * 2))
+        let readReference = await referenceReader.data(for: cacheOnly, lane: lane) { _ in preconditionFailure("cache locator is not networkable") }
+        let wrongProfile = ArtworkRequestKey(scope: "silo-native:other", url: reference, pixelWidth: 480)
+        let leaked = await referenceReader.data(for: wrongProfile, lane: lane) { _ in preconditionFailure("cache locator is not networkable") }
+        precondition(filled == bytes && readReference == bytes && leaked == nil)
         // Saturated IPTV work must not hold the authenticated provider's lane.
         let laneDirectory = root.deletingLastPathComponent().appendingPathComponent("ArtworkLanes-\(UUID())")
         defer { try? FileManager.default.removeItem(at: laneDirectory) }

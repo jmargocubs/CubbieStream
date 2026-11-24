@@ -62,6 +62,8 @@ struct SiloNativeMember: Equatable, Sendable {
     var runtimeMinutes: Int? = nil
     var favorite: Bool? = nil
     var tmdbID: Int? = nil
+    var imdbID: String? = nil
+    var tvdbID: Int? = nil
 
     var videoType: String {
         switch type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
@@ -619,7 +621,8 @@ struct SiloNativeCollectionsClient: Sendable {
             seriesName: row.seriesTitle, season: row.seasonNumber, episode: row.episodeNumber,
             seconds: row.userData?.positionSeconds ?? row.userState?.positionSeconds ?? row.positionSeconds,
             played: row.userData?.played ?? row.userState?.played, runtimeMinutes: row.runtime,
-            favorite: row.userData?.isFavorite ?? row.userState?.isFavorite, tmdbID: row.tmdbId)
+            favorite: row.userData?.isFavorite ?? row.userState?.isFavorite,
+            tmdbID: row.tmdbId?.value, imdbID: row.imdbId?.value, tvdbID: row.tvdbId?.value)
     }
 
     private func decode<Value: Decodable>(_ type: Value.Type, _ data: Data) throws -> Value {
@@ -716,7 +719,23 @@ struct SiloNativeCollectionsClient: Sendable {
         let seriesId: String?; let seriesTitle: String?
         let seasonNumber: Int?; let episodeNumber: Int?; let runtime: Int?
         let positionSeconds: Double?; let userData: UserDataRow?; let userState: UserDataRow?
-        let tmdbId: Int?
+        let tmdbId: ExternalNumber?; let imdbId: ExternalIMDb?; let tvdbId: ExternalNumber?
+    }
+    private struct ExternalIMDb: Decodable {
+        let value: String?
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            value = (try? container.decode(String.self))?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+    }
+    private struct ExternalNumber: Decodable {
+        let value: Int?
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            let number = (try? container.decode(Int.self)) ??
+                (try? container.decode(String.self)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            value = number.flatMap { $0 > 0 ? $0 : nil }
+        }
     }
     private struct HomeDocument: Decodable {
         let sections: [Section]

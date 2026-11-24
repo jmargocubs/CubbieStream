@@ -26,14 +26,22 @@ enum UnifiedProviderMapping {
                                      episodeNumber: item.episodeNumber)
             : nil
         if kind == .episode && episode == nil { return nil }
-        let externalIDs = UnifiedExternalIDs(tmdb: item.tmdbID.map(String.init),
-                                             tvdb: item.tvdbID.map(String.init), imdb: item.imdbID)
+        let imdb = item.imdbID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let externalIDs = UnifiedExternalIDs(tmdb: item.tmdbID.flatMap { $0 > 0 ? String($0) : nil },
+                                             tvdb: item.tvdbID.flatMap { $0 > 0 ? String($0) : nil },
+                                             imdb: imdb.flatMap { $0.isEmpty ? nil : $0 })
         let progress = UnifiedPlaybackProgress(positionSeconds: item.resumePositionTicks > 0
                                                ? Double(item.resumePositionTicks) / 10_000_000 : nil,
                                                isPlayed: item.isPlayed)
-        let availability = UnifiedAvailability(providerID: providerID, providerItemID: item.id,
+        var availability = UnifiedAvailability(providerID: providerID, providerItemID: item.id,
                                                isPlayable: kind != .series, progress: progress,
                                                quality: nil, compatibility: nil, dataCost: nil)
+        if providerID.rawValue.hasPrefix("silo-native:") {
+            let art = UnifiedArtworkReferences(poster: ArtworkRequestKey.siloCacheLocator(item.imageURL),
+                backdrop: ArtworkRequestKey.siloCacheLocator(item.backdropURL),
+                thumb: ArtworkRequestKey.siloCacheLocator(item.thumbURL))
+            if art.poster != nil || art.backdrop != nil || art.thumb != nil { availability.artwork = art }
+        }
         let stable = UnifiedLibraryIdentity.stableID(kind: kind, externalIDs: externalIDs,
                                                       title: item.title, year: item.year,
                                                       episode: episode,

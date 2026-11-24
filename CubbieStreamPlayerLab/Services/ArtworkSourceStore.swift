@@ -60,6 +60,13 @@ final class ArtworkSourceStore {
 #endif
             return cached
         }
+        // Persisted Home references are disk-only. They never occupy a provider's
+        // network lane or publish a failed network transfer for a real URL to join.
+        if ArtworkRequestKey.cachedSiloAsset(url) != nil, artworkTasks[source] == nil {
+            guard let cached = await disk.data(for: source), !Task.isCancelled else { return nil }
+            artworkCache.store(cached, for: source)
+            return cached
+        }
         let waiterID = UUID()
         let download: ArtworkDownload
         if var existing = artworkTasks[source] {

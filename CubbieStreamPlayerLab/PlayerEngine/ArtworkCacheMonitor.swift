@@ -116,7 +116,7 @@ enum ArtworkCacheMonitor {
 
     private static func retentionKey(_ key: ArtworkRequestKey) -> ArtworkRetentionKey {
         ArtworkRetentionKey(scopeToken: ArtworkDiagnostics.token(key.scope),
-                            asset: ArtworkDiagnostics.asset(key.url),
+                            asset: String(key.sourceID.prefix(12)),
                             width: key.pixelWidth)
     }
 

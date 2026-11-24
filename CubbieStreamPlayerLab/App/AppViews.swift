@@ -229,7 +229,6 @@ struct HomeView: View {
     @State private var refreshFailed = false
     @State private var metadataFailed = false
     @State private var metadataLoading = false
-    @State private var artwork: [String: MediaItem] = [:]
     @State private var selectedUnified: UnifiedLibraryItem?
     @State private var selectedService: HomeStreamingService?
     @State private var customizesHome = false
@@ -244,7 +243,27 @@ struct HomeView: View {
         let ready: Bool
         let generation: Int
         let revision: Int
+
+        var activity: ActivityScope { .init(snapshot: snapshot, providers: providers, ready: ready, revision: revision) }
     }
+
+    private struct ActivityScope: Hashable {
+        let snapshot: SnapshotKey
+        let providers: [UnifiedProviderID]
+        let ready: Bool
+        let revision: Int
+    }
+
+    private struct RecentBasis {
+        let activity: ActivityScope
+        let fresh: [UnifiedLibraryItem]
+        let ranked: [UnifiedLibraryItem]
+        let unavailable: [UniversalHomeRow: String]
+    }
+
+    @State private var recentBasis: RecentBasis?
+    @State private var completedRecent: Scope?
+    @State private var completedMetadata: MetadataScope?
 
     private struct SnapshotKey: Hashable {
         let profile: String
@@ -327,7 +346,8 @@ struct HomeView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: snapshotKey) { await restoreHome(snapshotKey) }
-        .task(id: HomeTaskKey(scope, restoredKey)) { await loadHome(scope) }
+        .task(id: HomeTaskKey(scope.activity, restoredKey)) { await loadHome(scope.activity) }
+        .task(id: HomeTaskKey(scope, recentBasis?.activity == scope.activity ? restoredKey : nil)) { await loadRecent(scope) }
         .task(id: HomeTaskKey(metadataKey, restoredKey)) { await loadMetadata(metadataKey) }
         .task(id: snapshotRevision) { await persistHome() }
         .task(id: liveKey) { await loadChannels() }
@@ -344,10 +364,7 @@ struct HomeView: View {
                 recordHome("first-media-home ms=\(startupMilliseconds) restored=\(restoredMedia)")
             }
         }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { revision &+= 1 } }
-        .onChange(of: model.selectedTab) { _, tab in if tab == .home { revision &+= 1 } }
-        .onChange(of: playback.session == nil) { _, idle in if idle { revision &+= 1 } }
-        .onChange(of: runtime.catalogGeneration) { _, _ in artwork = [:] }
+        .onChange(of: playback.session == nil) { wasIdle, idle in if !wasIdle && idle { revision &+= 1 } }
         .sheet(isPresented: $customizesHome) {
             NavigationStack {
                 UniversalHomeCustomization()
@@ -395,6 +412,7 @@ struct HomeView: View {
     }
 
     private func restoreHome(_ key: SnapshotKey) async {
+        guard restoredKey != key else { return }
         let start = ContinuousClock.now
         let value = await runtime.homeSnapshot(profile: key.profile, scope: key.scope)
         guard !Task.isCancelled, key == snapshotKey else { return }
@@ -404,6 +422,9 @@ struct HomeView: View {
         restoredMedia = rows.values.contains { !$0.isEmpty } || !streaming.isEmpty
         contentLoading = true
         contentFailed = false
+        recentBasis = nil
+        completedRecent = nil
+        completedMetadata = nil
         metadataLoading = false
         metadataFailed = false
         audits = audits.filter { $0.key == .favoriteLive || $0.key == .recentLive }
@@ -462,13 +483,13 @@ struct HomeView: View {
         }
     }
 
-    private func loadHome(_ key: Scope) async {
-        guard restoredKey == key.snapshot, key.ready else { return }
+    private func loadHome(_ key: ActivityScope) async {
+        guard restoredKey == key.snapshot, key.ready, recentBasis?.activity != key else { return }
         let coreRows = UniversalHomeSignals.activityRows + [.recentMovies, .recentShows]
         contentLoading = true
         loadingRows.formUnion(coreRows)
         async let activity = runtime.universalHomeSignals(onPartial: { partial in
-            guard !Task.isCancelled, scope == key else { return }
+            guard !Task.isCancelled, scope.activity == key else { return }
             // Independent native progression can take longer than the other activity reads.
             // Fill blank shelves without replacing scoped snapshot rows or saving partial data.
             for (row, items) in partial.rows() where row != .nextUp && !items.isEmpty && rows[row]?.isEmpty != false {
@@ -477,7 +498,7 @@ struct HomeView: View {
         })
         async let latest = runtime.universalHomeLatest()
         let (signals, newest) = await (activity, latest)
-        guard !Task.isCancelled, scope == key else { return }
+        guard !Task.isCancelled, scope.activity == key else { return }
         let missingServers = runtime.homeMissingServerCount(connections: model.signedInConnections)
 
         // Publish the first coherent set before decoding a large catalog. No provider/layout rows
@@ -493,24 +514,33 @@ struct HomeView: View {
         for (row, items) in initialRecent where !items.isEmpty && rows[row]?.isEmpty != false { rows[row] = items }
         loadingRows.subtract(UniversalHomeSignals.activityRows)
         contentLoading = false
+        contentFailed = signals.unavailable.values.contains { $0.hasSuffix("failed") }
+        recentBasis = RecentBasis(activity: key, fresh: fresh, ranked: providerRanked, unavailable: newest.unavailable)
         snapshotRevision &+= 1
+    }
+
+    private func loadRecent(_ key: Scope) async {
+        guard restoredKey == key.snapshot, completedRecent != key,
+              let basis = recentBasis, basis.activity == key.activity else { return }
+        let missingServers = runtime.homeMissingServerCount(connections: model.signedInConnections)
         do {
             let catalog = try await runtime.universalHomeCatalog()
             guard !Task.isCancelled, scope == key else { return }
-            let all = fresh + catalog
-            let recent = await Task.detached(priority: .utility) {
-                UniversalHomeSignals.recentRows(all, providerRanked: providerRanked)
+            let all = basis.fresh + catalog
+            let (recent, movieCount) = await Task.detached(priority: .utility) {
+                (UniversalHomeSignals.recentRows(all, providerRanked: basis.ranked),
+                 all.reduce(into: 0) { if $1.kind == .movie { $0 += 1 } })
             }.value
             guard !Task.isCancelled, scope == key else { return }
             for (row, items) in recent {
-                let candidates = all.filter { $0.kind == (row == .recentMovies ? .movie : .series) }
-                let failure = newest.unavailable[row] ?? (missingServers > 0 ? "provider-session-unavailable" : nil) ??
+                let count = row == .recentMovies ? movieCount : all.count - movieCount
+                let failure = basis.unavailable[row] ?? (missingServers > 0 ? "provider-session-unavailable" : nil) ??
                     (runtime.preparationError != nil ? "catalog-import-failed" :
-                        (!candidates.isEmpty && items.isEmpty ? "added-date-unavailable" : "none"))
+                        (count > 0 && items.isEmpty ? "added-date-unavailable" : "none"))
                 if !items.isEmpty || (!runtime.isPreparing && failure == "none") { rows[row] = items }
-                audits[row] = .init(candidates: candidates.count, matched: items.count, failure: failure)
+                audits[row] = .init(candidates: count, matched: items.count, failure: failure)
             }
-            contentFailed = signals.unavailable.values.contains { $0.hasSuffix("failed") }
+            completedRecent = key
         } catch {
             guard !Task.isCancelled, scope == key else { return }
             contentFailed = true
@@ -524,7 +554,7 @@ struct HomeView: View {
 
     private func loadMetadata(_ key: MetadataScope) async {
         let metadataRows: [UniversalHomeRow] = [.streamingServices, .trendingMovies, .trendingShows]
-        guard restoredKey == key.content.snapshot, key.content.ready else { return }
+        guard restoredKey == key.content.snapshot, key.content.ready, completedMetadata != key else { return }
         loadingRows.subtract(metadataRows)
         metadataLoading = false
         metadataFailed = false
@@ -546,27 +576,32 @@ struct HomeView: View {
             if !Task.isCancelled, metadataKey == key {
                 loadingRows.subtract(metadataRows)
                 metadataLoading = false
+                if !metadataFailed { completedMetadata = key }
                 snapshotRevision &+= 1
             }
         }
         do {
-            let items = try await runtime.universalHomeCatalog()
+            let catalog = try await runtime.homeMetadataIndex()
             guard !Task.isCancelled, metadataKey == key else { return }
-            let identified = items.filter { $0.externalIDs.tmdb.flatMap(Int.init).map { $0 > 0 } == true &&
-                ($0.kind == .series || $0.availability.contains(where: \.isPlayable)) }
-            let byID = Dictionary(grouping: identified, by: Self.metadataID)
-            recordHome("metadata-catalog total=\(items.count) eligible=\(identified.count) uniqueIDs=\(byID.count) movies=\(identified.filter { $0.kind == .movie }.count) series=\(identified.filter { $0.kind == .series }.count)")
+            recordHome("metadata-catalog total=\(catalog.count) eligible=\(catalog.eligibleCount) uniqueIDs=\(catalog.uniqueIDCount)")
+            for (source, counts) in catalog.countsBySource.sorted(by: { $0.key < $1.key }) {
+                recordHome("metadata-source provider=\(source) total=\(counts.total) tmdb=\(counts.tmdb) imdb=\(counts.imdb)")
+            }
+            var matchedTrending: [UnifiedLibraryItem] = []
+            var trendingCandidates: [TrendingTitle] = []
             for (row, kind) in [(UniversalHomeRow.trendingMovies, TrendingKind.movie), (.trendingShows, .tv)]
                 where key.enabled.contains(row) {
                 do {
-                    let titles = try await client.weeklyTrending(kind, limit: 100, pageCount: 5)
+                    let titles = try await model.homeAvailability.candidates(client: client, kind: kind)
                     guard !Task.isCancelled, metadataKey == key else { return }
-                    let ranked = titles.flatMap { byID["\(kind.rawValue):\($0.tmdbID)"] ?? [] }
-                    if !identified.isEmpty || !runtime.isPreparing {
+                    let ranked = catalog.matches(titles)
+                    matchedTrending += ranked
+                    trendingCandidates += titles
+                    if !ranked.isEmpty || (!runtime.isPreparing && catalog.count > 0) {
                         rows[row] = UniversalHomeSignals.shelf(ranked)
                     }
                     audits[row] = .init(candidates: titles.count, matched: Set(ranked.map(Self.metadataID)).count,
-                        failure: identified.contains { $0.kind == (kind == .movie ? .movie : .series) } ? "none" : "no-eligible-tmdb-ids")
+                        failure: "none")
                 } catch {
                     guard !Task.isCancelled, metadataKey == key else { return }
                     metadataFailed = true
@@ -576,13 +611,22 @@ struct HomeView: View {
             }
             snapshotRevision &+= 1
             if key.enabled.contains(.streamingServices) {
-                guard let region = key.region else {
+                guard let region = key.region?.uppercased(), region.utf8.count == 2,
+                      region.utf8.allSatisfy({ (65...90).contains($0) }) else {
                     audits[.streamingServices] = .init(failure: "region-unavailable")
                     metadataFailed = true
                     return
                 }
-                let prioritized = identified.sorted { ($0.dateAdded ?? "", $0.id) > ($1.dateAdded ?? "", $1.id) }
-                await loadStreaming(prioritized, region: region, client: client, key: key)
+                var regional: [TrendingTitle] = []
+                var regionalError: Error?
+                for kind in [TrendingKind.movie, .tv] {
+                    do { regional += try await model.homeAvailability.candidates(client: client, kind: kind, region: region) }
+                    catch { regionalError = error }
+                    guard !Task.isCancelled, metadataKey == key else { return }
+                }
+                if regionalError != nil { metadataFailed = true }
+                let prioritized = catalog.matches(regional, corroborating: trendingCandidates) + matchedTrending + catalog.recentVerified
+                await loadStreaming(prioritized, region: region, client: client, key: key, regionalError: regionalError)
             }
         } catch {
             guard !Task.isCancelled, metadataKey == key else { return }
@@ -606,14 +650,14 @@ struct HomeView: View {
     }
 
     private func loadStreaming(_ items: [UnifiedLibraryItem], region: String,
-                               client: TMDBTrendingClient, key: MetadataScope) async {
+                               client: TMDBTrendingClient, key: MetadataScope, regionalError: Error?) async {
         let grouped = Dictionary(grouping: items, by: Self.metadataID)
-        var seen = Set<String>()
-        let ordered = items.filter { seen.insert(Self.metadataID($0)).inserted }
+        let ordered = HomeMetadataIndex.streamingVerificationOrder(items)
         var libraries: [Int: HomeServiceLibrary] = [:]
         var audit = HomeRowAudit(candidates: ordered.count, matched: 0,
-                                 failure: ordered.isEmpty ? "no-eligible-tmdb-ids" : "none")
+                                 failure: regionalError.map(Self.metadataFailure) ?? "none")
         defer {
+            model.homeAvailability.persistServiceResults()
             if !Task.isCancelled, metadataKey == key {
                 if audit.failure == "none" && (!ordered.isEmpty || !runtime.isPreparing) { streaming = libraries }
                 audits[.streamingServices] = audit
@@ -628,9 +672,10 @@ struct HomeView: View {
                 if !matches.isEmpty { audit.matched += 1 }
                 let copies = grouped[Self.metadataID(item)] ?? []
                 for service in matches {
-                    if libraries[service.id, default: HomeServiceLibrary(service: service)].items.count < 120 {
-                        libraries[service.id, default: HomeServiceLibrary(service: service)].items.append(contentsOf: copies)
-                    }
+                    var bucket = libraries[service.id, default: HomeServiceLibrary(service: service)]
+                    var ids = Set(bucket.items.map(\.id))
+                    bucket.items += copies.filter { ids.insert($0.id).inserted }.prefix(max(0, 120 - bucket.items.count))
+                    libraries[service.id] = bucket
                 }
                 if offset % 24 == 23 || (streaming.isEmpty && !libraries.isEmpty) {
                     // Keep already restored buckets until the refresh is authoritative.
@@ -672,13 +717,13 @@ struct HomeView: View {
 
     private func cards(_ items: [UnifiedLibraryItem]) -> [MediaItem] {
         items.map { source in
-            artwork[artworkKey(source)] ?? runtime.seededMediaItem(source) ?? runtime.mediaItem(source)
+            runtime.seededMediaItem(source) ?? runtime.mediaItem(source)
         }
     }
 
     private func artworkKey(_ item: UnifiedLibraryItem) -> String {
         let source = runtime.displayAvailability(for: item)
-        return "\(runtime.artworkSourceKey(for: source))|\(item.id)|\(source?.progress?.positionSeconds ?? 0)|\(source?.progress?.isPlayed == true)"
+        return "\(runtime.artworkSourceKey(for: source))|\(scope.ready)|\(item.id)|\(source?.progress?.positionSeconds ?? 0)|\(source?.progress?.isPlayed == true)"
     }
 
     private func feed(_ visible: [UniversalHomeRow], media: [UniversalHomeRow: [UnifiedLibraryItem]],
@@ -746,19 +791,18 @@ struct HomeView: View {
     private func mediaShelf(_ row: UniversalHomeRow, items: [UnifiedLibraryItem]) -> some View {
         let sources = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
         let stills = row == .continueWatching || row == .nextUp
+        let snapshotNativeProvider = model.nativeSilo.session.map(nativeSiloProviderID)
         return SiloFeedRow(title: row.title, icon: row == .continueWatching ? "play.circle.fill" : nil,
                            items: cards(items), usesStills: stills, loader: .library(service),
                            loaderForItem: { card in
-                               sources[card.id].map { .home(runtime, item: $0) } ?? .library(service)
+                               sources[card.id].map {
+                                   .home(runtime, item: $0, snapshotNativeProvider: snapshotNativeProvider)
+                               } ?? .library(service)
                            }, showsProgress: row == .continueWatching,
                            itemTaskID: { card in sources[card.id].map(artworkKey) },
-                           onItemTask: { card in
-                               guard let item = sources[card.id] else { return }
-                               let key = artworkKey(item)
-                               guard artwork[key] == nil else { return }
-                               let resolved = await runtime.displayMediaItem(item)
-                               guard !Task.isCancelled, key == artworkKey(item) else { return }
-                               artwork[key] = resolved
+                           resolveItemArtwork: { card in
+                               guard let item = sources[card.id] else { return nil }
+                               return await runtime.displayMediaItem(item)
                            },
                            onSelect: { selectedUnified = sources[$0.id] },
                            onPlay: stills ? { card in

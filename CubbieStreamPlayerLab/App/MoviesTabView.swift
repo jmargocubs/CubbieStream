@@ -351,7 +351,7 @@ struct MoviesTabView: View {
                 LazyVGrid(columns: columns, spacing: SiloPosterGrid.rowSpacing) {
                     ForEach(collections) { route in
                         NavigationLink(value: route) {
-                            SiloCollectionCard(collection: route.collection, loader: .homeProvider(runtime, route.providerID))
+                            SiloCollectionCard(collection: route.collection, loader: .unified(runtime, providerID: route.providerID))
                         }.buttonStyle(.plain)
                     }
                 }

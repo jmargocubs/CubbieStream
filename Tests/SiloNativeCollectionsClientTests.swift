@@ -33,7 +33,7 @@ struct SiloNativeCollectionsClientTests {
                 precondition(request.value(forHTTPHeaderField: "Authorization") == nil)
                 precondition(request.httpMethod == "POST")
                 // URLSession may supply the body as httpBodyStream to URLProtocol.
-                return (200, #"{"user":{"id":"owner"},"access_token":"bearer","refresh_token":"refresh"}"#)
+                return (200, #"{"user":{"id":"owner"},"access_token":"bearer","refresh_token":"refresh","expires_in":3600}"#)
             }
             precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer bearer")
             if url.path.hasSuffix("/profiles") {
@@ -67,6 +67,64 @@ struct SiloNativeCollectionsClientTests {
         }
         let auth = try await client.login(username: "sam", password: "password")
         precondition(auth.accountID == identity.accountID)
+        precondition(auth.expiresIn == 3600)
+        FixtureProtocol.handler = { request in
+            precondition(request.url!.path.hasSuffix("/auth/refresh"))
+            precondition(request.value(forHTTPHeaderField: "Authorization") == nil)
+            return (200, #"{"user":{"id":"owner"},"access_token":"new-bearer","refresh_token":"new-refresh","expires_in":1800}"#)
+        }
+        let renewed = try await client.refresh(refreshToken: auth.refreshToken)
+        precondition(renewed.accountID == auth.accountID && renewed.expiresIn == 1800)
+        FixtureProtocol.handler = { request in
+            precondition(request.url!.path.hasSuffix("/profiles/child/verify-pin"))
+            precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer bearer")
+            return (200, #"{"valid":true,"profile_token":"proof"}"#)
+        }
+        let selected = try await client.selectProfile(.init(id: "child", name: "Child", hasPIN: true),
+                                                       pin: "1234", bearer: auth.accessToken, accountID: auth.accountID)
+        precondition(selected == identity)
+        let noPIN = try await client.selectProfile(.init(id: "adult", name: "Adult", hasPIN: false),
+                                                    pin: nil, bearer: auth.accessToken, accountID: auth.accountID)
+        precondition(noPIN.profileID == "adult" && noPIN.profileToken == nil)
+        FixtureProtocol.handler = { _ in (200, #"{"valid":false}"#) }
+        do {
+            _ = try await client.selectProfile(.init(id: "child", name: "Child", hasPIN: true),
+                                               pin: "bad", bearer: auth.accessToken, accountID: auth.accountID)
+            preconditionFailure("Wrong PIN was accepted")
+        } catch SiloNativeCollectionsError.incorrectPIN {}
+        FixtureProtocol.handler = { request in
+            let url = request.url!
+            paths.append(url.path)
+            precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer bearer")
+            if url.path.hasSuffix("/profiles") {
+                return (200, #"{"items":[{"id":"child","name":"Child","has_pin":true}]}"#)
+            }
+            precondition(request.value(forHTTPHeaderField: "X-Profile-Id") == "child")
+            precondition(request.value(forHTTPHeaderField: "X-Profile-Token") == "proof")
+            switch url.path {
+            case "/silo/api/v2/user/libraries":
+                return (200, #"{"items":[{"id":"movie-lib","name":"Movies","type":"movie"},{"id":"tv-lib","name":"Shows","type":"show"}]}"#)
+            case "/silo/api/v2/library/movie-lib/collections":
+                return (200, #"{"library_id":"movie-lib","collections":[{"id":"curated","title":"Favorites","poster_url":"/art/1","item_count":3}],"groups":[{"kind":"user_collections","collections":[{"id":"personal","title":"Family","item_count":2}]}],"ungrouped":{"collections":[{"id":"curated","title":"Favorites","item_count":3}]}}"#)
+            case "/silo/api/v2/collections":
+                return (200, #"{"items":[{"id":"personal","name":"Family","item_count":2}],"groups":[]}"#)
+            case "/silo/api/v2/catalog":
+                let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
+                let value = { (key: String) in query.first(where: { $0.name == key })?.value }
+                if value("collection_id") == "personal" {
+                    precondition(value("source") == "user_collection" && value("library_id") == nil)
+                    return (200, #"{"items":[{"content_id":"native-personal","title":"Family Movie","type":"movie"}],"page":{"has_more":false}}"#)
+                }
+                precondition(value("collection_id") == "curated" && value("source") == "library_collection")
+                precondition(value("library_id") == nil)
+                if value("cursor") == nil {
+                    return (200, #"{"items":[{"content_id":"native-1","title":"Movie","type":"movie"},{"content_id":"native-2","title":"Series","type":"series"}],"page":{"has_more":true,"next_cursor":"opaque+/="}}"#)
+                }
+                precondition(value("cursor") == "opaque+/=")
+                return (200, #"{"items":[{"content_id":"native-3","title":"Another","type":"movie"}],"page":{"has_more":false}}"#)
+            default: preconditionFailure("Unexpected path: \(url.path)")
+            }
+        }
         let profiles = try await client.profiles(bearer: auth.accessToken)
         precondition(profiles == [.init(id: "child", name: "Child", hasPIN: true)])
         let libraries = try await client.libraries(bearer: auth.accessToken, identity: identity)

@@ -4,7 +4,7 @@ import Foundation
 // Native content IDs are deliberately never presented as MediaBrowser playback IDs.
 enum SiloNativeCollectionsError: Error, Equatable {
     case invalidEndpoint, unauthorized, httpStatus(Int), invalidResponse, incompletePage
-    case profileRequired
+    case profileRequired, incorrectPIN
 }
 
 struct SiloNativeIdentity: Equatable, Sendable {
@@ -45,6 +45,7 @@ struct SiloNativeCollectionsClient: Sendable {
         let accountID: String
         let accessToken: String
         let refreshToken: String
+        let expiresIn: Int64
     }
 
     struct Profile: Equatable, Sendable { let id: String; let name: String; let hasPIN: Bool }
@@ -67,11 +68,43 @@ struct SiloNativeCollectionsClient: Sendable {
         let body = try JSONEncoder().encode(LoginBody(username: username, password: password))
         let data = try await request("/api/v2/auth/login", method: "POST", body: body)
         let response = try decode(LoginResponse.self, data)
-        guard !response.user.id.isEmpty, !response.accessToken.isEmpty, !response.refreshToken.isEmpty else {
+        guard !response.user.id.isEmpty, !response.accessToken.isEmpty,
+              !response.refreshToken.isEmpty, response.expiresIn > 0 else {
             throw SiloNativeCollectionsError.invalidResponse
         }
         return Login(accountID: response.user.id, accessToken: response.accessToken,
-                     refreshToken: response.refreshToken)
+                     refreshToken: response.refreshToken, expiresIn: response.expiresIn)
+    }
+
+    /// Token renewal remains account-scoped; profile proof is never inferred from a bearer.
+    func refresh(refreshToken: String) async throws -> Login {
+        guard !refreshToken.isEmpty else { throw SiloNativeCollectionsError.unauthorized }
+        let body = try JSONEncoder().encode(RefreshBody(refreshToken: refreshToken))
+        let data = try await request("/api/v2/auth/refresh", method: "POST", body: body)
+        let response = try decode(LoginResponse.self, data)
+        guard !response.user.id.isEmpty, !response.accessToken.isEmpty,
+              !response.refreshToken.isEmpty, response.expiresIn > 0 else {
+            throw SiloNativeCollectionsError.invalidResponse
+        }
+        return Login(accountID: response.user.id, accessToken: response.accessToken,
+                     refreshToken: response.refreshToken, expiresIn: response.expiresIn)
+    }
+
+    func selectProfile(_ profile: Profile, pin: String?, bearer: String, accountID: String) async throws -> SiloNativeIdentity {
+        guard !profile.id.isEmpty, !accountID.isEmpty else { throw SiloNativeCollectionsError.profileRequired }
+        if profile.hasPIN {
+            guard let pin, !pin.isEmpty else { throw SiloNativeCollectionsError.profileRequired }
+            let body = try JSONEncoder().encode(PINBody(pin: pin))
+            let data = try await request("/api/v2/profiles/\(segment(profile.id))/verify-pin",
+                                         method: "POST", body: body, bearer: bearer)
+            let response = try decode(PINResponse.self, data)
+            guard response.valid else { throw SiloNativeCollectionsError.incorrectPIN }
+            guard let proof = response.profileToken, !proof.isEmpty else {
+                throw SiloNativeCollectionsError.invalidResponse
+            }
+            return try SiloNativeIdentity(accountID: accountID, profileID: profile.id, profileToken: proof)
+        }
+        return try SiloNativeIdentity(accountID: accountID, profileID: profile.id)
     }
 
     func profiles(bearer: String) async throws -> [Profile] {
@@ -226,7 +259,10 @@ struct SiloNativeCollectionsClient: Sendable {
     }
 
     private struct LoginBody: Encodable { let username: String; let password: String }
-    private struct LoginResponse: Decodable { let accessToken: String; let refreshToken: String; let user: Account }
+    private struct RefreshBody: Encodable { let refreshToken: String }
+    private struct PINBody: Encodable { let pin: String }
+    private struct PINResponse: Decodable { let valid: Bool; let profileToken: String? }
+    private struct LoginResponse: Decodable { let accessToken: String; let refreshToken: String; let expiresIn: Int64; let user: Account }
     private struct Account: Decodable { let id: String }
     private struct Page: Decodable { let hasMore: Bool; let nextCursor: String? }
     private struct ProfileList: Decodable { let items: [ProfileRow]; let page: Page? }

@@ -536,9 +536,9 @@ struct SiloNativeCollectionsClient: Sendable {
         SiloNativeMember(contentID: row.contentId, title: row.title, type: row.type,
             poster: artworkURL(row.posterUrl), overview: row.overview,
             backdrop: artworkURL(row.backdropUrl), still: artworkURL(row.stillUrl ?? row.thumbUrl),
-            year: row.year, dateAdded: row.addedAt, seriesID: row.seriesId,
+            year: row.year, dateAdded: row.addedAt ?? row.dateAdded ?? row.dateCreated, seriesID: row.seriesId,
             seriesName: row.seriesTitle, season: row.seasonNumber, episode: row.episodeNumber,
-            seconds: row.userData?.positionSeconds ?? row.positionSeconds,
+            seconds: row.userData?.positionSeconds ?? row.userState?.positionSeconds ?? row.positionSeconds,
             played: row.userData?.played ?? row.userState?.played, runtimeMinutes: row.runtime,
             favorite: row.userData?.isFavorite ?? row.userState?.isFavorite, tmdbID: row.tmdbId)
     }
@@ -624,7 +624,8 @@ struct SiloNativeCollectionsClient: Sendable {
     private struct MemberRow: Decodable {
         let contentId: String; let title: String; let type: String; let posterUrl: String?; let overview: String?
         let backdropUrl: String?; let stillUrl: String?; let thumbUrl: String?
-        let year: Int?; let addedAt: String?; let seriesId: String?; let seriesTitle: String?
+        let year: Int?; let addedAt: String?; let dateAdded: String?; let dateCreated: String?
+        let seriesId: String?; let seriesTitle: String?
         let seasonNumber: Int?; let episodeNumber: Int?; let runtime: Int?
         let positionSeconds: Double?; let userData: UserDataRow?; let userState: UserDataRow?
         let tmdbId: Int?

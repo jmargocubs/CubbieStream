@@ -2,10 +2,15 @@ import Foundation
 
 protocol UnifiedLibraryProviderSource: Sendable {
     var providerID: UnifiedProviderID { get }
+    var catalogScope: String? { get }
     /// Pages are returned in stable `(normalized title, year, kind, provider item ID)` order.
     /// Queries can then merge bounded prefixes from multiple disk snapshots without a whole-
     /// catalog in-memory sort. Page requests are provider-native and independent of tab lifecycle.
     func page(kind: UnifiedMediaKind, offset: Int, limit: Int) async throws -> UnifiedLibraryPage
+}
+
+extension UnifiedLibraryProviderSource {
+    var catalogScope: String? { nil }
 }
 
 struct UnifiedLibraryRefreshResult: Sendable {
@@ -36,6 +41,27 @@ actor UnifiedLibraryIndex {
     private var movieResults: (query: MoviesBrowseQuery, items: [UnifiedLibraryItem], genres: [String])?
 
     init(directory: URL) { self.directory = directory }
+
+    func homeSnapshot(profile: String, scope: String) -> UniversalHomeSnapshot? {
+        UniversalHomeSnapshot.read(from: homeSnapshotURL(profile), scope: scope)
+    }
+
+    func saveHomeSnapshot(_ value: UniversalHomeSnapshot, profile: String) throws {
+        try Task.checkCancellation()
+        try value.write(to: homeSnapshotURL(profile))
+    }
+
+    func invalidateHomeSnapshot(profile: String, unlessScope scope: String) {
+        let url = homeSnapshotURL(profile)
+        if UniversalHomeSnapshot.read(from: url, scope: scope) == nil {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private func homeSnapshotURL(_ profile: String) -> URL {
+        let safe = Data(profile.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_")
+        return directory.appendingPathComponent("home-v1-\(safe).json")
+    }
 
     func register(_ source: any UnifiedLibraryProviderSource) {
         invalidateMovies()
@@ -146,6 +172,15 @@ actor UnifiedLibraryIndex {
         guard !sourceIDs.isEmpty else { return [:] }
         var matches: [String: UnifiedLibraryItem] = [:]
         for item in try seriesRecords() {
+            for source in item.availability where sourceIDs.contains(source.id) { matches[source.id] = item }
+        }
+        return matches
+    }
+
+    func cachedSeriesMatching(_ sourceIDs: Set<String>) -> [String: UnifiedLibraryItem] {
+        guard !sourceIDs.isEmpty, let seriesSnapshot else { return [:] }
+        var matches: [String: UnifiedLibraryItem] = [:]
+        for item in seriesSnapshot {
             for source in item.availability where sourceIDs.contains(source.id) { matches[source.id] = item }
         }
         return matches
@@ -282,6 +317,7 @@ actor UnifiedLibraryIndex {
 
     private func fileURL(providerID: UnifiedProviderID, kind: UnifiedMediaKind) -> URL {
         let safe = Data(providerID.rawValue.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
-        return directory.appendingPathComponent("unified-\(safe)-\(kind.rawValue).jsonl")
+        let scope = sources[providerID]?.catalogScope.map { "-\($0)" } ?? ""
+        return directory.appendingPathComponent("unified-\(safe)\(scope)-\(kind.rawValue).jsonl")
     }
 }

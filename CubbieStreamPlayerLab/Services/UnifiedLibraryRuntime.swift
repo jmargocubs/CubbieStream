@@ -183,6 +183,7 @@ private actor UnifiedNativeSiloSource: UnifiedLibraryProviderSource {
 @MainActor
 private final class UnifiedMediaServerSource: UnifiedLibraryProviderSource {
     let providerID: UnifiedProviderID
+    nonisolated let catalogScope: String?
     let adapter: any MediaServerAdapter
     let session: MediaServerSession
     private let artwork: UnifiedArtworkSeeds
@@ -190,6 +191,8 @@ private final class UnifiedMediaServerSource: UnifiedLibraryProviderSource {
     init(providerID: UnifiedProviderID, adapter: any MediaServerAdapter, session: MediaServerSession,
          artwork: UnifiedArtworkSeeds) {
         self.providerID = providerID; self.adapter = adapter; self.session = session
+        let account = (try? JSONEncoder().encode([session.serverURL.absoluteString, session.userID])) ?? Data()
+        catalogScope = SHA256.hash(data: account).map { String(format: "%02x", $0) }.joined()
         self.artwork = artwork
     }
 
@@ -243,6 +246,7 @@ private final class UnifiedXtreamSource: UnifiedLibraryProviderSource {
 @Observable
 final class UnifiedLibraryRuntime {
     private(set) var isPreparing = false
+    private(set) var homeSourcesReady = false
     private(set) var preparationError: String?
     private(set) var providers: [UnifiedProviderOption] = []
     private(set) var catalogGeneration = 0
@@ -287,13 +291,55 @@ final class UnifiedLibraryRuntime {
     }
 
     func registerNativeSilo(_ session: SiloNativeSession) async {
+        if let former = nativeSilo, nativeSiloProviderID(former) != nativeSiloProviderID(session) {
+            await unregisterNativeSilo()
+        }
         nativeSilo = session
         let source = UnifiedNativeSiloSource(session: session, artwork: artworkSeeds)
         await index.register(source)
         providers.removeAll { $0.id == source.providerID }
         providers.append(UnifiedProviderOption(id: source.providerID, name: "Silo · \(session.profileName)"))
         catalogGeneration &+= 1
-        await refreshIfNeeded(providerID: source.providerID)
+    }
+
+    func prepareNativeCatalog() async {
+        if let nativeSilo { await refreshIfNeeded(providerID: nativeSiloProviderID(nativeSilo)) }
+    }
+
+    static func homeScope(connections: [SavedConnection], native: SiloNativeSession?, iptvIDs: [UUID]) -> String {
+        var keys = connections.map { [$0.id, $0.provider.rawValue, $0.serverURL, $0.userID ?? ""] }
+        if let native { keys.append([nativeSiloProviderID(native).rawValue]) }
+        keys += iptvIDs.map { ["iptv", $0.uuidString] }
+        let data = (try? JSONEncoder().encode(keys.sorted { $0.lexicographicallyPrecedes($1) })) ?? Data()
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func homeSourcesMatch(connections: [SavedConnection], native: SiloNativeSession?, iptvIDs: [UUID]) -> Bool {
+        guard homeSourcesReady, native.map(nativeSiloProviderID) == nativeSilo.map(nativeSiloProviderID) else { return false }
+        for (id, (_, session)) in serverSessions {
+            guard connections.contains(where: {
+                UnifiedProviderMapping.mediaServerID(connectionID: $0.id) == id &&
+                    $0.serverURL == session.serverURL.absoluteString && $0.userID == session.userID
+            }) else { return false }
+        }
+        let vod = Set(iptvIDs.map(UnifiedProviderMapping.iptvID))
+        return providers.allSatisfy { !$0.id.rawValue.hasPrefix("xtream:") || vod.contains($0.id) }
+    }
+
+    func homeMissingServerCount(connections: [SavedConnection]) -> Int {
+        connections.filter { serverSessions[UnifiedProviderMapping.mediaServerID(connectionID: $0.id)] == nil }.count
+    }
+
+    func homeSnapshot(profile: String, scope: String) async -> UniversalHomeSnapshot? {
+        await index.homeSnapshot(profile: profile, scope: scope)
+    }
+
+    func saveHomeSnapshot(_ value: UniversalHomeSnapshot, profile: String) async throws {
+        try await index.saveHomeSnapshot(value, profile: profile)
+    }
+
+    func invalidateHomeSnapshot(profile: String, unlessScope scope: String) async {
+        await index.invalidateHomeSnapshot(profile: profile, unlessScope: scope)
     }
 
     func unregisterNativeSilo() async {
@@ -309,6 +355,7 @@ final class UnifiedLibraryRuntime {
         iptvService = iptv
         guard !isPreparing else { needsPrepareAgain = true; return }
         isPreparing = true; preparationError = nil
+        homeSourcesReady = false
         defer { isPreparing = false }
         var current = Set<UnifiedProviderID>()
         var restored: [UnifiedProviderID: (any MediaServerAdapter, MediaServerSession)] = [:]
@@ -410,14 +457,6 @@ final class UnifiedLibraryRuntime {
             let id = UnifiedProviderMapping.iptvID(providerID: provider.id)
             current.insert(id)
             await index.register(UnifiedXtreamSource(uuid: provider.id, service: iptv))
-            if case .notImported = iptv.vodCatalogState(providerID: provider.id, kind: .movie) {
-                do { try await iptv.refreshVODCatalog(providerID: provider.id, kind: .movie) }
-                catch { preparationError = "One or more IPTV movie catalogs could not be refreshed." }
-            }
-            if case .notImported = iptv.vodCatalogState(providerID: provider.id, kind: .series) {
-                do { try await iptv.refreshVODCatalog(providerID: provider.id, kind: .series) }
-                catch { preparationError = "One or more IPTV series catalogs could not be refreshed." }
-            }
         }
         for provider in providers where !current.contains(provider.id) {
             await index.unregister(providerID: provider.id)
@@ -429,9 +468,18 @@ final class UnifiedLibraryRuntime {
         } ?? []) + (nativeSilo.map { [UnifiedProviderOption(id: nativeSiloProviderID($0), name: "Silo · \($0.profileName)")] } ?? []) + iptv.providers.filter { $0.kind == .xtream }.map {
             UnifiedProviderOption(id: UnifiedProviderMapping.iptvID(providerID: $0.id), name: $0.name)
         }
-        // Publish restored providers and their existing disk snapshots before a potentially
-        // lengthy first import. Each completed import invalidates visible catalog queries.
         catalogGeneration &+= 1
+        homeSourcesReady = true
+        for provider in iptv.providers where provider.kind == .xtream {
+            if case .notImported = iptv.vodCatalogState(providerID: provider.id, kind: .movie) {
+                do { try await iptv.refreshVODCatalog(providerID: provider.id, kind: .movie) }
+                catch { preparationError = "One or more IPTV movie catalogs could not be refreshed." }
+            }
+            if case .notImported = iptv.vodCatalogState(providerID: provider.id, kind: .series) {
+                do { try await iptv.refreshVODCatalog(providerID: provider.id, kind: .series) }
+                catch { preparationError = "One or more IPTV series catalogs could not be refreshed." }
+            }
+        }
         for id in current { await refreshIfNeeded(providerID: id) }
         if needsPrepareAgain {
             needsPrepareAgain = false
@@ -780,7 +828,7 @@ final class UnifiedLibraryRuntime {
         var value = UniversalHomeSignals.combining(fetched)
         do {
             let parents = Set((value.resumes + value.upNext).compactMap { $0.episode?.parentSeriesID })
-            let matches = try await index.seriesMatching(parents)
+            let matches = await index.cachedSeriesMatching(parents)
             func canonical(_ item: UnifiedLibraryItem) -> UnifiedLibraryItem {
                 guard let episode = item.episode, let parent = matches[episode.parentSeriesID],
                       !parent.externalIDs.identifiers(for: .series).isEmpty else { return item }
@@ -791,7 +839,7 @@ final class UnifiedLibraryRuntime {
             }
             value.resumes = value.resumes.map(canonical)
             value.upNext = value.upNext.map(canonical)
-        } catch { value.failures += 1 }
+        }
         return value
     }
 
@@ -812,9 +860,17 @@ final class UnifiedLibraryRuntime {
                 case .favorites: value.favorites = items
                 default: break
                 }
-            } catch MediaServerError.unsupportedOperation {
-                // Optional capability, not a failed retrieval.
-            } catch { value.failures += 1 }
+            } catch {
+                let reason = (error as? MediaServerError) == .unsupportedOperation ? "unsupported" : "provider-request-failed"
+                switch kind {
+                case .continueWatching: value.unavailable[.continueWatching] = reason
+                case .nextUp: value.unavailable[.nextUp] = reason
+                case .favorites:
+                    value.unavailable[.favoriteMovies] = reason
+                    value.unavailable[.favoriteShows] = reason
+                default: break
+                }
+            }
         }
         return value
     }
@@ -831,6 +887,9 @@ final class UnifiedLibraryRuntime {
                                                   profileToken: native.profileToken)
             let sections = try await client.home(bearer: native.accessToken, identity: identity)
             guard !Task.isCancelled, nativeSilo.map(nativeSiloProviderID) == provider else { return value }
+            if !sections.contains(where: { UniversalHomeSignals.nativeSignal($0.kind) == .nextUp }) {
+                value.unavailable[.nextUp] = "native-next-up-signal-unavailable"
+            }
             for section in sections {
                 let signal = UniversalHomeSignals.nativeSignal(section.kind)
                 for member in section.items {
@@ -842,14 +901,20 @@ final class UnifiedLibraryRuntime {
                     default: continue
                     }
                     let isResumable = (member.seconds ?? 0) > 0 && member.played != true
-                    guard signal != nil || isResumable || member.favorite == true,
+                    let isNew = kind != .episode && UniversalHomeSignals.nativeRecentKind(section.kind,
+                        itemKind: kind == .movie ? .movie : .series)
+                    guard signal != nil || isResumable || member.favorite == true || member.dateAdded != nil || isNew,
                           let item = mapNative(member, kind: kind, providerID: provider) else { continue }
-                    if isResumable { value.resumes.append(item) }
+                    if isResumable || signal == .continueWatching { value.resumes.append(item) }
                     if signal == .nextUp { value.upNext.append(item) }
                     if member.favorite == true { value.favorites.append(item) }
+                    if member.dateAdded != nil && kind != .episode { value.recent.append(item) }
+                    if isNew { value.orderedRecent.append(item) }
                 }
             }
-        } catch { value.failures += 1 }
+        } catch {
+            for row in UniversalHomeSignals.activityRows { value.unavailable[row] = "native-activity-request-failed" }
+        }
         return value
     }
 
@@ -869,6 +934,28 @@ final class UnifiedLibraryRuntime {
 
     func universalHomeCatalog() async throws -> [UnifiedLibraryItem] {
         try await index.universalHomeCatalog()
+    }
+
+    /// Bounded date-sorted provider requests, independent of the first full import.
+    func universalHomeLatest() async -> UniversalHomeSignals {
+        await withTaskGroup(of: (String, UniversalHomeSignals).self) { group in
+            for (provider, (adapter, session)) in serverSessions {
+                for (kind, row) in [(MediaKind.movie, UniversalHomeRow.recentMovies), (.series, .recentShows)] {
+                    group.addTask { @MainActor in
+                        var result = UniversalHomeSignals()
+                        do {
+                            let page = try await adapter.libraryPage(session: session, kind: kind, startIndex: 0,
+                                sort: .dateAdded, genre: nil, watchFilter: .all)
+                            result.orderedRecent = self.mapHomeItems(page.items, providerID: provider)
+                        } catch { result.unavailable[row] = "recent-provider-request-failed" }
+                        return ("\(provider.rawValue):\(row.rawValue)", result)
+                    }
+                }
+            }
+            var results: [(String, UniversalHomeSignals)] = []
+            for await result in group { results.append(result) }
+            return UniversalHomeSignals.combining(results.sorted { $0.0 < $1.0 }.map(\.1))
+        }
     }
 
     private func mapHomeItems(_ items: [MediaItem], providerID: UnifiedProviderID) -> [UnifiedLibraryItem] {

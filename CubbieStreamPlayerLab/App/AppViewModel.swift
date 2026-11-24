@@ -8,9 +8,11 @@ import Observation
 @MainActor
 @Observable
 final class AppViewModel {
+    let startupClock = ContinuousClock.now
     var selectedTab: AppTab = .home
     private(set) var libraryService: LibraryService
     private(set) var connections: [SavedConnection] = []
+    private(set) var signedInConnections: [SavedConnection] = []
     private(set) var activeConnectionID: String?
     /// Changes whenever `libraryService` is replaced; the shell resets navigation on change.
     private(set) var serviceGeneration = 0
@@ -47,13 +49,16 @@ final class AppViewModel {
     func connect() { Task { await libraryService.refreshLibraries() } }
 
     func restoreNativeSilo() async throws {
-        if let session = try await nativeSilo.validSession() {
+        // The catalog source renews the saved session when it actually needs the network.
+        if let session = nativeSilo.session {
             await unifiedLibrary.registerNativeSilo(session)
+            await unifiedLibrary.prepareNativeCatalog()
         }
     }
 
     func refreshConnections() {
         connections = (connectionStore?.connections ?? []).sorted { $0.lastUsedAt > $1.lastUsedAt }
+        signedInConnections = connections.filter { isSignedIn($0) }
         activeConnectionID = connectionStore?.activeConnectionID
     }
 

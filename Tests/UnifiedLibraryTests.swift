@@ -4,6 +4,7 @@ import Foundation
 private struct FixtureUnifiedSource: UnifiedLibraryProviderSource {
     let providerID: UnifiedProviderID
     let records: [UnifiedLibraryItem]
+    var catalogScope: String? = nil
     func page(kind: UnifiedMediaKind, offset: Int, limit: Int) async throws -> UnifiedLibraryPage {
         let matching = records.filter { $0.kind == kind }
         let items = Array(matching.dropFirst(offset).prefix(limit))
@@ -105,6 +106,21 @@ private struct FixtureUnifiedSource: UnifiedLibraryProviderSource {
         try expect(hydrated.items.count == 2, "restored provider should hydrate its saved movie catalog")
         let search = try await restoredIndex.query(UnifiedLibraryQuery(kind: .movie, searchText: "café", limit: 10))
         try expect(search.items.count == 1, "search should read the same hydrated catalog as browsing")
+        await restoredIndex.register(FixtureUnifiedSource(providerID: one, records: [], catalogScope: "new-account"))
+        let changedAccount = try await restoredIndex.universalHomeCatalog()
+        try expect(changedAccount.isEmpty, "a reused connection ID cannot hydrate a different account's catalog")
+        let coldHome = await restoredIndex.homeSnapshot(profile: "alpha", scope: "sources")
+        try expect(coldHome == nil, "first launch has no Home snapshot")
+        try await restoredIndex.saveHomeSnapshot(.init(scope: "sources", rows: [.recentMovies: [a]],
+            streaming: [:], region: nil, savedAt: .now), profile: "alpha")
+        let warmIndex = UnifiedLibraryIndex(directory: root)
+        let warmHome = await warmIndex.homeSnapshot(profile: "alpha", scope: "sources")
+        let otherHome = await warmIndex.homeSnapshot(profile: "beta", scope: "sources")
+        try expect(warmHome?.rows[.recentMovies] == [a] && otherHome == nil,
+            "Home can restore without registered sources and cannot cross profiles")
+        await warmIndex.invalidateHomeSnapshot(profile: "alpha", unlessScope: "sources-after-disconnect")
+        let invalidated = await warmIndex.homeSnapshot(profile: "alpha", scope: "sources")
+        try expect(invalidated == nil, "a changed provider scope invalidates the old snapshot")
         await index.unregister(providerID: two)
         let afterDisconnect = try await index.query(UnifiedLibraryQuery(kind: .movie, limit: 10))
         try expect(afterDisconnect.items

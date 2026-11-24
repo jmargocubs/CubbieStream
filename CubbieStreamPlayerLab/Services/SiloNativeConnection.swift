@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// Native credentials are isolated from MediaBrowser compatibility connections.
 struct SiloNativeSession: Codable, Sendable {
@@ -13,6 +14,7 @@ struct SiloNativeSession: Codable, Sendable {
 }
 
 @MainActor
+@Observable
 final class SiloNativeConnection {
     static let account = "silo.native.v2.session"
     private let storage: any SessionStorage

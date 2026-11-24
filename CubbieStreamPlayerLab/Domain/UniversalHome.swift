@@ -1,6 +1,6 @@
 import Foundation
 
-enum UniversalHomeRow: String, CaseIterable, Codable, Identifiable {
+enum UniversalHomeRow: String, CaseIterable, Codable, Identifiable, Sendable {
     case continueWatching, streamingServices, nextUp, recentLive, favoriteLive
     case sportsToday, myTeams, myLeagues, upcomingSports
     case favoriteMovies, favoriteShows, trendingMovies, trendingShows, recentMovies, recentShows
@@ -8,7 +8,7 @@ enum UniversalHomeRow: String, CaseIterable, Codable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .continueWatching: "Universal Continue Watching"
+        case .continueWatching: "Continue Watching"
         case .streamingServices: "Streaming Services"
         case .nextUp: "Next Up"
         case .recentLive: "Recently Watched Live TV"
@@ -25,6 +25,33 @@ enum UniversalHomeRow: String, CaseIterable, Codable, Identifiable {
         case .recentShows: "Recently Added TV Shows"
         }
     }
+}
+
+/// Only safe catalog metadata is stored. IPTV resolves saved activity against its channel cache.
+struct UniversalHomeSnapshot: Codable, Sendable {
+    let scope: String
+    let rows: [UniversalHomeRow: [UnifiedLibraryItem]]
+    let streaming: [Int: HomeServiceLibrary]
+    let region: String?
+    let savedAt: Date
+
+    static func read(from url: URL, scope: String) -> Self? {
+        guard let data = try? Data(contentsOf: url),
+              let value = try? JSONDecoder().decode(Self.self, from: data),
+              value.scope == scope else { return nil }
+        return value
+    }
+
+    func write(to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(self).write(to: url, options: .atomic)
+    }
+}
+
+struct HomeRowAudit: Equatable, Sendable {
+    var candidates = 0
+    var matched = 0
+    var failure = "none"
 }
 
 struct UniversalHomePreferences: Codable, Equatable {
@@ -52,6 +79,11 @@ struct UniversalHomeSignals: Sendable {
     var upNext: [UnifiedLibraryItem] = []
     var favorites: [UnifiedLibraryItem] = []
     var failures = 0
+    var unavailable: [UniversalHomeRow: String] = [:]
+    var recent: [UnifiedLibraryItem] = []
+    var orderedRecent: [UnifiedLibraryItem] = []
+
+    static let activityRows: [UniversalHomeRow] = [.continueWatching, .nextUp, .favoriteMovies, .favoriteShows]
 
     static func combining(_ providers: [Self]) -> Self {
         func interleave(_ lists: [[UnifiedLibraryItem]]) -> [UnifiedLibraryItem] {
@@ -60,14 +92,35 @@ struct UniversalHomeSignals: Sendable {
             }
         }
         return Self(resumes: interleave(providers.map(\.resumes)), upNext: interleave(providers.map(\.upNext)),
-                    favorites: interleave(providers.map(\.favorites)), failures: providers.reduce(0) { $0 + $1.failures })
+                    favorites: interleave(providers.map(\.favorites)), failures: providers.reduce(0) { $0 + $1.failures },
+                    unavailable: providers.reduce(into: [:]) { $0.merge($1.unavailable) { first, _ in first } },
+                    recent: providers.flatMap(\.recent), orderedRecent: interleave(providers.map(\.orderedRecent)))
     }
 
     static func nativeSignal(_ type: String) -> UniversalHomeRow? {
-        switch type.lowercased() {
+        switch type.lowercased().replacingOccurrences(of: "-", with: "_") {
         case "continue_watching", "in_progress": .continueWatching
-        case "next_up", "up_next": .nextUp
+        case "next_up", "up_next", "nextup", "next_episode": .nextUp
         default: nil
+        }
+    }
+
+    static func nativeRecentKind(_ type: String, itemKind: UnifiedMediaKind) -> Bool {
+        switch type.lowercased().replacingOccurrences(of: "-", with: "_") {
+        case "recently_added", "recent_added": itemKind == .movie || itemKind == .series
+        case "recently_added_movies", "recent_movies", "latest_movies": itemKind == .movie
+        case "recently_added_shows", "recently_added_series", "recent_shows", "latest_series": itemKind == .series
+        default: false
+        }
+    }
+
+    func candidates(for row: UniversalHomeRow) -> [UnifiedLibraryItem] {
+        switch row {
+        case .continueWatching: resumes
+        case .nextUp: upNext
+        case .favoriteMovies: favorites.filter { $0.kind == .movie }
+        case .favoriteShows: favorites.filter { $0.kind == .series }
+        default: []
         }
     }
 
@@ -84,13 +137,14 @@ struct UniversalHomeSignals: Sendable {
         ]
     }
 
-    static func recentRows(_ catalog: [UnifiedLibraryItem]) -> [UniversalHomeRow: [UnifiedLibraryItem]] {
+    static func recentRows(_ catalog: [UnifiedLibraryItem], providerRanked: [UnifiedLibraryItem] = []) -> [UniversalHomeRow: [UnifiedLibraryItem]] {
         let dated = catalog.filter { $0.dateAdded?.isEmpty == false }.sorted {
             ($0.dateAdded ?? "", $0.id) > ($1.dateAdded ?? "", $1.id)
         }
+        let ranked = dated + providerRanked
         return [
-            .recentMovies: shelf(dated.filter { $0.kind == .movie }),
-            .recentShows: shelf(dated.filter { $0.kind == .series })
+            .recentMovies: shelf(ranked.filter { $0.kind == .movie }),
+            .recentShows: shelf(ranked.filter { $0.kind == .series })
         ]
     }
 
@@ -108,14 +162,19 @@ struct UniversalHomeSignals: Sendable {
             return record.availability.isEmpty ? nil : record
         }
         let merged = UnifiedLibraryIdentity.reconcile(records, matchTitleAndYear: false, requireUnambiguousIDs: true)
+        let canonicalCounts = Dictionary(grouping: merged, by: \.id).mapValues(\.count)
         return merged.map { item -> UnifiedLibraryItem in
             var item = item
             item.availability.sort { ranks[$0.id, default: .max] < ranks[$1.id, default: .max] }
             // Conflicting records can have the same canonical ID; the exact source is unique.
-            if let first = item.availability.first { item.id = first.id }
+            if (item.externalIDs.identifiers(for: item.kind).isEmpty && item.episode == nil)
+                || canonicalCounts[item.id, default: 0] > 1 {
+                item.id = item.availability.map(\.id).min() ?? item.id
+            }
             return item
         }.sorted {
-            ranks[$0.id, default: .max] < ranks[$1.id, default: .max]
+            (ranks[$0.availability.first?.id ?? "", default: .max], $0.id) <
+            (ranks[$1.availability.first?.id ?? "", default: .max], $1.id)
         }.prefix(limit).map { $0 }
     }
 }
@@ -138,7 +197,7 @@ struct UniversalHomeSportsSnapshot {
     }
 }
 
-struct HomeStreamingService: Identifiable, Equatable {
+struct HomeStreamingService: Identifiable, Codable, Equatable, Sendable {
     let id: Int
     let name: String
     let logoPath: String
@@ -169,4 +228,9 @@ struct HomeStreamingService: Identifiable, Equatable {
             return Self(id: id, name: name, logoPath: path)
         }
     }
+}
+
+struct HomeServiceLibrary: Codable, Sendable {
+    let service: HomeStreamingService
+    var items: [UnifiedLibraryItem] = []
 }

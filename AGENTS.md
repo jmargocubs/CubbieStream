@@ -43,7 +43,7 @@ one player UI for every provider.
 - Kyro X permanently owns Home layout, row definitions, order, visibility and presentation.
   Provider-configured Home feeds must never control any of these. Adapters may extract recognized
   content and viewing signals, but only Kyro X defines shelves. No hero or alphabetical fallback.
-- Default order: Universal Continue Watching, Streaming Services, Next Up, Recently Watched Live TV,
+- Default order: Continue Watching, Streaming Services, Next Up, Recently Watched Live TV,
   Favorite Live TV Channels, Sports Today, My Teams, My Leagues, Upcoming Sports, Favorite Movies,
   Favorite TV Shows, Trending Movies, Trending TV Shows, Recently Added Movies, Recently Added TV Shows.
 - Aggregate independent providers, safely reconcile identities and keep exact playback sources and

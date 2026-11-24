@@ -86,11 +86,6 @@ struct HomeServiceLogo: View {
     }
 }
 
-struct HomeServiceLibrary {
-    let service: HomeStreamingService
-    var items: [UnifiedLibraryItem] = []
-}
-
 struct HomeServiceBrowse: View {
     let service: HomeStreamingService
     let items: [UnifiedLibraryItem]

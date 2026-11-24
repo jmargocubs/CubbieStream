@@ -22,6 +22,7 @@ final class IPTVService {
     /// Bumped whenever guide data is replaced, so the grid re-reads programmes.
     private(set) var guideRevision = 0
     private(set) var homeActivityRevision = 0
+    private(set) var isRestoringLiveCache = false
     private(set) var lastImportMetrics: IPTVImportMetrics?
     /// Latest size-bounded download per stage ("live channel list", "movie list", "program guide"…):
     /// limit, observed bytes, attempts. Holds no URLs or credentials.
@@ -81,6 +82,7 @@ final class IPTVService {
            let saved = try? JSONDecoder().decode([IPTVProvider].self, from: data) {
             providers = saved
             selectedProviderID = saved.first?.id
+            isRestoringLiveCache = !saved.isEmpty
             let directory = self.cacheDirectory
             Task { [weak self] in
                 let snapshot = await Task.detached(priority: .utility) {
@@ -92,6 +94,7 @@ final class IPTVService {
                 for (id, guide) in snapshot.guides where self.guides[id] == nil { self.guides[id] = guide }
                 self.publishGuides()
                 self.searchDocuments = self.searchDocuments.merging(snapshot.searchDocuments) { current, _ in current }
+                self.isRestoringLiveCache = false
             }
         }
     }

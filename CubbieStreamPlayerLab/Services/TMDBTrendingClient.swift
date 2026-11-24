@@ -47,12 +47,30 @@ struct TMDBTrendingClient {
     /// This week's trending titles for one kind, at most `limit`, in TMDB's order. With no
     /// credential nothing is requested at all.
     func weeklyTrending(_ kind: TrendingKind, limit: Int = TMDBTrendingClient.listSize) async throws -> [TrendingTitle] {
+        try await weeklyTrendingPage(kind, page: 1, limit: limit)
+    }
+
+    func weeklyTrending(_ kind: TrendingKind, limit: Int, pageCount: Int) async throws -> [TrendingTitle] {
+        var result: [TrendingTitle] = []
+        var ids = Set<Int>()
+        for page in 1...max(1, min(pageCount, 5)) {
+            let remaining = limit - result.count
+            if remaining <= 0 { break }
+            let titles = try await weeklyTrendingPage(kind, page: page, limit: remaining)
+            result += titles.filter { ids.insert($0.tmdbID).inserted }
+            if titles.isEmpty { break }
+        }
+        return result
+    }
+
+    private func weeklyTrendingPage(_ kind: TrendingKind, page: Int, limit: Int) async throws -> [TrendingTitle] {
         guard let token else { throw TMDBError.notConfigured }
         var components = URLComponents()
         components.scheme = "https"
         components.host = Self.host
         components.path = "/3/trending/\(kind.rawValue)/week"
         components.queryItems = [URLQueryItem(name: "language", value: "en-US")]
+        if page > 1 { components.queryItems?.append(URLQueryItem(name: "page", value: String(page))) }
         guard let url = components.url else { throw TMDBError.badResponse }
         var request = URLRequest(url: url)
         request.timeoutInterval = 15

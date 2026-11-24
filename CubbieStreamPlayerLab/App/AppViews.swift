@@ -11,6 +11,7 @@ import OSLog
 // are Kyro X's own. See docs/silo-agpl-compliance.md.
 
 private let movieAutoplayLog = Logger(subsystem: "com.cubbiestream.app", category: "MovieAutoplay")
+private let homeLog = Logger(subsystem: "com.cubbiestream.app", category: "Home")
 
 struct CubbieStreamRootView: View {
     @Bindable var model: AppViewModel
@@ -38,13 +39,13 @@ struct CubbieStreamRootView: View {
     }
 
     private var showsStartup: Bool {
-        model.libraryService.isAuthenticated && !startupFinished && !hasHomeContent
+        model.selectedTab != .home && model.libraryService.isAuthenticated && !startupFinished && !hasHomeContent
     }
 
     private var unifiedSourcesKey: String {
-        let saved = model.connections.map { "\($0.id):\(model.connectionStore?.hasCredential(id: $0.id) == true)" }.joined(separator: ",")
-        let iptvIDs = iptv.providers.filter { $0.kind == .xtream }.map { $0.id.uuidString }.joined(separator: ",")
-        return "\(saved)|\(iptvIDs)|\(model.serviceGeneration)"
+        let sources = UnifiedLibraryRuntime.homeScope(connections: model.signedInConnections,
+            native: nil, iptvIDs: iptv.providers.filter { $0.kind == .xtream }.map(\.id))
+        return "\(sources)|\(model.serviceGeneration)"
     }
 
     var body: some View {
@@ -151,16 +152,18 @@ struct CubbieStreamRootView: View {
             ArtworkDiagnostics.recordFlash("scene phase=\(String(describing: phase)) \(ArtworkCacheMonitor.summary())")
 #endif
         }
-        .task(id: unifiedSourcesKey) {
+        .task(id: model.serviceGeneration) {
             await model.libraryService.restoreSavedSessionIfNeeded()
+        }
+        .task(id: unifiedSourcesKey) {
             await model.unifiedLibrary.prepare(iptv: iptv)
-            try? await model.restoreNativeSilo()
             startupFinished = true
-            if !model.hasConnections && !sourcePrompted {
+            if !model.hasConnections && model.nativeSilo.session == nil && !sourcePrompted {
                 sourcePrompted = true
                 model.isPresentingSourcePicker = true
             }
         }
+        .task { try? await model.restoreNativeSilo() }
         .overlay {
             if showsStartup {
                 KyroStartupView()
@@ -206,14 +209,21 @@ struct HomeView: View {
     @Environment(PlaybackCoordinator.self) private var playback
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
+    @Environment(ProfileSession.self) private var profiles
     @AppStorage(UniversalHomePreferences.key) private var preferencesData = Data()
     @State private var scrolled = false
     @State private var playError: String?
     @State private var rows: [UniversalHomeRow: [UnifiedLibraryItem]] = [:]
     @State private var streaming: [Int: HomeServiceLibrary] = [:]
     @State private var channels: [UniversalHomeRow: [IPTVChannel]] = [:]
-    @State private var contentScope: Scope?
-    @State private var metadataScope: MetadataScope?
+    @State private var restoredKey: SnapshotKey?
+    @State private var metadataRegion: String?
+    @State private var snapshotRevision = 0
+    @State private var firstFeedRecorded = false
+    @State private var firstMediaRecorded = false
+    @State private var restoredMedia = false
+    @State private var audits: [UniversalHomeRow: HomeRowAudit] = [:]
+    @State private var loadingRows: Set<UniversalHomeRow> = []
     @State private var contentFailed = false
     @State private var contentLoading = true
     @State private var refreshFailed = false
@@ -229,9 +239,22 @@ struct HomeView: View {
     private var preferences: UniversalHomePreferences { .init(data: preferencesData) }
 
     private struct Scope: Hashable {
+        let snapshot: SnapshotKey
         let providers: [UnifiedProviderID]
+        let ready: Bool
         let generation: Int
         let revision: Int
+    }
+
+    private struct SnapshotKey: Hashable {
+        let profile: String
+        let scope: String
+    }
+
+    private var snapshotKey: SnapshotKey {
+        return SnapshotKey(profile: profiles.activeProfile?.id.description ?? "fixture",
+            scope: UnifiedLibraryRuntime.homeScope(connections: model.signedInConnections, native: model.nativeSilo.session,
+                                                   iptvIDs: iptv.providers.map(\.id)))
     }
 
     private struct MetadataScope: Hashable {
@@ -241,12 +264,14 @@ struct HomeView: View {
     }
 
     private var scope: Scope {
-        .init(providers: runtime.providers.map(\.id), generation: runtime.catalogGeneration, revision: revision)
+        .init(snapshot: snapshotKey, providers: runtime.providers.map(\.id),
+              ready: runtime.homeSourcesMatch(connections: model.signedInConnections, native: model.nativeSilo.session,
+                                              iptvIDs: iptv.providers.map(\.id)),
+              generation: runtime.catalogGeneration, revision: revision)
     }
 
     private var currentRows: [UniversalHomeRow: [UnifiedLibraryItem]] {
-        guard let contentScope, contentScope.providers == scope.providers,
-              contentScope.generation == scope.generation else { return [:] }
+        guard restoredKey == snapshotKey else { return [:] }
         return rows
     }
 
@@ -259,25 +284,32 @@ struct HomeView: View {
     var body: some View {
         let current = currentRows
         let sports = model.homeSports.rows
-        let hasMetadata = metadataScope == metadataKey
-        let media = hasMetadata ? current : current.filter { $0.key != .trendingMovies && $0.key != .trendingShows }
-        let services = hasMetadata ? streaming : [:]
+        let media = current
+        let services = restoredKey == snapshotKey && metadataRegion == metadataKey.region ? streaming : [:]
+        let live = currentChannels
         let populated = Set(media.filter { !$0.value.isEmpty }.keys)
-            .union(channels.filter { !$0.value.isEmpty }.keys)
+            .union(live.filter { !$0.value.isEmpty }.keys)
             .union(sports.filter { !$0.value.isEmpty }.keys)
             .union(services.isEmpty ? [] : [.streamingServices])
         let visible = preferences.visibleRows(populated: populated)
+        let hasMedia = visible.contains { media[$0]?.isEmpty == false || $0 == .streamingServices }
+        let awaitingSources = !scope.ready || restoredKey != snapshotKey || contentLoading
+        let requiresMedia = metadataKey.content.providers.contains { !$0.rawValue.hasPrefix("xtream:") }
+            || model.nativeSilo.session != nil || !model.signedInConnections.isEmpty
+        let initialLoading = !hasMedia && awaitingSources && (requiresMedia || visible.isEmpty)
+        let displayed = initialLoading ? [] : visible
+        let report = homeReport(displayed, media: media, services: services, sports: sports)
         ZStack(alignment: .top) {
             SiloColor.background.ignoresSafeArea()
             Group {
-                if !visible.isEmpty {
-                    feed(visible, media: media, services: services, sports: sports)
-                } else if runtime.isPreparing || contentScope != scope || contentLoading
-                            || (!metadataKey.enabled.isEmpty && (!hasMetadata || metadataLoading))
-                            || (iptv.isLoading && (!preferences.hidden.contains(.recentLive) || !preferences.hidden.contains(.favoriteLive))) {
+                if !displayed.isEmpty {
+                    feed(displayed, media: media, services: services, sports: sports)
+                } else if initialLoading || runtime.isPreparing || metadataLoading
+                            || (liveLoading && (!preferences.hidden.contains(.recentLive) || !preferences.hidden.contains(.favoriteLive))) {
                     ScrollView { SiloPosterRowsSkeleton().padding(.top, Self.runway) }
                         .scrollDisabled(true)
-                } else if runtime.preparationError != nil || contentFailed || refreshFailed || metadataFailed || iptv.errorMessage != nil {
+                } else if runtime.preparationError != nil || contentFailed || refreshFailed || metadataFailed
+                            || iptv.errorMessage != nil || !unavailableRows.isEmpty {
                     SiloErrorView(message: "Some Home content couldn’t be loaded.",
                                   onRetry: { Task { await refreshHome() } })
                         .frame(maxHeight: .infinity)
@@ -294,9 +326,22 @@ struct HomeView: View {
             header
         }
         .toolbar(.hidden, for: .navigationBar)
-        .task(id: scope) { await loadHome(scope) }
-        .task(id: metadataKey) { await loadMetadata(metadataKey) }
+        .task(id: snapshotKey) { await restoreHome(snapshotKey) }
+        .task(id: HomeTaskKey(scope, restoredKey)) { await loadHome(scope) }
+        .task(id: HomeTaskKey(metadataKey, restoredKey)) { await loadMetadata(metadataKey) }
+        .task(id: snapshotRevision) { await persistHome() }
         .task(id: liveKey) { await loadChannels() }
+        .onChange(of: report, initial: true) { _, lines in
+            for line in lines { homeLog.info("\(line, privacy: .public)") }
+            if !displayed.isEmpty && !firstFeedRecorded {
+                firstFeedRecorded = true
+                homeLog.notice("first-usable-home ms=\(startupMilliseconds) restored=\(restoredMedia)")
+            }
+            if hasMedia && !firstMediaRecorded {
+                firstMediaRecorded = true
+                homeLog.notice("first-media-home ms=\(startupMilliseconds) restored=\(restoredMedia)")
+            }
+        }
         .onChange(of: scenePhase) { _, phase in if phase == .active { revision &+= 1 } }
         .onChange(of: model.selectedTab) { _, tab in if tab == .home { revision &+= 1 } }
         .onChange(of: playback.session == nil) { _, idle in if idle { revision &+= 1 } }
@@ -312,7 +357,7 @@ struct HomeView: View {
             }
         }
         .sheet(item: $selectedService) { service in
-            HomeServiceBrowse(service: service, items: metadataScope == metadataKey ? streaming[service.id]?.items ?? [] : [],
+            HomeServiceBrowse(service: service, items: services[service.id]?.items ?? [],
                               runtime: runtime, isLoading: metadataLoading, partial: metadataFailed)
         }
         .sheet(item: $selectedUnified) { item in
@@ -336,101 +381,275 @@ struct HomeView: View {
 
     private static let runway: CGFloat = SiloMetrics.topBarIconHitSize + SiloMetrics.smallPadding * 2 + 8
 
-    private var liveKey: [Int] {
-        [iptv.homeActivityRevision, iptv.channels.count, iptv.providers.count]
+    private struct HomeTaskKey<Key: Hashable>: Hashable {
+        let key: Key
+        let restored: SnapshotKey?
+        init(_ key: Key, _ restored: SnapshotKey?) { self.key = key; self.restored = restored }
+    }
+
+    private var startupMilliseconds: Int64 {
+        let elapsed = model.startupClock.duration(to: .now).components
+        return elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000
+    }
+
+    private func restoreHome(_ key: SnapshotKey) async {
+        let start = ContinuousClock.now
+        let value = await runtime.homeSnapshot(profile: key.profile, scope: key.scope)
+        guard !Task.isCancelled, key == snapshotKey else { return }
+        rows = value?.rows ?? [:]
+        metadataRegion = value?.region
+        streaming = value?.streaming ?? [:]
+        restoredMedia = rows.values.contains { !$0.isEmpty } || !streaming.isEmpty
+        contentLoading = true
+        contentFailed = false
+        metadataLoading = false
+        metadataFailed = false
+        audits = audits.filter { $0.key == .favoriteLive || $0.key == .recentLive }
+        loadingRows = []
+        restoredKey = key
+        let elapsed = start.duration(to: .now).components
+        homeLog.info("snapshot hit=\(value != nil) ms=\(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)")
+        if value == nil { await runtime.invalidateHomeSnapshot(profile: key.profile, unlessScope: key.scope) }
+    }
+
+    private func persistHome() async {
+        guard snapshotRevision > 0, restoredKey == snapshotKey else { return }
+        let key = snapshotKey
+        let value = UniversalHomeSnapshot(scope: key.scope, rows: rows, streaming: streaming,
+                                          region: metadataRegion, savedAt: .now)
+        do { try await runtime.saveHomeSnapshot(value, profile: key.profile) }
+        catch is CancellationError {}
+        catch { homeLog.error("snapshot-write-failed") }
+    }
+
+    private var liveKey: String {
+        "\(iptv.homeActivityRevision)|\(liveLoading)|\(iptv.providers.map(\.id))"
+    }
+
+    private var liveLoading: Bool { iptv.isLoading || iptv.isRestoringLiveCache }
+
+    private var currentChannels: [UniversalHomeRow: [IPTVChannel]] {
+        let connected = Set(iptv.providers.map(\.id))
+        return channels.mapValues { $0.filter { connected.contains($0.providerID) } }
     }
 
     private func loadChannels() async {
+        let key = liveKey
         let favorites = await iptv.liveFavoritesAcrossProviders()
         let recentIDs = iptv.liveRecentIDs
+        let connected = Set(iptv.providers.map(\.id))
         let lookup = Dictionary(iptv.channels.lazy.filter { recentIDs.contains($0.id) }.map { ($0.id, $0) },
                                 uniquingKeysWith: { first, _ in first })
-        guard !Task.isCancelled else { return }
-        channels = [
-            .recentLive: recentIDs.compactMap { lookup[$0] }.filter { $0.streamURL != nil },
-            .favoriteLive: Array(favorites.lazy.filter { $0.streamURL != nil }.prefix(40))
-        ]
+        guard !Task.isCancelled, key == liveKey else { return }
+        let recent = recentIDs.compactMap { lookup[$0] }.filter { connected.contains($0.providerID) && $0.streamURL != nil }
+        var seen = Set<String>()
+        let favorite = favorites.filter {
+            connected.contains($0.providerID) && $0.streamURL != nil && seen.insert($0.id).inserted
+        }
+        channels = [.recentLive: recent, .favoriteLive: Array(favorite.prefix(40))]
+        for (row, count, matches) in [(UniversalHomeRow.recentLive, recentIDs.count, recent.count),
+                                      (.favoriteLive, iptv.liveFavoriteIDs.count, favorite.count)] {
+            audits[row] = .init(candidates: count, matched: matches,
+                failure: iptv.errorMessage != nil ? "iptv-catalog-failed" :
+                    (!liveLoading && count > 0 && matches == 0 ? "saved-channels-not-in-connected-catalog" : "none"))
+        }
     }
 
     private func loadHome(_ key: Scope) async {
+        guard restoredKey == key.snapshot, key.ready else { return }
+        let coreRows = UniversalHomeSignals.activityRows + [.recentMovies, .recentShows]
         contentLoading = true
-        let library = try? await runtime.universalHomeCatalog()
+        loadingRows.formUnion(coreRows)
+        async let activity = runtime.universalHomeSignals()
+        async let latest = runtime.universalHomeLatest()
+        let (signals, newest) = await (activity, latest)
         guard !Task.isCancelled, scope == key else { return }
-        let recent = UniversalHomeSignals.recentRows(library ?? [])
-        if contentScope?.providers != key.providers || contentScope?.generation != key.generation {
-            for row in [UniversalHomeRow.continueWatching, .nextUp, .favoriteMovies, .favoriteShows] { rows[row] = nil }
+        let missingServers = runtime.homeMissingServerCount(connections: model.signedInConnections)
+
+        // Publish the first coherent set before decoding a large catalog. No provider/layout rows
+        // are consumed: only scoped activity and verified added dates.
+        for (row, items) in signals.rows() {
+            let failure = signals.unavailable[row] ?? (missingServers > 0 ? "provider-session-unavailable" : "none")
+            if failure == "none" || rows[row]?.isEmpty != false { rows[row] = items }
+            audits[row] = .init(candidates: signals.candidates(for: row).count, matched: items.count, failure: failure)
         }
-        rows.merge(recent) { _, new in new }
-        contentScope = key
-        let signals = await runtime.universalHomeSignals { partial in
-            guard !Task.isCancelled, scope == key else { return }
-            rows.merge(partial.rows()) { _, new in new }
-        }
-        guard !Task.isCancelled, scope == key else { return }
-        rows.merge(signals.rows()) { _, new in new }
-        contentFailed = signals.failures > 0 || library == nil
+        let providerRanked = signals.orderedRecent + newest.orderedRecent
+        let fresh = signals.recent + providerRanked
+        let initialRecent = UniversalHomeSignals.recentRows(fresh, providerRanked: providerRanked)
+        for (row, items) in initialRecent where !items.isEmpty && rows[row]?.isEmpty != false { rows[row] = items }
+        loadingRows.subtract(UniversalHomeSignals.activityRows)
         contentLoading = false
+        snapshotRevision &+= 1
+        do {
+            let catalog = try await runtime.universalHomeCatalog()
+            guard !Task.isCancelled, scope == key else { return }
+            let all = fresh + catalog
+            let recent = await Task.detached(priority: .utility) {
+                UniversalHomeSignals.recentRows(all, providerRanked: providerRanked)
+            }.value
+            guard !Task.isCancelled, scope == key else { return }
+            for (row, items) in recent {
+                let candidates = all.filter { $0.kind == (row == .recentMovies ? .movie : .series) }
+                let failure = newest.unavailable[row] ?? (missingServers > 0 ? "provider-session-unavailable" : nil) ??
+                    (runtime.preparationError != nil ? "catalog-import-failed" :
+                        (!candidates.isEmpty && items.isEmpty ? "added-date-unavailable" : "none"))
+                if !items.isEmpty || (!runtime.isPreparing && failure == "none") { rows[row] = items }
+                audits[row] = .init(candidates: candidates.count, matched: items.count, failure: failure)
+            }
+            contentFailed = signals.unavailable.values.contains { $0.hasSuffix("failed") }
+        } catch {
+            guard !Task.isCancelled, scope == key else { return }
+            contentFailed = true
+            for row in [UniversalHomeRow.recentMovies, .recentShows] {
+                audits[row] = .init(failure: "catalog-read-failed")
+            }
+        }
+        loadingRows.subtract([.recentMovies, .recentShows])
+        snapshotRevision &+= 1
     }
 
     private func loadMetadata(_ key: MetadataScope) async {
-        metadataScope = key
-        metadataFailed = false
+        let metadataRows: [UniversalHomeRow] = [.streamingServices, .trendingMovies, .trendingShows]
+        guard restoredKey == key.content.snapshot, key.content.ready else { return }
+        loadingRows.subtract(metadataRows)
         metadataLoading = false
-        streaming = [:]
-        rows[.trendingMovies] = nil
-        rows[.trendingShows] = nil
+        metadataFailed = false
+        guard !key.enabled.isEmpty, !key.content.providers.isEmpty else { return }
+        if metadataRegion != key.region {
+            streaming = [:]
+            metadataRegion = key.region
+        }
         let client = TMDBTrendingClient()
-        guard !key.enabled.isEmpty, client.isConfigured, !key.content.providers.isEmpty else { return }
+        guard client.isConfigured else {
+            for row in key.enabled { audits[row] = .init(failure: "tmdb-not-configured") }
+            metadataFailed = true
+            return
+        }
         metadataLoading = true
-        defer { if !Task.isCancelled, metadataKey == key { metadataLoading = false } }
+        loadingRows.formUnion(key.enabled)
+        defer {
+            if !Task.isCancelled, metadataKey == key {
+                loadingRows.subtract(metadataRows)
+                metadataLoading = false
+                snapshotRevision &+= 1
+            }
+        }
         do {
             let items = try await runtime.universalHomeCatalog()
             guard !Task.isCancelled, metadataKey == key else { return }
             let identified = items.filter { $0.externalIDs.tmdb.flatMap(Int.init).map { $0 > 0 } == true &&
                 ($0.kind == .series || $0.availability.contains(where: \.isPlayable)) }
+            let byID = Dictionary(grouping: identified, by: Self.metadataID)
             for (row, kind) in [(UniversalHomeRow.trendingMovies, TrendingKind.movie), (.trendingShows, .tv)]
                 where key.enabled.contains(row) {
                 do {
-                    let titles = try await client.weeklyTrending(kind, limit: 20)
+                    let titles = try await client.weeklyTrending(kind, limit: 100, pageCount: 5)
                     guard !Task.isCancelled, metadataKey == key else { return }
-                    let ranked = titles.flatMap { title in
-                        identified.filter { $0.kind == (kind == .movie ? .movie : .series) &&
-                            $0.externalIDs.tmdb.flatMap(Int.init) == title.tmdbID }
+                    let ranked = titles.flatMap { byID["\(kind.rawValue):\($0.tmdbID)"] ?? [] }
+                    if !identified.isEmpty || !runtime.isPreparing {
+                        rows[row] = UniversalHomeSignals.shelf(ranked)
                     }
-                    rows[row] = UniversalHomeSignals.shelf(ranked)
-                } catch { if !Task.isCancelled, metadataKey == key { metadataFailed = true } }
+                    audits[row] = .init(candidates: titles.count, matched: Set(ranked.map(Self.metadataID)).count,
+                        failure: identified.contains { $0.kind == (kind == .movie ? .movie : .series) } ? "none" : "no-eligible-tmdb-ids")
+                } catch {
+                    guard !Task.isCancelled, metadataKey == key else { return }
+                    metadataFailed = true
+                    audits[row] = .init(failure: Self.metadataFailure(error))
+                }
+                loadingRows.remove(row)
             }
-            guard key.enabled.contains(.streamingServices), let region = key.region else { return }
-            let prioritized = identified.sorted { ($0.dateAdded ?? "", $0.id) > ($1.dateAdded ?? "", $1.id) }
-            await loadStreaming(prioritized, region: region, client: client, key: key)
-        } catch { if !Task.isCancelled, metadataKey == key { metadataFailed = true } }
+            snapshotRevision &+= 1
+            if key.enabled.contains(.streamingServices) {
+                guard let region = key.region else {
+                    audits[.streamingServices] = .init(failure: "region-unavailable")
+                    metadataFailed = true
+                    return
+                }
+                let prioritized = identified.sorted { ($0.dateAdded ?? "", $0.id) > ($1.dateAdded ?? "", $1.id) }
+                await loadStreaming(prioritized, region: region, client: client, key: key)
+            }
+        } catch {
+            guard !Task.isCancelled, metadataKey == key else { return }
+            metadataFailed = true
+            for row in key.enabled { audits[row] = .init(failure: "catalog-read-failed") }
+        }
+    }
+
+    private static func metadataID(_ item: UnifiedLibraryItem) -> String {
+        "\(item.kind == .movie ? "movie" : "tv"):\(item.externalIDs.tmdb.flatMap(Int.init) ?? 0)"
+    }
+
+    private static func metadataFailure(_ error: Error) -> String {
+        switch error as? TMDBError {
+        case .notConfigured: "tmdb-not-configured"
+        case .unauthorized: "tmdb-unauthorized"
+        case .rateLimited: "tmdb-rate-limited"
+        case .network: "tmdb-network"
+        default: "tmdb-response-failed"
+        }
     }
 
     private func loadStreaming(_ items: [UnifiedLibraryItem], region: String,
                                client: TMDBTrendingClient, key: MetadataScope) async {
-        var byTitle: [String: [HomeStreamingService]] = [:]
-        for item in items {
+        let grouped = Dictionary(grouping: items, by: Self.metadataID)
+        var seen = Set<String>()
+        let ordered = items.filter { seen.insert(Self.metadataID($0)).inserted }
+        var libraries: [Int: HomeServiceLibrary] = [:]
+        var audit = HomeRowAudit(candidates: ordered.count, matched: 0,
+                                 failure: ordered.isEmpty ? "no-eligible-tmdb-ids" : "none")
+        defer {
+            if !Task.isCancelled, metadataKey == key {
+                if audit.failure == "none" && (!ordered.isEmpty || !runtime.isPreparing) { streaming = libraries }
+                audits[.streamingServices] = audit
+            }
+        }
+        for (offset, item) in ordered.enumerated() {
             guard !Task.isCancelled, metadataKey == key, let id = item.externalIDs.tmdb.flatMap(Int.init) else { return }
-            let kind: TrendingKind = item.kind == .movie ? .movie : .tv
-            let titleKey = "\(kind.rawValue):\(id)"
-            let services: [HomeStreamingService]
             do {
-                if let prior = byTitle[titleKey] { services = prior }
-                else {
-                    services = try await model.homeAvailability.services(client: client, kind: kind, id: id, region: region)
-                    byTitle[titleKey] = services
+                let kind: TrendingKind = item.kind == .movie ? .movie : .tv
+                let matches = try await model.homeAvailability.services(client: client, kind: kind, id: id, region: region)
+                guard !Task.isCancelled, metadataKey == key else { return }
+                if !matches.isEmpty { audit.matched += 1 }
+                let copies = grouped[Self.metadataID(item)] ?? []
+                for service in matches {
+                    if libraries[service.id, default: HomeServiceLibrary(service: service)].items.count < 120 {
+                        libraries[service.id, default: HomeServiceLibrary(service: service)].items.append(contentsOf: copies)
+                    }
                 }
+                if offset % 24 == 23 || (streaming.isEmpty && !libraries.isEmpty) {
+                    // Keep already restored buckets until the refresh is authoritative.
+                    streaming.merge(libraries) { old, new in
+                        old.items.count > new.items.count ? old : new
+                    }
+                    audits[.streamingServices] = audit
+                    snapshotRevision &+= 1
+                }
+                if HomeStreamingService.order.allSatisfy({ libraries[$0]?.items.count ?? 0 >= 120 }) { break }
             } catch {
                 guard !Task.isCancelled, metadataKey == key else { return }
+                audit.failure = Self.metadataFailure(error)
                 metadataFailed = true
-                if let failure = error as? TMDBError, failure != .badResponse { break }
-                byTitle[titleKey] = []
-                continue
+                if (error as? TMDBError) != .badResponse { break }
             }
-            guard !Task.isCancelled, metadataKey == key else { return }
-            for service in services {
-                streaming[service.id, default: HomeServiceLibrary(service: service)].items.append(item)
-            }
+        }
+        if audit.failure != "none" {
+            streaming.merge(libraries) { old, new in old.items.count > new.items.count ? old : new }
+        }
+    }
+
+    private func homeReport(_ visible: [UniversalHomeRow], media: [UniversalHomeRow: [UnifiedLibraryItem]],
+                            services: [Int: HomeServiceLibrary],
+                            sports: [UniversalHomeRow: [UniversalHomeSportsSnapshot.Entry]]) -> [String] {
+        UniversalHomeRow.allCases.map { row in
+            let count = media[row]?.count ?? currentChannels[row]?.count ?? sports[row]?.count ??
+                (row == .streamingServices ? services.count : 0)
+            let audit = audits[row] ?? HomeRowAudit(candidates: count, matched: count,
+                failure: sports[row]?.isEmpty == true ? "sports-hub-data-unavailable" : "none")
+            let enabled = !preferences.hidden.contains(row)
+            let live = row == .recentLive || row == .favoriteLive
+            let loading = enabled && (live ? liveLoading :
+                (sports[row] == nil && (!scope.ready || restoredKey != snapshotKey || loadingRows.contains(row))))
+            return "row=\(row.rawValue) enabled=\(enabled) loading=\(loading) candidates=\(audit.candidates) matched=\(audit.matched) displayed=\(visible.contains(row) ? count : 0) reason=\(audit.failure)"
         }
     }
 
@@ -461,7 +680,7 @@ struct HomeView: View {
                                     .buttonStyle(.plain)
                             }
                         }
-                    } else if let items = channels[row], !items.isEmpty {
+                    } else if let items = currentChannels[row], !items.isEmpty {
                         UniversalHomeRail(title: row.title) {
                             ForEach(items) { channel in
                                 Build111LiveTVContinueCard(card: .init(channel: channel),
@@ -481,6 +700,15 @@ struct HomeView: View {
                         }
                     }
                 }
+                if !unavailableRows.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Some Home sections are unavailable").font(.subheadline.weight(.semibold))
+                        Text(unavailableRows.map(\.title).joined(separator: ", "))
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Button("Retry") { revision &+= 1 }.font(.footnote)
+                    }
+                    .padding(.horizontal, 16)
+                }
             }
             .padding(.bottom, HomeFeedMetrics.bottomRunway)
             .kyroBottomClearance(base: 0)
@@ -489,6 +717,14 @@ struct HomeView: View {
             withAnimation(.easeOut(duration: SiloMetrics.normalDuration)) { scrolled = value }
         }
         .refreshable { await refreshHome() }
+    }
+
+    private var unavailableRows: [UniversalHomeRow] {
+        preferences.orderedRows.filter { row in
+            guard !preferences.hidden.contains(row), !loadingRows.contains(row),
+                  let reason = audits[row]?.failure else { return false }
+            return reason != "none" && reason != "saved-channels-not-in-connected-catalog"
+        }
     }
 
     private func mediaShelf(_ row: UniversalHomeRow, items: [UnifiedLibraryItem]) -> some View {

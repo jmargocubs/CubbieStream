@@ -25,6 +25,9 @@ struct CubbieStreamRootView: View {
     @State private var moviesMode = MoviesMode.initial
     @State private var moviesRootVisible = false
     @State private var moviesCanMinimize = false
+    @State private var showsMode = MoviesMode.initial
+    @State private var showsRootVisible = false
+    @State private var showsCanMinimize = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -68,10 +71,15 @@ struct CubbieStreamRootView: View {
             }
         }
         .collapsibleTabDock(
-            isPresented: model.selectedTab == .movies && moviesRootVisible,
-            canMinimize: moviesCanMinimize
+            isPresented: (model.selectedTab == .movies && moviesRootVisible)
+                || (model.selectedTab == .shows && showsRootVisible),
+            canMinimize: model.selectedTab == .shows ? showsCanMinimize : moviesCanMinimize
         ) {
-            MoviesModeSelector(mode: $moviesMode, usesAccessoryGlass: true)
+            if model.selectedTab == .shows {
+                MoviesModeSelector(mode: $showsMode, usesAccessoryGlass: true, libraryTitle: AppTab.shows.rawValue)
+            } else {
+                MoviesModeSelector(mode: $moviesMode, usesAccessoryGlass: true)
+            }
         }
         .toolbarBackground(AppPalette.background, for: .tabBar)
         .overlay {
@@ -172,8 +180,12 @@ struct CubbieStreamRootView: View {
                                     mode: $moviesMode,
                                     onDockVisibility: { moviesRootVisible = $0 },
                                     onScrollRange: { moviesCanMinimize = $0.permitsMinimizing(previous: moviesCanMinimize) })
-        case .shows: UnifiedMediaCatalogView(title: "TV Shows", kind: .series, runtime: model.unifiedLibrary,
-                                              artworkService: model.libraryService)
+        case .shows: MoviesTabView(runtime: model.unifiedLibrary,
+                                    onAddSource: { model.isPresentingSourcePicker = true },
+                                    mode: $showsMode,
+                                    onDockVisibility: { showsRootVisible = $0 },
+                                    onScrollRange: { showsCanMinimize = $0.permitsMinimizing(previous: showsCanMinimize) },
+                                    isTelevision: true)
         case .live: LiveTVView(service: iptv)
         case .discover: DiscoverView(model: model, path: $discoverPath)
         case .settings: SettingsView(model: model, iptv: iptv)

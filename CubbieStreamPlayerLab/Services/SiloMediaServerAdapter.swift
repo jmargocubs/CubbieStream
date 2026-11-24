@@ -105,7 +105,8 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
         let client = client(for: session)
         let page = try await client.itemPage(userID: session.userID, types: type, startIndex: startIndex,
                                              sortBy: sort.siloKey, sortOrder: sort.siloOrder,
-                                             genre: genre, isPlayed: watchFilter.siloIsPlayed)
+                                             genre: genre, isPlayed: watchFilter.siloIsPlayed,
+                                             includeStudios: kind == .series)
         return map(page, client: client)
     }
 
@@ -166,6 +167,21 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
         }
     }
 
+    func seriesCollectionItemIDs(session: MediaServerSession, collectionID: String) async throws -> Set<String> {
+        let client = client(for: session)
+        var ids = Set<String>()
+        var offset = 0
+        while true {
+            try Task.checkCancellation()
+            let page = try await client.itemPage(userID: session.userID, types: "Series", startIndex: offset,
+                                                 limit: 100, parentID: collectionID)
+            let count = ids.count
+            ids.formUnion(page.items.filter { $0.type == "Series" }.map(\.id))
+            offset += page.items.count
+            if page.items.isEmpty || ids.count == count || offset >= page.totalCount { return ids }
+        }
+    }
+
     func genres(session: MediaServerSession) async throws -> [String] {
         try await client(for: session).genres(userID: session.userID)
     }
@@ -190,6 +206,23 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
         let client = client(for: session)
         return try await client.episodes(seriesID: seriesID, seasonID: seasonID, userID: session.userID)
             .map { mediaItem(from: $0, client: client) }
+    }
+
+    func televisionEpisodes(session: MediaServerSession, seriesID: String, seasonID: String) async throws -> [MediaItem] {
+        let client = client(for: session)
+        var offset = 0
+        var rows: [JellyfinItem] = []
+        var seen = Set<String>()
+        while true {
+            try Task.checkCancellation()
+            let page = try await client.televisionEpisodes(seriesID: seriesID, seasonID: seasonID, userID: session.userID,
+                                                           offset: offset, limit: 100)
+            let fresh = page.items.filter { seen.insert($0.id).inserted }
+            rows += fresh
+            offset += page.items.count
+            if fresh.isEmpty || offset >= page.totalCount { break }
+        }
+        return rows.map { mediaItem(from: $0, client: client, includesTechnicalMetadata: true) }
     }
 
     func item(session: MediaServerSession, id: String) async throws -> MediaItem {
@@ -303,7 +336,8 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
         MediaServerPage(items: page.items.map { mediaItem(from: $0, client: client) }, totalCount: page.totalCount)
     }
 
-    private func mediaItem(from item: JellyfinItem, client: JellyfinAPIClient) -> MediaItem {
+    private func mediaItem(from item: JellyfinItem, client: JellyfinAPIClient,
+                           includesTechnicalMetadata: Bool = false) -> MediaItem {
         let kind: MediaKind = item.type == "Episode" ? .episode : item.type == "Movie" ? .movie : .series
         let year = item.premiereDate.flatMap { Int($0.prefix(4)) }
         let minutes = item.runTimeTicks.map { Int($0 / 600_000_000) }
@@ -337,7 +371,7 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
                          tmdbID: Self.verifiedTMDBID(item.providerIds),
                          tvdbID: Self.verifiedTVDBID(item.providerIds),
                          imdbID: Self.verifiedIMDbID(item.providerIds))
-        if kind == .movie {
+        if kind == .movie || (kind == .series && (item.criticRating != nil || item.studios?.isEmpty == false)) || includesTechnicalMetadata {
             let video = item.mediaStreams?.first { $0.type.caseInsensitiveCompare("Video") == .orderedSame }
             let audio = item.mediaStreams?.first { $0.type.caseInsensitiveCompare("Audio") == .orderedSame }
             result.movieMetadata = MovieProviderMetadata(studios: item.studios?.compactMap(\.name),

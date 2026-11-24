@@ -262,6 +262,14 @@ struct JellyfinAPIClient {
         return response.items
     }
 
+    func televisionEpisodes(seriesID: String, seasonID: String, userID: String,
+                            offset: Int, limit: Int) async throws -> JellyfinItemsPage {
+        let response: JellyfinItemsResponse = try await request(
+            path: "Shows/\(seriesID)/Episodes?UserId=\(userID)&SeasonId=\(seasonID)&StartIndex=\(offset)&Limit=\(limit)&Fields=Overview,ProviderIds,MediaStreams&EnableUserData=true")
+        return JellyfinItemsPage(items: response.items, totalCount: response.totalRecordCount ?? (response.items.count < limit
+                                 ? offset + response.items.count : offset + response.items.count + 1))
+    }
+
     /// True only for URLs on the connected server's own origin. The Silo token is attached to
     /// artwork requests, so a URL for any other host must never reach this client.
     func isServerOrigin(_ url: URL) -> Bool {

@@ -79,6 +79,7 @@ protocol MediaServerAdapter: MediaSegmentProvider, Sendable {
     func nextUpPage(session: MediaServerSession, seriesID: String?, limit: Int) async throws -> MediaServerPage
     func seasons(session: MediaServerSession, seriesID: String) async throws -> [MediaItem]
     func episodes(session: MediaServerSession, seriesID: String, seasonID: String) async throws -> [MediaItem]
+    func televisionEpisodes(session: MediaServerSession, seriesID: String, seasonID: String) async throws -> [MediaItem]
     func item(session: MediaServerSession, id: String) async throws -> MediaItem
     func providerIDPage(session: MediaServerSession, kind: MediaKind,
                         startIndex: Int, limit: Int) async throws -> MediaServerProviderIDPage
@@ -96,6 +97,7 @@ protocol MediaServerAdapter: MediaSegmentProvider, Sendable {
     /// The movies and series inside one collection. Optional.
     func collectionItems(session: MediaServerSession, collectionID: String) async throws -> [MediaItem]
     func movieCollectionItemIDs(session: MediaServerSession, collectionID: String) async throws -> Set<String>
+    func seriesCollectionItemIDs(session: MediaServerSession, collectionID: String) async throws -> Set<String>
     func movieCatalogPage(session: MediaServerSession, startIndex: Int) async throws -> MediaServerPage
     func movieDetails(session: MediaServerSession, id: String) async throws -> MediaItem
 }
@@ -105,6 +107,9 @@ extension MediaSegmentProvider {
 }
 
 extension MediaServerAdapter {
+    func televisionEpisodes(session: MediaServerSession, seriesID: String, seasonID: String) async throws -> [MediaItem] {
+        try await episodes(session: session, seriesID: seriesID, seasonID: seasonID)
+    }
     func movieCatalogPage(session: MediaServerSession, startIndex: Int) async throws -> MediaServerPage {
         try await libraryPage(session: session, kind: .movie, startIndex: startIndex,
                               sort: .title, genre: nil, watchFilter: .all)
@@ -112,6 +117,9 @@ extension MediaServerAdapter {
 
     func movieCollectionItemIDs(session: MediaServerSession, collectionID: String) async throws -> Set<String> {
         Set(try await collectionItems(session: session, collectionID: collectionID).filter { $0.kind == .movie }.map(\.id))
+    }
+    func seriesCollectionItemIDs(session: MediaServerSession, collectionID: String) async throws -> Set<String> {
+        Set(try await collectionItems(session: session, collectionID: collectionID).filter { $0.kind == .series }.map(\.id))
     }
     func movieDetails(session: MediaServerSession, id: String) async throws -> MediaItem {
         try await item(session: session, id: id)

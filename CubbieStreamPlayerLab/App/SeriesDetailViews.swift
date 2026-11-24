@@ -84,6 +84,8 @@ struct SeriesEpisodeCard: View {
     let episode: MediaItem
     let loader: SiloArtworkLoader
     var seriesFallback: [URL] = []
+    var titleLineLimit: Int = 1
+    var announcesUpNext = true
     let isCurrent: Bool
     let tag: String?
     let isBusy: Bool
@@ -98,7 +100,7 @@ struct SeriesEpisodeCard: View {
                 Button(action: onSelect) { still }
                     .buttonStyle(.plain)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(SeriesEpisodeCaption.accessibilityLabel(for: episode, isUpNext: isCurrent))
+                    .accessibilityLabel(SeriesEpisodeCaption.accessibilityLabel(for: episode, isUpNext: isCurrent && announcesUpNext))
                     .accessibilityHint("Selects this episode")
                     .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
                 Button(action: onPlay) {
@@ -161,7 +163,7 @@ struct SeriesEpisodeCard: View {
             Text(SeriesEpisodeCaption.railTitle(for: episode))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(isCurrent ? SiloColor.onSurface : SiloColor.onSurface.opacity(0.92))
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : titleLineLimit)
                 .multilineTextAlignment(.leading)
             if let metadata = SeriesEpisodeCaption.railMetadata(for: episode) {
                 Text(metadata).font(.caption.weight(.medium)).foregroundStyle(SiloColor.secondaryText).lineLimit(1)
@@ -216,6 +218,9 @@ struct SeriesEpisodesSection: View {
     let isPreparingPlayback: Bool
     let loader: SiloArtworkLoader
     var seriesFallback: [URL] = []
+    var episodeLoader: ((MediaItem) -> SiloArtworkLoader)? = nil
+    var episodeTitleLineLimit: Int = 1
+    var currentIsVerifiedNextUp = true
     var errorMessage: String? = nil
     var onRetry: (() -> Void)? = nil
     let onSelectSeason: (MediaItem) -> Void
@@ -270,9 +275,13 @@ struct SeriesEpisodesSection: View {
                 ForEach(episodes) { episode in
                     let isCurrent = episode.id == currentEpisodeID
                     SeriesEpisodeCard(
-                        episode: episode, loader: loader, seriesFallback: seriesFallback, isCurrent: isCurrent,
-                        tag: isCurrent ? SeriesEpisodeCaption.tag(for: episode, primaryEpisodeID: currentEpisodeID,
-                                                                  pickedByViewer: currentIsViewerPick) : nil,
+                        episode: episode, loader: episodeLoader?(episode) ?? loader, seriesFallback: seriesFallback,
+                        titleLineLimit: episodeTitleLineLimit,
+                        announcesUpNext: currentIsVerifiedNextUp || SeriesEpisodeCaption.progress(for: episode) != nil,
+                        isCurrent: isCurrent,
+                        tag: isCurrent && (currentIsViewerPick || currentIsVerifiedNextUp || SeriesEpisodeCaption.progress(for: episode) != nil)
+                            ? SeriesEpisodeCaption.tag(for: episode, primaryEpisodeID: currentEpisodeID,
+                                                       pickedByViewer: currentIsViewerPick) : nil,
                         isBusy: isPreparingPlayback,
                         onSelect: { onSelectEpisode(episode) },
                         onPlay: { onPlay(episode) })

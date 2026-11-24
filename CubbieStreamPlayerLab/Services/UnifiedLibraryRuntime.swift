@@ -168,6 +168,152 @@ final class UnifiedLibraryRuntime {
 
     func movieDiscovery() async throws -> MoviesDiscovery { try await index.movieDiscovery() }
 
+    func series(_ query: MoviesBrowseQuery, offset: Int = 0, limit: Int = 48) async throws -> MoviesBrowsePage {
+        try await index.series(query, offset: offset, limit: limit)
+    }
+
+    func seriesDiscovery() async throws -> MoviesDiscovery { try await index.seriesDiscovery() }
+
+    func seriesCollectionMembers(providerID: UnifiedProviderID, collectionID: String) async throws -> Set<String> {
+        guard let (adapter, session) = serverSessions[providerID], adapter.supportsCollections else { return [] }
+        let ids = try await adapter.seriesCollectionItemIDs(session: session, collectionID: collectionID)
+        return Set(ids.map { UnifiedAvailability(providerID: providerID, providerItemID: $0, isPlayable: false).id })
+    }
+
+    func refreshSeries() async {
+        for provider in providers {
+            guard !Task.isCancelled else { return }
+            do {
+                if let iptvService, provider.id.rawValue.hasPrefix("xtream:"),
+                   let uuid = UUID(uuidString: String(provider.id.rawValue.dropFirst("xtream:".count))) {
+                    try await iptvService.refreshVODCatalog(providerID: uuid, kind: .series)
+                }
+                if try await index.refresh(providerID: provider.id, kind: .series, force: true) != nil {
+                    catalogGeneration &+= 1
+                }
+            } catch { /* Keep the existing snapshot on refresh failure. */ }
+        }
+    }
+
+    func televisionFeeds() async throws -> [TelevisionFeed] {
+        let generation = catalogGeneration
+        let contexts = serverSessions
+        let kinds = TelevisionFeed.Kind.allCases
+        let fetched = await withTaskGroup(of: [(UnifiedProviderID, TelevisionFeed.Kind, [MediaItem])].self) { group in
+            for (id, (adapter, session)) in contexts {
+                group.addTask {
+                    var result: [(UnifiedProviderID, TelevisionFeed.Kind, [MediaItem])] = []
+                    // One request at a time per provider; never enumerate every episode.
+                    for kind in kinds where !Task.isCancelled {
+                        let page = try? await adapter.discoveryPage(session: session, kind: kind.discovery, startIndex: 0)
+                        result.append((id, kind, Array((page?.items ?? []).prefix(40))))
+                    }
+                    return result
+                }
+            }
+            var result: [(UnifiedProviderID, TelevisionFeed.Kind, [MediaItem])] = []
+            for await values in group { result += values }
+            return result
+        }
+        try Task.checkCancellation()
+        var parentIDs = Set<String>()
+        for (provider, _, items) in fetched {
+            for item in items where item.kind == .episode {
+                if let id = item.seriesID { parentIDs.insert(Self.seriesSourceID(provider, id)) }
+            }
+        }
+        let series = try await index.seriesMatching(parentIDs)
+        guard generation == catalogGeneration else { throw CancellationError() }
+        return kinds.compactMap { kind in
+            var seen = Set<String>()
+            var rows: [TelevisionFeed.Entry] = []
+            for (provider, _, items) in fetched.filter({ $0.1 == kind }).sorted(by: { $0.0.rawValue < $1.0.rawValue }) {
+                for item in items where item.kind == .episode {
+                    guard let parent = item.seriesID, let show = series[Self.seriesSourceID(provider, parent)],
+                          let record = Self.seriesEpisode(item, provider: provider, seriesID: show.id),
+                          let source = record.availability.first, seen.insert(source.id).inserted,
+                          kind != .resume || MoviePlaybackIntent.resumeSource(for: record) != nil,
+                          kind != .nextUp || !item.isPlayed else { continue }
+                    if rows.count < 80 { rows.append(.init(series: show, episode: item, source: source)) }
+                }
+            }
+            return rows.isEmpty ? nil : TelevisionFeed(kind: kind, entries: rows)
+        }
+    }
+
+    private static func seriesSourceID(_ provider: UnifiedProviderID, _ opaqueID: String) -> String {
+        UnifiedAvailability(providerID: provider, providerItemID: opaqueID, isPlayable: false).id
+    }
+
+    private static func seriesEpisode(_ item: MediaItem, provider: UnifiedProviderID,
+                                      seriesID: String) -> UnifiedLibraryItem? {
+        guard item.kind == .episode,
+              let identity = UnifiedEpisodeIdentity(parentSeriesID: seriesID, seasonNumber: item.seasonNumber,
+                                                   episodeNumber: item.episodeNumber) else { return nil }
+        let ids = UnifiedExternalIDs(tmdb: item.tmdbID.map(String.init), tvdb: item.tvdbID.map(String.init), imdb: item.imdbID)
+        let source = UnifiedAvailability(providerID: provider, providerItemID: item.id, isPlayable: true,
+                                         progress: .init(positionSeconds: Double(item.resumePositionTicks) / 10_000_000,
+                                                         isPlayed: item.isPlayed),
+                                         quality: item.movieMetadata?.height.map { .init(height: $0, bitrate: nil) })
+        return .init(id: source.id, title: item.title, year: item.year, kind: .episode, externalIDs: ids,
+                     episode: identity, availability: [source], overview: item.overview,
+                     runtimeMinutes: item.runtimeMinutes, rating: item.rating, dateAdded: item.dateCreated)
+    }
+
+    func seriesInventory(_ series: UnifiedLibraryItem) async -> SeriesInventory {
+        var inventory = SeriesInventory()
+        for source in series.availability where !Task.isCancelled {
+            do {
+                if let (adapter, session) = serverSessions[source.providerID] {
+                    let seasons = try await adapter.seasons(session: session, seriesID: source.providerItemID)
+                    for season in seasons {
+                        guard let number = season.seasonNumber, number >= 0 else { continue }
+                        inventory.seasons[number, default: []].append(.init(series: source, seasonID: season.id))
+                    }
+                    if let feed = try? await adapter.nextUpPage(session: session, seriesID: source.providerItemID, limit: 5),
+                       let episode = feed.items.first(where: { $0.kind == .episode && $0.seriesID == source.providerItemID &&
+                           !$0.isPlayed && $0.seasonNumber != nil && $0.episodeNumber != nil }),
+                       let season = episode.seasonNumber {
+                        inventory.nextUp.append((Self.seriesSourceID(source.providerID, episode.id), season))
+                    }
+                } else if let iptvService, IPTVVODItemID.parse(source.providerItemID)?.part == .series {
+                    let episodes = try await iptvService.seriesEpisodes(itemID: source.providerItemID)
+                    for (number, items) in Dictionary(grouping: episodes, by: \.seasonNumber) {
+                        guard let number, number >= 0 else { continue }
+                        inventory.seasons[number, default: []].append(.init(series: source, seasonID: nil, embedded: items))
+                    }
+                }
+            } catch { inventory.partial = true }
+        }
+        return inventory
+    }
+
+    func seriesSeason(_ number: Int, inventory: SeriesInventory, seriesID: String) async -> SeriesSeasonEpisodes {
+        var result = SeriesSeasonEpisodes()
+        var records: [UnifiedLibraryItem] = []
+        for ref in inventory.seasons[number] ?? [] where !Task.isCancelled {
+            do {
+                let items: [MediaItem]
+                if let season = ref.seasonID {
+                    guard let (adapter, session) = serverSessions[ref.series.providerID] else {
+                        result.partial = true
+                        continue
+                    }
+                    items = try await adapter.televisionEpisodes(session: session, seriesID: ref.series.providerItemID, seasonID: season)
+                } else { items = ref.embedded }
+                for item in items where item.seasonNumber == number &&
+                    (item.seriesID == nil || item.seriesID == ref.series.providerItemID) {
+                    guard let record = Self.seriesEpisode(item, provider: ref.series.providerID, seriesID: seriesID),
+                          let source = record.availability.first else { continue }
+                    records.append(record)
+                    result.providerItems[source.id] = item
+                }
+            } catch { result.partial = true }
+        }
+        result.items = SeriesLibraryPolicy.episodes(records)
+        return result
+    }
+
     /// Refresh only the bounded first page of resume items, after drawing cached discovery.
     func refreshMovieResume() async throws -> MoviesDiscovery {
         let generation = catalogGeneration

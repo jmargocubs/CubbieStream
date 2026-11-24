@@ -11,6 +11,8 @@ struct MoviesTabView: View {
     @Binding var mode: MoviesMode
     let onDockVisibility: (Bool) -> Void
     let onScrollRange: (TabDockScrollRange) -> Void
+    var isTelevision = false
+    @State private var televisionFeeds: [TelevisionFeed] = []
     @State private var query = MoviesBrowseQuery()
     @State private var search = ""
     @State private var showsSearch = false
@@ -23,6 +25,7 @@ struct MoviesTabView: View {
     @State private var retry = 0
     @State private var collections: [MovieCollectionRoute] = []
     @State private var collectionLoadID: String?
+    @State private var completedTVCollectionsKey: String?
     @State private var collectionError = false
     @FocusState private var searchFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -64,7 +67,8 @@ struct MoviesTabView: View {
                 .task(id: collectionsKey) { await loadCollections(key: collectionsKey) }
             case .browse:
                 MoviesGridPage(runtime: runtime, query: query, onRefresh: refreshCatalog,
-                               onAddSource: onAddSource, onDockScrollRange: dockScrollRange) { genres in
+                               onAddSource: onAddSource, onDockScrollRange: dockScrollRange,
+                               isTelevision: isTelevision) { genres in
                     header
                     filters(genres: genres)
                 }
@@ -75,7 +79,7 @@ struct MoviesTabView: View {
         .scrollIndicators(.hidden)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !usesNativeDock {
-                MoviesModeSelector(mode: $mode)
+                MoviesModeSelector(mode: $mode, libraryTitle: libraryTitle)
                     .padding(.horizontal, SiloMetrics.padding)
             }
         }
@@ -86,20 +90,30 @@ struct MoviesTabView: View {
             if option != .browse { closeSearch() }
         }
         .navigationDestination(for: MovieDetailRoute.self) { route in
-            MovieCinematicDetailView(movie: route.movie, runtime: runtime, autoplayResume: route.autoplayResume)
+            if route.movie.kind == .series {
+                UnifiedSeriesDetailView(series: route.movie, runtime: runtime, initialEpisode: route.episode)
+            } else {
+                MovieCinematicDetailView(movie: route.movie, runtime: runtime, autoplayResume: route.autoplayResume)
+            }
         }
         .navigationDestination(for: MovieCollectionRoute.self) { collection in
-            MovieCollectionPage(route: collection, runtime: runtime)
+            MovieCollectionPage(route: collection, runtime: runtime, isTelevision: isTelevision)
         }
         .navigationDestination(for: MovieShelfRoute.self) { route in
-            MoviesGridPage(runtime: runtime, query: route.query, onRefresh: refreshCatalog) { _ in
+            MoviesGridPage(runtime: runtime, query: route.query, onRefresh: refreshCatalog,
+                           isTelevision: isTelevision) { _ in
                 EmptyView()
             }
             .navigationTitle(route.title).navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)
         }
+        .navigationDestination(for: TelevisionFeed.Kind.self) { kind in
+            TelevisionEpisodeShelfPage(kind: kind, entries: televisionFeeds.first { $0.kind == kind }?.entries ?? [],
+                                       runtime: runtime)
+        }
         .task(id: runtime.catalogGeneration) {
-            let count = try? await runtime.movieCount()
+            let count = if isTelevision { try? await runtime.seriesDiscovery().totalCount }
+                else { try? await runtime.movieCount() }
             if !Task.isCancelled { movieCount = count }
         }
         .onChange(of: playback.presentation) { previous, current in
@@ -112,28 +126,42 @@ struct MoviesTabView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 0) {
                     header
-                    if !recommendedShelves.isEmpty {
+                    if !recommendedShelves.isEmpty || !televisionFeeds.isEmpty {
                         LazyVStack(spacing: SiloMetrics.largePadding) {
+                            if isTelevision {
+                                ForEach(televisionFeeds.filter { $0.kind != .recent }) { feed in
+                                    TelevisionEpisodeShelf(feed: feed, runtime: runtime)
+                                }
+                            }
                             ForEach(recommendedShelves) { shelf in
                                 MovieShelfRow(shelf: shelf, runtime: runtime, viewportWidth: geometry.size.width)
+                                if isTelevision, shelf.query.shelf == .added,
+                                   let recent = televisionFeeds.first(where: { $0.kind == .recent }) {
+                                    TelevisionEpisodeShelf(feed: recent, runtime: runtime)
+                                }
+                            }
+                            if isTelevision, !recommendedShelves.contains(where: { $0.query.shelf == .added }),
+                               let recent = televisionFeeds.first(where: { $0.kind == .recent }) {
+                                TelevisionEpisodeShelf(feed: recent, runtime: runtime)
                             }
                         }
                         .padding(.bottom, SiloMetrics.largePadding)
                     } else if discoveryError {
-                        SiloErrorView(message: "Couldn’t read movie recommendations.", onRetry: { retry &+= 1 })
+                        SiloErrorView(message: isTelevision ? "Couldn’t read TV recommendations." : "Couldn’t read movie recommendations.",
+                                      onRetry: { retry &+= 1 })
                             .frame(minHeight: 280)
                     } else if discovery == nil || runtime.isPreparing {
                         SiloPosterRowsSkeleton(leadingStillRow: true)
                     } else {
                         VStack(spacing: SiloMetrics.smallPadding) {
-                            SiloEmptyStateView(icon: "film", title: discovery?.totalCount == 0
-                                               ? "No movies available" : "No discovery shelves yet",
+                            SiloEmptyStateView(icon: isTelevision ? "tv" : "film", title: discovery?.totalCount == 0
+                                               ? (isTelevision ? "No shows available" : "No movies available") : "No discovery shelves yet",
                                                subtitle: runtime.preparationError)
                             if runtime.providers.isEmpty {
                                 Button("Add a source", action: onAddSource)
                                     .buttonStyle(SiloSecondaryButtonStyle()).frame(width: 200)
                             } else if (discovery?.totalCount ?? 0) > 0 {
-                                Button("Browse Movies") { select(.browse) }
+                                Button(isTelevision ? "Browse TV Shows" : "Browse Movies") { select(.browse) }
                                     .buttonStyle(SiloSecondaryButtonStyle()).frame(width: 200)
                             }
                         }.frame(minHeight: 280)
@@ -144,6 +172,11 @@ struct MoviesTabView: View {
             .reportsTabDockScrollRange(dockScrollRange)
         }
         .task(id: "\(runtime.catalogGeneration)|\(retry)") { await loadDiscovery() }
+        .task(id: "\(runtime.catalogGeneration)|\(retry)") {
+            if isTelevision, let feeds = try? await runtime.televisionFeeds(), !Task.isCancelled {
+                televisionFeeds = feeds
+            }
+        }
         .task(id: runtime.catalogGeneration) { await loadTrending() }
         .refreshable { await refreshCatalog(); retry &+= 1 }
     }
@@ -160,29 +193,35 @@ struct MoviesTabView: View {
     private func loadTrending() async {
         let generation = runtime.catalogGeneration
         trending = nil
-        guard let count = try? await runtime.movieCount(), count > 0, !Task.isCancelled else { return }
+        let count = if isTelevision { try? await runtime.seriesDiscovery().totalCount }
+            else { try? await runtime.movieCount() }
+        guard (count ?? 0) > 0, !Task.isCancelled else { return }
         let client = TMDBTrendingClient()
         guard client.isConfigured else { return }
         if trendsFetchedAt.map({ Date().timeIntervalSince($0) < TrendingModel.refreshInterval }) != true {
-            guard let titles = try? await client.weeklyTrending(.movie), !Task.isCancelled else { return }
+            guard let titles = try? await client.weeklyTrending(isTelevision ? .tv : .movie), !Task.isCancelled else { return }
             var seen = Set<String>()
             trendIDs = titles.map { String($0.tmdbID) }.filter { seen.insert($0).inserted }
             trendsFetchedAt = Date()
         }
         let query = MoviesBrowseQuery(shelf: .trending(trendIDs))
-        guard !trendIDs.isEmpty, let page = try? await runtime.movies(query),
+        let page = if isTelevision { try? await runtime.series(query) } else { try? await runtime.movies(query) }
+        guard !trendIDs.isEmpty, let page,
               !Task.isCancelled, generation == runtime.catalogGeneration, !page.items.isEmpty else { return }
-        trending = MoviesShelf(title: "Trending on TMDB", query: query, items: page.items)
+        trending = MoviesShelf(title: isTelevision ? "Trending Shows on TMDB" : "Trending on TMDB", query: query, items: page.items)
     }
+
+    private var libraryTitle: String { isTelevision ? "TV Shows" : "Movies" }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Movies").font(.siloTitle).foregroundStyle(SiloColor.onSurface)
+                    Text(libraryTitle).font(.siloTitle).foregroundStyle(SiloColor.onSurface)
                         .accessibilityAddTraits(.isHeader)
                     if let movieCount {
-                        Text(movieCount == 1 ? "1 movie" : "\(movieCount.formatted()) movies")
+                        Text(isTelevision ? (movieCount == 1 ? "1 show" : "\(movieCount.formatted()) shows")
+                             : (movieCount == 1 ? "1 movie" : "\(movieCount.formatted()) movies"))
                             .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
                     }
                 }
@@ -200,7 +239,8 @@ struct MoviesTabView: View {
                         .foregroundStyle(SiloColor.onSurface)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(showsSearch ? "Close movie search" : "Search movies")
+                .accessibilityLabel(showsSearch ? (isTelevision ? "Close TV search" : "Close movie search")
+                                    : (isTelevision ? "Search TV shows" : "Search movies"))
             }
             .padding(.horizontal, SiloMetrics.padding)
             .padding(.vertical, SiloMetrics.smallPadding)
@@ -222,11 +262,11 @@ struct MoviesTabView: View {
     private func loadDiscovery() async {
         let generation = runtime.catalogGeneration
         do {
-            let data = try await runtime.movieDiscovery()
+            let data = try await (isTelevision ? runtime.seriesDiscovery() : runtime.movieDiscovery())
             guard !Task.isCancelled, generation == runtime.catalogGeneration else { return }
             discovery = data
             discoveryError = false
-            if let fresh = try? await runtime.refreshMovieResume(),
+            if !isTelevision, let fresh = try? await runtime.refreshMovieResume(),
                !Task.isCancelled, generation == runtime.catalogGeneration {
                 discovery = fresh
             }
@@ -242,7 +282,7 @@ struct MoviesTabView: View {
             if showsSearch {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(SiloColor.secondaryText)
-                    TextField("Search movies", text: $search)
+                    TextField(isTelevision ? "Search TV shows" : "Search movies", text: $search)
                         .focused($searchFocused).submitLabel(.search).autocorrectionDisabled()
                         .onAppear { searchFocused = true }
                         .onSubmit { query.search = search }
@@ -312,6 +352,7 @@ struct MoviesTabView: View {
     }
 
     private func loadCollections(key: String) async {
+        if isTelevision, completedTVCollectionsKey == key { return }
         var results: [MovieCollectionRoute] = []
         var failed = false
         for provider in collectionProviders {
@@ -321,24 +362,47 @@ struct MoviesTabView: View {
                 while !Task.isCancelled {
                     let page = try await runtime.movieCollections(providerID: provider, offset: offset)
                     let fresh = page.filter { seen.insert($0.id).inserted }
-                    results += fresh.map { MovieCollectionRoute(providerID: provider, collection: $0) }
+                    for collection in fresh {
+                        if isTelevision {
+                            do {
+                                let members = try await runtime.seriesCollectionMembers(providerID: provider, collectionID: collection.id)
+                                if !members.isEmpty {
+                                    results.append(MovieCollectionRoute(providerID: provider, collection: collection, seriesMembers: members))
+                                }
+                            } catch { failed = true }
+                        } else {
+                            results.append(MovieCollectionRoute(providerID: provider, collection: collection))
+                        }
+                    }
+                    if isTelevision, !results.isEmpty, !Task.isCancelled, key == collectionsKey {
+                        collections = sortedCollections(results)
+                        collectionLoadID = key
+                    }
                     guard !page.isEmpty, fresh.count == page.count else { break }
                     offset += page.count
                 }
             } catch { failed = true }
         }
         guard !Task.isCancelled, key == collectionsKey else { return }
-        collections = results.sorted { $0.collection.title.localizedStandardCompare($1.collection.title) == .orderedAscending }
+        collections = sortedCollections(results)
         collectionError = failed
         collectionLoadID = key
+        if isTelevision, !failed { completedTVCollectionsKey = key }
     }
 
-    private func refreshCatalog() async { await runtime.refreshMovies() }
+    private func sortedCollections(_ routes: [MovieCollectionRoute]) -> [MovieCollectionRoute] {
+        routes.sorted { $0.collection.title.localizedStandardCompare($1.collection.title) == .orderedAscending }
+    }
+
+    private func refreshCatalog() async {
+        if isTelevision { await runtime.refreshSeries() } else { await runtime.refreshMovies() }
+    }
 }
 
 struct MoviesModeSelector: View {
     @Binding var mode: MoviesMode
     var usesAccessoryGlass = false
+    var libraryTitle = "Movies"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -356,7 +420,7 @@ struct MoviesModeSelector: View {
         }
         .frame(maxWidth: usesAccessoryGlass ? .infinity : nil)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Movies browsing mode")
+        .accessibilityLabel("\(libraryTitle) browsing mode")
     }
 
     private var chips: some View {
@@ -382,6 +446,7 @@ struct MoviesModeSelector: View {
 struct MovieDetailRoute: Hashable {
     let movie: UnifiedLibraryItem
     var autoplayResume = false
+    var episode: SeriesEpisodeSelection? = nil
 }
 
 private struct MovieShelfRoute: Hashable {
@@ -424,7 +489,7 @@ private struct MovieShelfRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(.isHeader)
-            .accessibilityHint("See all movies in this shelf")
+            .accessibilityHint(shelf.items.first?.kind == .series ? "See all shows in this shelf" : "See all movies in this shelf")
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: cardSpacing) {
                     ForEach(shelf.items) { item in
@@ -441,20 +506,23 @@ private struct MovieShelfRow: View {
 private struct MovieCollectionRoute: Hashable, Identifiable {
     let providerID: UnifiedProviderID
     let collection: MediaCollection
+    var seriesMembers: Set<String>? = nil
     var id: String { "\(providerID.rawValue)|\(collection.id)" }
 }
 
 private struct MovieCollectionPage: View {
     let route: MovieCollectionRoute
     let runtime: UnifiedLibraryRuntime
+    var isTelevision = false
     @State private var members: Set<String>?
     @State private var error = false
     @State private var retry = 0
 
     var body: some View {
         Group {
-            if let members {
-                MoviesGridPage(runtime: runtime, query: MoviesBrowseQuery(collectionMembers: members), onRefresh: load) { _ in
+            if let members = members ?? route.seriesMembers {
+                MoviesGridPage(runtime: runtime, query: MoviesBrowseQuery(collectionMembers: members), onRefresh: load,
+                               isTelevision: isTelevision) { _ in
                     if let overview = route.collection.overview, !overview.isEmpty {
                         Text(overview).font(.siloBody).padding(SiloMetrics.padding)
                     }
@@ -473,7 +541,11 @@ private struct MovieCollectionPage: View {
 
     private func load() async {
         do {
-            let result = try await runtime.movieCollectionMembers(providerID: route.providerID, collectionID: route.collection.id)
+            let result = if isTelevision {
+                try await runtime.seriesCollectionMembers(providerID: route.providerID, collectionID: route.collection.id)
+            } else {
+                try await runtime.movieCollectionMembers(providerID: route.providerID, collectionID: route.collection.id)
+            }
             guard !Task.isCancelled else { return }
             members = result; error = false
         } catch { if !Task.isCancelled { self.error = true } }
@@ -486,6 +558,7 @@ private struct MoviesGridPage<Header: View>: View {
     let onRefresh: () async -> Void
     var onAddSource: (() -> Void)? = nil
     var onDockScrollRange: ((TabDockScrollRange) -> Void)? = nil
+    var isTelevision = false
     @ViewBuilder let header: ([String]) -> Header
     @State private var records: [UnifiedLibraryItem] = []
     @State private var genres: [String] = []
@@ -509,7 +582,8 @@ private struct MoviesGridPage<Header: View>: View {
                         ForEach(0..<(columns.count * 4), id: \.self) { _ in SiloPosterSkeletonCard() }
                     }.padding(.horizontal, SiloMetrics.padding).accessibilityLabel("Loading movies")
                 } else if records.isEmpty && error {
-                    SiloErrorView(message: "Couldn’t read the saved Movies catalog.", onRetry: { retry &+= 1 }).frame(minHeight: 280)
+                    SiloErrorView(message: isTelevision ? "Couldn’t read the saved TV catalog." : "Couldn’t read the saved Movies catalog.",
+                                  onRetry: { retry &+= 1 }).frame(minHeight: 280)
                 } else if records.isEmpty {
                     empty
                 } else {
@@ -543,7 +617,9 @@ private struct MoviesGridPage<Header: View>: View {
     private var empty: some View {
         VStack(spacing: SiloMetrics.padding) {
             let filtered = !query.search.isEmpty || query.genre != nil || query.watch != .all
-            SiloEmptyStateView(icon: "film", title: filtered ? "No matching movies" : "No movies available",
+            SiloEmptyStateView(icon: isTelevision ? "tv" : "film",
+                               title: isTelevision ? (filtered ? "No matching shows" : "No shows available")
+                                   : (filtered ? "No matching movies" : "No movies available"),
                                subtitle: filtered ? "Try changing the search or filters." : runtime.preparationError)
             if let onAddSource, runtime.providers.isEmpty, !filtered {
                 Button("Add a source", action: onAddSource).buttonStyle(SiloSecondaryButtonStyle()).frame(width: 200)
@@ -566,7 +642,7 @@ private struct MoviesGridPage<Header: View>: View {
         // Preserve the active scroll anchor on a catalog refresh, including on a later page.
         let limit = changedQuery ? 48 : max(48, records.count)
         do {
-            let page = try await runtime.movies(query, limit: limit)
+            let page = try await fetch(limit: limit)
             guard !Task.isCancelled, request == requestID, generation == runtime.catalogGeneration else { return }
             records = page.items; genres = page.genres; next = page.nextOffset
             loadedQuery = query; loadedGeneration = generation
@@ -583,10 +659,15 @@ private struct MoviesGridPage<Header: View>: View {
         isPaging = true; error = false
         defer { if request == requestID { isPaging = false } }
         do {
-            let page = try await runtime.movies(query, offset: offset)
+            let page = try await fetch(offset: offset)
             guard !Task.isCancelled, request == requestID, generation == runtime.catalogGeneration else { return }
             records += page.items; next = page.nextOffset
         } catch { if !Task.isCancelled, request == requestID { self.error = true } }
+    }
+
+    private func fetch(offset: Int = 0, limit: Int = 48) async throws -> MoviesBrowsePage {
+        if isTelevision { return try await runtime.series(query, offset: offset, limit: limit) }
+        return try await runtime.movies(query, offset: offset, limit: limit)
     }
 }
 

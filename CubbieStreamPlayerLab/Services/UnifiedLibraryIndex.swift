@@ -28,6 +28,9 @@ actor UnifiedLibraryIndex {
     private var importsInFlight = Set<String>()
     private let pageSize = 250
     private var movieSnapshot: [UnifiedLibraryItem]?
+    private var seriesSnapshot: [UnifiedLibraryItem]?
+    private var seriesDiscoverySnapshot: MoviesDiscovery?
+    private var seriesResults: (query: MoviesBrowseQuery, items: [UnifiedLibraryItem], genres: [String])?
     private var movieDiscoverySnapshot: MoviesDiscovery?
     private var movieResumeRecords: [UnifiedLibraryItem]?
     private var movieResults: (query: MoviesBrowseQuery, items: [UnifiedLibraryItem], genres: [String])?
@@ -36,6 +39,7 @@ actor UnifiedLibraryIndex {
 
     func register(_ source: any UnifiedLibraryProviderSource) {
         invalidateMovies()
+        invalidateSeries()
         sources[source.providerID] = source
         sourceGeneration[source.providerID, default: 0] &+= 1
     }
@@ -44,6 +48,7 @@ actor UnifiedLibraryIndex {
     /// later reconnect. Callers must re-register the provider before its snapshot is visible again.
     func unregister(providerID: UnifiedProviderID) {
         invalidateMovies()
+        invalidateSeries()
         sources[providerID] = nil
         sourceGeneration[providerID, default: 0] &+= 1
         importsInFlight = importsInFlight.filter { !$0.hasPrefix("\(providerID.rawValue)|") }
@@ -94,6 +99,7 @@ actor UnifiedLibraryIndex {
         if FileManager.default.fileExists(atPath: destination.path) { _ = try FileManager.default.replaceItemAt(destination, withItemAt: temporary) }
         else { try FileManager.default.moveItem(at: temporary, to: destination) }
         if kind == .movie { invalidateMovies() }
+        if kind == .series { invalidateSeries() }
         return UnifiedLibraryRefreshResult(importedRecords: count, providerID: providerID, kind: kind)
     }
 
@@ -112,6 +118,55 @@ actor UnifiedLibraryIndex {
     }
 
     func movieCount() throws -> Int { try movieRecords().count }
+
+    func series(_ query: MoviesBrowseQuery, offset: Int, limit: Int) throws -> MoviesBrowsePage {
+        try Task.checkCancellation()
+        if let seriesResults, seriesResults.query == query {
+            return MoviesBrowseQuery.page(seriesResults.items, genres: seriesResults.genres, offset: offset, limit: limit)
+        }
+        let result = try query.results(seriesRecords())
+        try Task.checkCancellation()
+        seriesResults = (query, result.items, result.genres)
+        return MoviesBrowseQuery.page(result.items, genres: result.genres, offset: offset, limit: limit)
+    }
+
+    func seriesDiscovery() throws -> MoviesDiscovery {
+        if let seriesDiscoverySnapshot { return seriesDiscoverySnapshot }
+        let result = try SeriesLibraryPolicy.discovery(seriesRecords())
+        try Task.checkCancellation()
+        seriesDiscoverySnapshot = result
+        return result
+    }
+
+    func seriesMatching(_ sourceIDs: Set<String>) throws -> [String: UnifiedLibraryItem] {
+        guard !sourceIDs.isEmpty else { return [:] }
+        var matches: [String: UnifiedLibraryItem] = [:]
+        for item in try seriesRecords() {
+            for source in item.availability where sourceIDs.contains(source.id) { matches[source.id] = item }
+        }
+        return matches
+    }
+
+    private func invalidateSeries() {
+        seriesSnapshot = nil
+        seriesDiscoverySnapshot = nil
+        seriesResults = nil
+    }
+
+    private func seriesRecords() throws -> [UnifiedLibraryItem] {
+        try Task.checkCancellation()
+        if let seriesSnapshot { return seriesSnapshot }
+        var records: [UnifiedLibraryItem] = []
+        for provider in sources.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
+            let url = fileURL(providerID: provider, kind: .series)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            records += try readWindow(url, count: .max, search: nil, cancellable: true).items
+        }
+        let reconciled = MoviesBrowseQuery.reconcile(records)
+        try Task.checkCancellation()
+        seriesSnapshot = reconciled
+        return reconciled
+    }
 
     func movieDiscovery() throws -> MoviesDiscovery {
         if let movieDiscoverySnapshot { return movieDiscoverySnapshot }

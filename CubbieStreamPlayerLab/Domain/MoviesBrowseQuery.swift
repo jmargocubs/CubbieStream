@@ -132,7 +132,7 @@ struct MoviesBrowseQuery: Hashable, Sendable {
             item.dateAdded = item.availability.compactMap { dates[$0.id] }.max()
             if let source = item.availability.first {
                 if item.externalIDs.identifiers(for: item.kind).isEmpty {
-                    item.id = "movie:provider:\(source.id)"
+                    item.id = "\(item.kind.rawValue):provider:\(source.id)"
                 } else if (groups[item.id]?.count ?? 0) > 1 {
                     item.id += "|\(source.id)"
                 }

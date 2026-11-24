@@ -8,7 +8,8 @@ import Observation
 @MainActor
 @Observable
 final class AppViewModel {
-    let startupClock = ContinuousClock.now
+    @ObservationIgnored var homeTiming = HomeTiming()
+    var homeActivityRevision = 0
     var selectedTab: AppTab = .home
     private(set) var libraryService: LibraryService
     private(set) var connections: [SavedConnection] = []

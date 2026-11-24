@@ -134,11 +134,32 @@ struct SiloNativeCollectionsClient: Sendable {
         let thumb: URL?
     }
 
+    struct DetailCache: Sendable {
+        fileprivate struct Key: Hashable, Sendable {
+            let scope: UnifiedProviderID
+            let item: String
+        }
+        fileprivate let items = ScopedReadCache<Key, ItemDetailRow>(limit: 256)
+    }
+
     func detail(itemID: String, bearer: String, identity: SiloNativeIdentity,
-                includeVersions: Bool = true) async throws -> NativeDetail {
-        let data = try await request("/api/v2/catalog/items/\(try segment(itemID))",
-                                     bearer: bearer, identity: identity)
-        let item = try decode(ItemDetailRow.self, data)
+                includeVersions: Bool = true, cache: DetailCache? = nil,
+                scope: UnifiedProviderID? = nil) async throws -> NativeDetail {
+        let fetch: @Sendable () async throws -> ItemDetailRow = {
+            let data = try await request("/api/v2/catalog/items/\(try segment(itemID))", bearer: bearer, identity: identity)
+            return try decode(ItemDetailRow.self, data)
+        }
+        // Playback continues to read fresh resume/version state. Artwork detail
+        // is safe to reuse briefly and only within the current account/profile.
+        let item: ItemDetailRow
+        if !includeVersions, let cache, let scope {
+            item = try await cache.items.read(.init(scope: scope, item: itemID), ttl: .seconds(30), cacheable: { row in
+                ![row.posterUrl, row.backdropUrl, row.thumbUrl].compactMap { $0 }.contains { value in
+                    let exp = URLComponents(string: value)?.queryItems?.first { $0.name == "exp" }?.value.flatMap(Double.init)
+                    return exp.map { $0 > 1_000_000_000 && $0 <= Date().timeIntervalSince1970 + 10 } ?? false
+                }
+            }, fetch: fetch)
+        } else { item = try await fetch() }
         let versions: [VersionRow]
         if !includeVersions { versions = [] }
         else if let embedded = item.versions { versions = embedded }
@@ -686,17 +707,17 @@ struct SiloNativeCollectionsClient: Sendable {
         let watch: Watch
         struct Watch: Decodable { let mediaItemId: String; let completed: Bool }
     }
-    private struct VersionRow: Decodable {
+    fileprivate struct VersionRow: Decodable, Sendable {
         let fileId: String; let resolution: String?; let container: String?
         let codecVideo: String?; let codecAudio: String?
     }
     private struct VersionList: Decodable { let items: [VersionRow] }
-    private struct ItemDetailRow: Decodable {
+    fileprivate struct ItemDetailRow: Decodable, Sendable {
         let versions: [VersionRow]?
         let userData: UserDataRow?
         let posterUrl: String?; let backdropUrl: String?; let thumbUrl: String?
     }
-    private struct UserDataRow: Decodable {
+    fileprivate struct UserDataRow: Decodable, Sendable {
         let positionSeconds: Double?; let lastFileId: String?; let played: Bool?; let isFavorite: Bool?
         let isInProgress: Bool?
     }

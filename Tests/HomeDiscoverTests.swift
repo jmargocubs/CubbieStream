@@ -102,7 +102,11 @@ struct HomeDiscoverTests {
             precondition(!home.contains(forbidden), "Universal Home must not reference \(forbidden)")
         }
         precondition(home.contains("preferences.visibleRows(populated: populated)"))
-        precondition(home.contains("runtime.universalHomeSignals") && home.contains("runtime.universalHomeCatalog()"))
+        precondition(home.contains("runtime.homeActivity(for:") && home.contains("runtime.universalHomeCatalog()"))
+        let runtime = try String(contentsOf: root.appendingPathComponent("CubbieStreamPlayerLab/Services/UnifiedLibraryRuntime.swift"),
+                                 encoding: .utf8)
+        precondition(runtime.contains("self.universalHomeSignals(onPartial:") && runtime.contains("self.universalHomeLatest()"),
+                     "Coalesced Home activity still reads provider-neutral signals and latest titles")
         precondition(home.contains("runtime.playbackSource(for: availability)"))
 
         let discover = declaration("DiscoverView", in: views)

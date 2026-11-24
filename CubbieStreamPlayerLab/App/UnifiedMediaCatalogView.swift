@@ -152,6 +152,7 @@ struct UnifiedPosterCard: View {
         let source = runtime.displayAvailability(for: item)
         let key = runtime.artworkSourceKey(for: source)
         let display = displayItem.flatMap { $0.key == key ? $0.item : nil }
+            ?? runtime.seededMediaItem(item, availability: source)
             ?? runtime.mediaItem(item, availability: source)
         SiloGridPosterCard(item: display, loader: .unified(runtime, providerID: source?.providerID))
             .task(id: "\(item.id)|\(key)|\(runtime.catalogGeneration)") {

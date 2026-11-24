@@ -140,6 +140,9 @@ struct CubbieStreamRootView: View {
         .onChange(of: model.libraryService.isAuthenticated) { _, authenticated in
             if !authenticated { playback.close() }
         }
+        .onChange(of: playback.session == nil) { wasIdle, idle in
+            if !wasIdle && idle { model.homeActivityRevision &+= 1 }
+        }
         .onChange(of: model.libraryService.artworkScope) { old, new in
 #if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.recordFlash("scope-changed from=\(ArtworkDiagnostics.token(old)) to=\(ArtworkDiagnostics.token(new))")
@@ -221,6 +224,8 @@ struct HomeView: View {
     @State private var snapshotRevision = 0
     @State private var firstFeedRecorded = false
     @State private var firstMediaRecorded = false
+    @State private var homeMountedAt = ContinuousClock.now
+    @State private var refreshingHome = false
     @State private var restoredMedia = false
     @State private var audits: [UniversalHomeRow: HomeRowAudit] = [:]
     @State private var loadingRows: Set<UniversalHomeRow> = []
@@ -232,7 +237,7 @@ struct HomeView: View {
     @State private var selectedUnified: UnifiedLibraryItem?
     @State private var selectedService: HomeStreamingService?
     @State private var customizesHome = false
-    @State private var revision = 0
+    private var revision: Int { model.homeActivityRevision }
     private var service: LibraryService { model.libraryService }
     private var runtime: UnifiedLibraryRuntime { model.unifiedLibrary }
     private var preferences: UniversalHomePreferences { .init(data: preferencesData) }
@@ -357,14 +362,13 @@ struct HomeView: View {
             }
             if !displayed.isEmpty && !firstFeedRecorded {
                 firstFeedRecorded = true
-                recordHome("first-usable-home ms=\(startupMilliseconds) restored=\(restoredMedia)")
+                recordHomeTiming(.usable)
             }
             if hasMedia && !firstMediaRecorded {
                 firstMediaRecorded = true
-                recordHome("first-media-home ms=\(startupMilliseconds) restored=\(restoredMedia)")
+                recordHomeTiming(.media)
             }
         }
-        .onChange(of: playback.session == nil) { wasIdle, idle in if !wasIdle && idle { revision &+= 1 } }
         .sheet(isPresented: $customizesHome) {
             NavigationStack {
                 UniversalHomeCustomization()
@@ -376,8 +380,12 @@ struct HomeView: View {
             }
         }
         .sheet(item: $selectedService) { service in
-            HomeServiceBrowse(service: service, items: services[service.id]?.items ?? [],
-                              runtime: runtime, isLoading: metadataLoading, partial: metadataFailed)
+            if let region = metadataKey.region?.uppercased(), region.utf8.count == 2,
+               region.utf8.allSatisfy({ (65...90).contains($0) }) {
+                HomeServiceBrowse(service: service, region: region, items: services[service.id]?.items ?? [],
+                                  runtime: runtime, cache: model.homeAvailability)
+                    .id(HomeTaskKey(metadataKey.region, snapshotKey))
+            }
         }
         .sheet(item: $selectedUnified) { item in
             UnifiedMediaDetailView(item: item, runtime: runtime)
@@ -406,9 +414,9 @@ struct HomeView: View {
         init(_ key: Key, _ restored: SnapshotKey?) { self.key = key; self.restored = restored }
     }
 
-    private var startupMilliseconds: Int64 {
-        let elapsed = model.startupClock.duration(to: .now).components
-        return elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000
+    private func recordHomeTiming(_ metric: HomeTiming.Metric) {
+        let measurement = model.homeTiming.record(metric, visit: homeMountedAt)
+        recordHome("\(measurement.label) ms=\(measurement.milliseconds) restored=\(restoredMedia)")
     }
 
     private func restoreHome(_ key: SnapshotKey) async {
@@ -488,16 +496,17 @@ struct HomeView: View {
         let coreRows = UniversalHomeSignals.activityRows + [.recentMovies, .recentShows]
         contentLoading = true
         loadingRows.formUnion(coreRows)
-        async let activity = runtime.universalHomeSignals(onPartial: { partial in
-            guard !Task.isCancelled, scope.activity == key else { return }
+        let activityKey = HomeActivityReadKey(profile: key.snapshot.profile, sourceScope: key.snapshot.scope,
+                                             providers: key.providers, revision: key.revision)
+        let result = await runtime.homeActivity(for: activityKey, onPartial: { partial in
+            guard restoredKey == key.snapshot, scope.activity == key else { return }
             // Independent native progression can take longer than the other activity reads.
             // Fill blank shelves without replacing scoped snapshot rows or saving partial data.
             for (row, items) in partial.rows() where row != .nextUp && !items.isEmpty && rows[row]?.isEmpty != false {
                 rows[row] = items
             }
         })
-        async let latest = runtime.universalHomeLatest()
-        let (signals, newest) = await (activity, latest)
+        let (signals, newest) = (result.signals, result.latest)
         guard !Task.isCancelled, scope.activity == key else { return }
         let missingServers = runtime.homeMissingServerCount(connections: model.signedInConnections)
 
@@ -723,7 +732,7 @@ struct HomeView: View {
 
     private func artworkKey(_ item: UnifiedLibraryItem) -> String {
         let source = runtime.displayAvailability(for: item)
-        return "\(runtime.artworkSourceKey(for: source))|\(scope.ready)|\(item.id)|\(source?.progress?.positionSeconds ?? 0)|\(source?.progress?.isPlayed == true)"
+        return runtime.artworkSourceKey(for: source)
     }
 
     private func feed(_ visible: [UniversalHomeRow], media: [UniversalHomeRow: [UnifiedLibraryItem]],
@@ -766,7 +775,7 @@ struct HomeView: View {
                         Text("Some Home sections are unavailable").font(.subheadline.weight(.semibold))
                         Text(unavailableRows.map(\.title).joined(separator: ", "))
                             .font(.footnote).foregroundStyle(.secondary)
-                        Button("Retry") { revision &+= 1 }.font(.footnote)
+                        Button("Retry") { model.homeActivityRevision &+= 1 }.font(.footnote)
                     }
                     .padding(.horizontal, 16)
                 }
@@ -812,10 +821,13 @@ struct HomeView: View {
     }
 
     private func refreshHome() async {
+        guard !refreshingHome else { return }
+        refreshingHome = true
+        defer { refreshingHome = false }
         let start = ProcessInfo.processInfo.systemUptime
         recordHome("retry-start revision=\(revision)")
         refreshFailed = !(await runtime.refreshAll())
-        revision &+= 1
+        model.homeActivityRevision &+= 1
         recordHome("retry-catalog revision=\(revision) success=\(!refreshFailed) ms=\(ArtworkDiagnostics.milliseconds(since: start))")
     }
 

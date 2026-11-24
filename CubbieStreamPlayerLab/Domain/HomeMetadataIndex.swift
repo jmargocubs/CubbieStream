@@ -72,6 +72,12 @@ struct HomeMetadataIndex: Sendable {
         }
     }
 
+    /// Paged service feeds must not infer an identity using uniqueness in just one
+    /// remote page. Exact IDs are looked up in constant time; conflicts stay excluded.
+    func serviceMatches(_ ids: [Int], kind: TrendingKind) -> [UnifiedLibraryItem] {
+        UniversalHomeSignals.shelf(ids.flatMap { self.ids[Self.idKey(kind, $0)] ?? [] }, limit: .max)
+    }
+
     /// Keep rank within each medium while giving movies and shows a share of the request cap.
     static func streamingVerificationOrder(_ items: [UnifiedLibraryItem]) -> [UnifiedLibraryItem] {
         var seen = Set<String>()

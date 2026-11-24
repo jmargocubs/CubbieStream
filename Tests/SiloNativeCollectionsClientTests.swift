@@ -121,6 +121,24 @@ struct SiloNativeCollectionsClientTests {
         let plan = try await client.startPlayback(fileID: "42", profileID: "child", bearer: "bearer",
                                                    identity: identity, startSeconds: nil)
         precondition(plan.sessionID == "session-1" && plan.url.path == "/api/v2/stream/session-1")
+        var detailReads = 0
+        FixtureProtocol.handler = { request in
+            precondition(request.url!.path.hasSuffix("/catalog/items/movie-1"))
+            detailReads += 1
+            return (200, #"{"poster_url":"https://fixture.invalid/poster/1","versions":[]}"#)
+        }
+        let detailCache = SiloNativeCollectionsClient.DetailCache()
+        for _ in 0..<4 {
+            _ = try await client.detail(itemID: "movie-1", bearer: "bearer", identity: identity,
+                includeVersions: false, cache: detailCache, scope: .init("silo-native:child"))
+        }
+        precondition(detailReads == 1, "Artwork detail is reused across recreated cards")
+        _ = try await client.detail(itemID: "movie-1", bearer: "bearer", identity: identity,
+            includeVersions: false, cache: detailCache, scope: .init("silo-native:other"))
+        precondition(detailReads == 2, "Profiles must not share detail results")
+        _ = try await client.detail(itemID: "movie-1", bearer: "bearer", identity: identity,
+            cache: detailCache, scope: .init("silo-native:child"))
+        precondition(detailReads == 3, "Playback bypasses the artwork cache")
         var paths: [String] = []
         FixtureProtocol.handler = { request in
             let url = request.url!

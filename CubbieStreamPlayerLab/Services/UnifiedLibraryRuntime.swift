@@ -124,6 +124,18 @@ struct UnifiedCollectionContents: Hashable {
     let records: [UnifiedLibraryItem]
 }
 
+struct HomeActivityReadKey: Hashable, Sendable {
+    let profile: String
+    let sourceScope: String
+    let providers: [UnifiedProviderID]
+    let revision: Int
+}
+
+struct HomeActivityRead: Sendable {
+    let signals: UniversalHomeSignals
+    let latest: UniversalHomeSignals
+}
+
 /// Native v2 IDs never enter the MediaBrowser adapter namespace.
 private actor UnifiedNativeSiloSource: UnifiedLibraryProviderSource {
     nonisolated var catalogRevision: Int { 1 }
@@ -255,6 +267,8 @@ final class UnifiedLibraryRuntime {
     @ObservationIgnored private let index: UnifiedLibraryIndex
     @ObservationIgnored private let snapshotIO: UnifiedLibraryIndex
     @ObservationIgnored private let artworkSeeds = UnifiedArtworkSeeds()
+    @ObservationIgnored private let nativeDetailCache = SiloNativeCollectionsClient.DetailCache()
+    @ObservationIgnored private let homeActivityReads = ScopedReadCache<HomeActivityReadKey, HomeActivityRead>(limit: 8)
     private var serverSessions: [UnifiedProviderID: (any MediaServerAdapter, MediaServerSession)] = [:]
     private var nativeSilo: SiloNativeSession?
     private func activeNativeSession(for providerID: UnifiedProviderID) async throws -> SiloNativeSession? {
@@ -832,6 +846,19 @@ final class UnifiedLibraryRuntime {
         return await iptvService?.vodItem(id: availability.providerItemID)
     }
 
+    func homeActivity(for key: HomeActivityReadKey,
+                      onPartial: @escaping @MainActor @Sendable (UniversalHomeSignals) -> Void) async -> HomeActivityRead {
+        let value = try? await homeActivityReads.read(key, ttl: .seconds(30), cacheable: {
+            !$0.signals.unavailable.values.contains { $0.hasSuffix("failed") }
+                && !$0.latest.unavailable.values.contains { $0.hasSuffix("failed") }
+        }) {
+            async let signals = self.universalHomeSignals(onPartial: onPartial)
+            async let latest = self.universalHomeLatest()
+            return await HomeActivityRead(signals: signals, latest: latest)
+        }
+        return value ?? HomeActivityRead(signals: .init(), latest: .init())
+    }
+
     func universalHomeSignals(onPartial: (@MainActor (UniversalHomeSignals) -> Void)? = nil) async -> UniversalHomeSignals {
         let fetched = await withTaskGroup(of: (String, UniversalHomeSignals).self) { group in
             var nativeAuthorization: Task<SiloNativeSession?, Error>?
@@ -1031,7 +1058,7 @@ final class UnifiedLibraryRuntime {
 
     /// Explicit user refresh: update the provider catalog if needed, then atomically replace its
     /// unified snapshot. No credential-bearing URLs are written into the index.
-    func refresh(providerID: UnifiedProviderID) async throws {
+    func refresh(providerID: UnifiedProviderID, publishChange: Bool = true) async throws {
         if providerID.rawValue.hasPrefix("xtream:"), let iptvService,
            let uuid = UUID(uuidString: String(providerID.rawValue.dropFirst("xtream:".count))) {
             try await iptvService.refreshVODCatalog(providerID: uuid, kind: .movie)
@@ -1047,13 +1074,15 @@ final class UnifiedLibraryRuntime {
         for kind in [UnifiedMediaKind.movie, .series] {
             _ = try await index.refresh(providerID: providerID, kind: kind, force: true)
         }
-        catalogGeneration &+= 1
+        if publishChange { catalogGeneration &+= 1 }
     }
 
     func refreshAll() async -> Bool {
         var succeeded = true
+        let hasProviders = !providers.isEmpty
+        defer { if hasProviders { catalogGeneration &+= 1 } }
         for provider in providers where !Task.isCancelled {
-            do { try await refresh(providerID: provider.id) }
+            do { try await refresh(providerID: provider.id, publishChange: false) }
             catch { succeeded = false }
         }
         return succeeded
@@ -1102,13 +1131,14 @@ final class UnifiedLibraryRuntime {
         let original: MediaItem?
         if let (adapter, session) = serverSessions[availability.providerID] {
             original = try? await adapter.item(session: session, id: availability.providerItemID)
-        } else if let native = try? await activeNativeSession(for: availability.providerID),
+        } else if let native = await nativeArtworkSession(for: availability.providerID),
                   let url = URL(string: native.serverURL),
                   let client = try? SiloNativeCollectionsClient(serverURL: url),
                   let identity = try? SiloNativeIdentity(accountID: native.accountID, profileID: native.profileID,
                                                           profileToken: native.profileToken),
                   let detail = try? await client.detail(itemID: availability.providerItemID,
-                                                         bearer: native.accessToken, identity: identity, includeVersions: false) {
+                                                         bearer: native.accessToken, identity: identity, includeVersions: false,
+                                                         cache: nativeDetailCache, scope: availability.providerID) {
             original = MediaItem(id: availability.providerItemID, title: item.title, subtitle: "",
                 kind: item.kind == .movie ? .movie : (item.kind == .series ? .series : .episode),
                 imageURL: detail.poster ?? detail.thumb, backdropURL: detail.backdrop,

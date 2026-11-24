@@ -10,11 +10,29 @@ final class HomeAvailabilityCache {
     private var feeds: [String: Feed]?
     private var pendingFeeds: [String: Task<[TrendingTitle], Error>] = [:]
     private let feedURL: URL?
+    private let browseReads = ScopedReadCache<HomeServicePageQuery, HomeServicePage>(limit: 48)
     private var servicesURL: URL? { feedURL?.appendingPathExtension("services") }
 
     init(feedURL: URL? = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
         .appendingPathComponent("kyrox-home-metadata-v1.json")) {
         self.feedURL = feedURL
+    }
+
+    func browsePage(client: TMDBTrendingClient, query: HomeServicePageQuery) async throws -> HomeServicePage {
+        let directory = feedURL?.deletingPathExtension().appendingPathExtension("browse-v1")
+        return try await browseReads.read(query, ttl: .seconds(90)) {
+            let url = directory?.appendingPathComponent(query.cacheName)
+            if let url,
+               let stamp = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+               stamp.timeIntervalSinceNow > -6 * 3600, let data = try? Data(contentsOf: url),
+               let page = try? JSONDecoder().decode(HomeServicePage.self, from: data) { return page }
+            let page = try await client.serviceLibraryPage(query)
+            if let directory, let url, let data = try? JSONEncoder().encode(page) {
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try? data.write(to: url, options: .atomic)
+            }
+            return page
+        }
     }
 
     /// Persist public candidate identities only. Local matches are rechecked against the

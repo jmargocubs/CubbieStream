@@ -211,6 +211,10 @@ struct HomeStreamingService: Identifiable, Codable, Equatable, Sendable {
     static let order = [8, 15, 337, 119, 1899, 350, 386, 531]
     private static let aliases = [384: 1899, 387: 386]
 
+    static func providerFilter(_ id: Int) -> String {
+        ([id] + aliases.keys.filter { aliases[$0] == id }.sorted()).map(String.init).joined(separator: "|")
+    }
+
     static func decode(_ data: Data, region: String) throws -> [Self] {
         struct Provider: Decodable {
             let provider_id: Int

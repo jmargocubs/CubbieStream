@@ -25,7 +25,7 @@ struct ArtworkPresentationIdentity: Equatable {
 
     func retains(_ loaded: ArtworkRequestKey, for previousMedia: String?) -> Bool {
         guard media == previousMedia else { return false }
-        return candidates.contains(loaded) || (candidates.isEmpty && media != nil)
+        return candidates.contains(loaded) || (media != nil && candidates.allSatisfy { $0.scope == loaded.scope })
     }
 }
 

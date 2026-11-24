@@ -88,14 +88,38 @@ struct HomeServiceLogo: View {
 
 struct HomeServiceBrowse: View {
     let service: HomeStreamingService
+    let region: String
     let items: [UnifiedLibraryItem]
     let runtime: UnifiedLibraryRuntime
-    let isLoading: Bool
-    let partial: Bool
+    let cache: HomeAvailabilityCache
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selected: UnifiedLibraryItem?
     @State private var query = ""
+    @State private var discovered: [UnifiedLibraryItem] = []
+    @State private var paging: HomeServicePaging?
+    @State private var generation: Int?
+    @State private var batch = 0
+    @State private var loading = true
+    @State private var unavailable = false
+    @State private var visibleCount = 60
+
+    private struct Request: Hashable {
+        let generation: Int
+        let batch: Int
+    }
+
+    private var matchingItems: [UnifiedLibraryItem] {
+        var seen = Set<String>()
+        var identities = Set<String>()
+        let current = generation == runtime.catalogGeneration ? discovered : []
+        // Paged rows are preferred: they include every exact local copy of the title.
+        return (current + items).filter { item in
+            guard seen.insert(item.id).inserted else { return false }
+            if let id = item.externalIDs.tmdb, !identities.insert("\(item.kind.rawValue):\(id)").inserted { return false }
+            return query.isEmpty || item.title.localizedCaseInsensitiveContains(query)
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -103,18 +127,30 @@ struct HomeServiceBrowse: View {
                 VStack(alignment: .leading, spacing: 24) {
                     Text("Streaming availability by JustWatch via TMDB. Playback uses your connected libraries.")
                         .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
-                    if isLoading {
+                    if loading {
                         ProgressView("Checking more titles…").font(.siloCaption)
-                    } else if partial {
-                        Text("Some titles couldn’t be checked. Only verified matches are shown.")
+                    } else if unavailable {
+                        Text("The next pages couldn’t be checked. Verified matches are still available.")
                             .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
                     }
-                    let matching = items.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
-                    if matching.isEmpty {
-                        ContentUnavailableView.search(text: query)
+                    let matches = matchingItems
+                    let matching = Array(matches.prefix(visibleCount))
+                    if matching.isEmpty && !loading {
+                        Text(paging?.next.isEmpty == false ? "No matches in the pages checked so far." : "No matching library titles found.")
+                            .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
                     }
                     grid("Movies", matching.filter { $0.kind == .movie })
                     grid("TV Shows", matching.filter { $0.kind == .series })
+                    if matches.count > visibleCount {
+                        Button("Show More Matches") { visibleCount += 60 }
+                    }
+                    if !loading && (unavailable || paging?.next.isEmpty == false) {
+                        Button(unavailable ? "Retry" : "Check More Titles") { batch &+= 1 }
+                    }
+                    if paging?.limited == true {
+                        Text("Some availability results exceed the metadata provider’s page limit. Coverage may be incomplete.")
+                            .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
+                    }
                 }
                 .padding(SiloMetrics.padding)
             }
@@ -124,7 +160,42 @@ struct HomeServiceBrowse: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .sheet(item: $selected) { item in UnifiedMediaDetailView(item: item, runtime: runtime) }
+            .task(id: Request(generation: runtime.catalogGeneration, batch: batch)) {
+                await loadBatch(generation: runtime.catalogGeneration)
+            }
+            .onChange(of: query) { _, _ in visibleCount = 60 }
         }
+    }
+
+    private func loadBatch(generation key: Int) async {
+        if generation != key {
+            generation = key
+            discovered = []
+            paging = HomeServicePaging(region: region, service: service.id)
+        }
+        guard var cursor = paging, !cursor.next.isEmpty else { loading = false; return }
+        loading = true
+        unavailable = false
+        let client = TMDBTrendingClient()
+        do {
+            let index = try await runtime.homeMetadataIndex()
+            for _ in 0..<4 {
+                guard !Task.isCancelled, runtime.catalogGeneration == key, let next = cursor.next.first else { break }
+                let page = try await cache.browsePage(client: client, query: next)
+                try Task.checkCancellation()
+                guard runtime.catalogGeneration == key else { return }
+                let matches = await Task.detached(priority: .utility) { index.serviceMatches(page.ids, kind: next.kind) }.value
+                guard !Task.isCancelled, runtime.catalogGeneration == key else { return }
+                var existing = Set(discovered.map(\.id))
+                discovered += matches.filter { existing.insert($0.id).inserted }
+                cursor.accept(page, for: next)
+                paging = cursor
+            }
+        } catch {
+            guard !Task.isCancelled, runtime.catalogGeneration == key else { return }
+            unavailable = true
+        }
+        if !Task.isCancelled, runtime.catalogGeneration == key { loading = false }
     }
 
     @ViewBuilder private func grid(_ title: String, _ titles: [UnifiedLibraryItem]) -> some View {

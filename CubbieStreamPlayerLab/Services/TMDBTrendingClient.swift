@@ -264,6 +264,31 @@ struct TMDBTrendingClient {
         return results
     }
 
+    func serviceLibraryPage(_ query: HomeServicePageQuery) async throws -> HomeServicePage {
+        var filters: [URLQueryItem] = [
+            .init(name: "watch_region", value: query.region),
+            .init(name: "with_watch_providers", value: HomeStreamingService.providerFilter(query.service)),
+            .init(name: "with_watch_monetization_types", value: "flatrate"),
+            .init(name: "sort_by", value: "popularity.desc"),
+            .init(name: "include_adult", value: "false"),
+            .init(name: "page", value: String(query.page))
+        ]
+        if let years = query.years {
+            let field = query.kind == .movie ? "primary_release_date" : "first_air_date"
+            filters += [.init(name: "\(field).gte", value: "\(years.lowerBound)-01-01"),
+                        .init(name: "\(field).lte", value: "\(years.upperBound)-12-31")]
+        }
+        let data = try await authorizedData(path: "/3/discover/\(query.kind.rawValue)", query: filters,
+                                            homeOperation: "service-discover-\(query.kind.rawValue) page=\(query.page)")
+        struct Response: Decodable {
+            struct Result: Decodable { let id: Int? }
+            let total_pages: Int
+            let results: [Result]
+        }
+        let response = try JSONDecoder().decode(Response.self, from: data)
+        return HomeServicePage(ids: response.results.compactMap(\.id).filter { $0 > 0 }, totalPages: response.total_pages)
+    }
+
     private func homeTransport(_ request: URLRequest, operation: String) async throws -> (Data, URLResponse) {
         guard ArtworkDiagnostics.isEnabled else { return try await transport(request) }
         let start = ProcessInfo.processInfo.systemUptime

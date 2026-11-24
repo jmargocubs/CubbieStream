@@ -146,16 +146,33 @@ struct SiloURLArtwork: View {
     @State private var settledKeys: [ArtworkRequestKey]?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    // Remember which decoded asset was painted, not the bitmap itself. Recreated
+    // cells can reuse it without creating a second image cache or bypassing eviction.
+    private final class PresentedKey {
+        let key: ArtworkRequestKey
+        init(_ key: ArtworkRequestKey) { self.key = key }
+    }
+    private static let presentations: NSCache<NSString, PresentedKey> = {
+        let cache = NSCache<NSString, PresentedKey>()
+        cache.countLimit = 800
+        return cache
+    }()
+
     var body: some View {
         let keys = candidates.compactMap { loader.key(at: $0, width: targetPixelWidth) }
         let request = ArtworkPresentationIdentity(media: retentionID, candidates: keys)
         let retained = loadedKey.flatMap { key in
             request.retains(key, for: loadedMedia) ? image.map { (decodedKey ?? key, $0) } : nil
         }
-        let cached = retained == nil ? keys.lazy.compactMap { key in
+        let cached = keys.lazy.compactMap { key in
             ArtworkDecoding.cachedVariant(for: key).map { ($0.key, $0.image) }
-        }.first : nil
-        let shown = retained ?? cached
+        }.first
+        let previous = retentionID.flatMap { Self.presentations.object(forKey: $0 as NSString)?.key }
+            .flatMap { request.retains($0, for: retentionID) ? ArtworkDecoding.cachedVariant(for: $0) : nil }
+        // Favor the current primary once it is decoded, otherwise hold the last
+        // paint until the task confirms a replacement (not merely another URL).
+        let primary = keys.first.flatMap { key in cached?.0.sourceID == key.sourceID ? cached : nil }
+        let shown = primary ?? retained ?? previous.map { ($0.key, $0.image) } ?? cached
         ZStack {
             if let shown {
                 Image(uiImage: shown.1).resizable().aspectRatio(contentMode: contentMode)
@@ -165,6 +182,11 @@ struct SiloURLArtwork: View {
             }
         }
         .clipped()
+        .onChange(of: shown?.0, initial: true) { _, presented in
+            if let retentionID, let presented {
+                Self.presentations.setObject(PresentedKey(presented), forKey: retentionID as NSString)
+            }
+        }
 #if DEBUG || ARTWORK_DIAGNOSTICS
         .onChange(of: shown?.0, initial: true) { _, presented in
             ArtworkDiagnostics.recordFlash("silo-present media=\(ArtworkDiagnostics.token(retentionID ?? "")) asset=\(presented.map { String($0.sourceID.prefix(12)) } ?? "-") width=\(presented?.pixelWidth ?? 0) source=\(retained != nil ? "state" : cached != nil ? "decoded" : "placeholder")")

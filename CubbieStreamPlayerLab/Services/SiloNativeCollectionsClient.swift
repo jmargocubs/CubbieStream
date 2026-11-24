@@ -57,6 +57,42 @@ struct SiloNativeCollectionsClient: Sendable {
         let items: [SiloNativeMember]
         let nextCursor: String?
     }
+    struct NativeSeason: Sendable {
+        let number: Int
+        let title: String
+    }
+    struct NativeEpisode: Sendable {
+        let id: String
+        let title: String
+        let seasonNumber: Int
+        let episodeNumber: Int
+        let overview: String?
+        let still: URL?
+    }
+
+    func seasons(seriesID: String, bearer: String, identity: SiloNativeIdentity) async throws -> [NativeSeason] {
+        let data = try await request("/api/v2/catalog/series/\(try segment(seriesID))/seasons",
+                                     bearer: bearer, identity: identity)
+        let list = try decode(SeasonList.self, data)
+        guard list.page?.hasMore != true, list.page?.nextCursor == nil else {
+            throw SiloNativeCollectionsError.incompletePage
+        }
+        return list.items.map { NativeSeason(number: $0.seasonNumber, title: $0.title) }
+    }
+
+    func episodes(seriesID: String, seasonNumber: Int, bearer: String,
+                  identity: SiloNativeIdentity) async throws -> [NativeEpisode] {
+        guard seasonNumber >= 0 else { throw SiloNativeCollectionsError.invalidEndpoint }
+        let data = try await request("/api/v2/catalog/series/\(try segment(seriesID))/seasons/\(seasonNumber)/episodes",
+                                     bearer: bearer, identity: identity)
+        let list = try decode(EpisodeList.self, data)
+        guard list.page?.hasMore != true, list.page?.nextCursor == nil else {
+            throw SiloNativeCollectionsError.incompletePage
+        }
+        return list.items.map { NativeEpisode(id: $0.contentId, title: $0.title,
+            seasonNumber: $0.seasonNumber, episodeNumber: $0.episodeNumber,
+            overview: $0.overview, still: artworkURL($0.stillUrl)) }
+    }
     struct Login: Equatable, Sendable {
         let accountID: String
         let accessToken: String
@@ -333,6 +369,13 @@ struct SiloNativeCollectionsClient: Sendable {
         let id: String; let name: String; let posterUrl: String?; let itemCount: Int?
     }
     private struct MemberPage: Decodable { let items: [MemberRow]; let page: Page }
+    private struct SeasonList: Decodable { let items: [SeasonRow]; let page: Page? }
+    private struct SeasonRow: Decodable { let seasonNumber: Int; let title: String }
+    private struct EpisodeList: Decodable { let items: [EpisodeRow]; let page: Page? }
+    private struct EpisodeRow: Decodable {
+        let contentId: String; let title: String; let seasonNumber: Int; let episodeNumber: Int
+        let overview: String?; let stillUrl: String?
+    }
     private struct MemberRow: Decodable {
         let contentId: String; let title: String; let type: String; let posterUrl: String?; let overview: String?
     }

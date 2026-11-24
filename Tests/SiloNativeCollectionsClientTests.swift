@@ -41,6 +41,19 @@ struct SiloNativeCollectionsClientTests {
                                                          bearer: "bearer", identity: identity)
         precondition(firstCatalog.items.map(\.contentID) == ["m1"] &&
                      secondCatalog.items.map(\.contentID) == ["m2"] && secondCatalog.nextCursor == nil)
+        FixtureProtocol.handler = { request in
+            precondition(request.value(forHTTPHeaderField: "X-Profile-Id") == "child")
+            if request.url!.path.hasSuffix("/seasons") {
+                return (200, #"{"items":[{"season_number":1,"title":"Season 1"}]}"#)
+            }
+            precondition(request.url!.path.hasSuffix("/seasons/1/episodes"))
+            return (200, #"{"items":[{"content_id":"ep-1","title":"Pilot","season_number":1,"episode_number":1,"still_url":"/still/1"}]}"#)
+        }
+        let nativeSeasons = try await client.seasons(seriesID: "show-1", bearer: "bearer", identity: identity)
+        let nativeEpisodes = try await client.episodes(seriesID: "show-1", seasonNumber: 1,
+                                                      bearer: "bearer", identity: identity)
+        precondition(nativeSeasons.map(\.number) == [1] && nativeEpisodes.map(\.id) == ["ep-1"])
+        precondition(nativeEpisodes.first?.still?.path == "/still/1")
         var paths: [String] = []
         FixtureProtocol.handler = { request in
             let url = request.url!

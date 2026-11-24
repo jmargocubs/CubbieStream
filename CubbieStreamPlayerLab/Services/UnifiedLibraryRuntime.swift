@@ -135,6 +135,14 @@ final class UnifiedLibraryRuntime {
     @ObservationIgnored private let index: UnifiedLibraryIndex
     private var serverSessions: [UnifiedProviderID: (any MediaServerAdapter, MediaServerSession)] = [:]
     private var nativeSilo: SiloNativeSession?
+    private func activeNativeSession(for providerID: UnifiedProviderID) async throws -> SiloNativeSession? {
+        guard let nativeSilo, nativeSiloProviderID(nativeSilo) == providerID else { return nil }
+        let connection = SiloNativeConnection()
+        guard let renewed = try await connection.validSession(),
+              nativeSiloProviderID(renewed) == providerID else { throw MediaServerError.unauthorized }
+        self.nativeSilo = renewed
+        return renewed
+    }
     @ObservationIgnored private var iptvService: IPTVService?
     private var needsPrepareAgain = false
 
@@ -673,6 +681,26 @@ final class UnifiedLibraryRuntime {
                     }
                     providerItems = loaded
                 } catch { continue }
+            } else if let native = try await activeNativeSession(for: availability.providerID),
+                      let url = URL(string: native.serverURL) {
+                let client = try SiloNativeCollectionsClient(serverURL: url)
+                let identity = try SiloNativeIdentity(accountID: native.accountID, profileID: native.profileID,
+                                                      profileToken: native.profileToken)
+                let seasons = try await client.seasons(seriesID: availability.providerItemID,
+                                                       bearer: native.accessToken, identity: identity)
+                var loaded: [MediaItem] = []
+                for season in seasons.prefix(30) {
+                    let episodes = try await client.episodes(seriesID: availability.providerItemID,
+                        seasonNumber: season.number, bearer: native.accessToken, identity: identity)
+                    loaded += episodes.prefix(max(0, 1000 - loaded.count)).map {
+                        MediaItem(id: $0.id, title: $0.title, subtitle: season.title, kind: .episode,
+                                  imageURL: $0.still, accent: "purple", overview: $0.overview,
+                                  seriesID: availability.providerItemID, seasonNumber: $0.seasonNumber,
+                                  episodeNumber: $0.episodeNumber)
+                    }
+                    if loaded.count >= 1000 { break }
+                }
+                providerItems = loaded
             } else if let iptvService,
                       IPTVVODItemID.parse(availability.providerItemID)?.part == .series {
                 do { providerItems = try await iptvService.seriesEpisodes(itemID: availability.providerItemID) }
@@ -687,7 +715,7 @@ final class UnifiedLibraryRuntime {
                 let externalIDs = mapped?.externalIDs ?? UnifiedExternalIDs()
                 let episodeAvailability = UnifiedAvailability(providerID: availability.providerID,
                                                                providerItemID: providerItem.id,
-                                                               isPlayable: true,
+                                                               isPlayable: !availability.providerID.rawValue.hasPrefix("silo-native:"),
                                                                progress: mapped?.availability.first?.progress,
                                                                quality: nil, compatibility: nil, dataCost: nil)
                 let id = UnifiedLibraryIdentity.stableID(kind: .episode, externalIDs: externalIDs,

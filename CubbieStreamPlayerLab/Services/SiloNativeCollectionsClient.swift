@@ -53,6 +53,10 @@ struct SiloNativeMember: Equatable, Sendable {
 /// an explicit native bearer AND an explicit profile identity from the same account for every read.
 /// No native identifiers are ever cast to compatibility identifiers here.
 struct SiloNativeCollectionsClient: Sendable {
+    struct CatalogPage: Sendable {
+        let items: [SiloNativeMember]
+        let nextCursor: String?
+    }
     struct Login: Equatable, Sendable {
         let accountID: String
         let accessToken: String
@@ -153,6 +157,21 @@ struct SiloNativeCollectionsClient: Sendable {
             cursor = next
         }
         throw SiloNativeCollectionsError.incompletePage
+    }
+
+    func catalogPage(type: String, cursor: String?, bearer: String,
+                     identity: SiloNativeIdentity) async throws -> CatalogPage {
+        var query = ["type": type, "limit": "100"]
+        if let cursor { query["cursor"] = cursor }
+        let data = try await request("/api/v2/catalog", query: query, bearer: bearer, identity: identity)
+        let page = try decode(MemberPage.self, data)
+        guard !page.page.hasMore || (page.page.nextCursor?.isEmpty == false) else {
+            throw SiloNativeCollectionsError.incompletePage
+        }
+        return CatalogPage(items: page.items.map {
+            SiloNativeMember(contentID: $0.contentId, title: $0.title, type: $0.type,
+                             poster: artworkURL($0.posterUrl), overview: $0.overview)
+        }, nextCursor: page.page.hasMore ? page.page.nextCursor : nil)
     }
 
     func collections(libraryID: String, bearer: String, identity: SiloNativeIdentity) async throws -> [SiloNativeCollection] {

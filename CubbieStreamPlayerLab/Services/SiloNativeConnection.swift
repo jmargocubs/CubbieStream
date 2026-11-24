@@ -1,7 +1,7 @@
 import Foundation
 
 /// Native credentials are isolated from MediaBrowser compatibility connections.
-struct SiloNativeSession: Codable {
+struct SiloNativeSession: Codable, Sendable {
     let serverURL: String
     let accountID: String
     let profileID: String

@@ -25,6 +25,22 @@ struct SiloNativeCollectionsClientTests {
         let client = try SiloNativeCollectionsClient(serverURL: URL(string: "https://fixture.invalid/silo")!,
                                                      session: URLSession(configuration: configuration))
         let identity = try SiloNativeIdentity(accountID: "owner", profileID: "child", profileToken: "proof")
+        FixtureProtocol.handler = { request in
+            precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer bearer")
+            precondition(request.value(forHTTPHeaderField: "X-Profile-Id") == "child")
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems ?? []
+            let cursor = query.first { $0.name == "cursor" }?.value
+            if cursor == nil {
+                return (200, #"{"items":[{"content_id":"m1","title":"Movie One","type":"movie"}],"page":{"has_more":true,"next_cursor":"opaque+/="}}"#)
+            }
+            precondition(cursor == "opaque+/=")
+            return (200, #"{"items":[{"content_id":"m2","title":"Movie Two","type":"movie"}],"page":{"has_more":false}}"#)
+        }
+        let firstCatalog = try await client.catalogPage(type: "movie", cursor: nil, bearer: "bearer", identity: identity)
+        let secondCatalog = try await client.catalogPage(type: "movie", cursor: firstCatalog.nextCursor,
+                                                         bearer: "bearer", identity: identity)
+        precondition(firstCatalog.items.map(\.contentID) == ["m1"] &&
+                     secondCatalog.items.map(\.contentID) == ["m2"] && secondCatalog.nextCursor == nil)
         var paths: [String] = []
         FixtureProtocol.handler = { request in
             let url = request.url!

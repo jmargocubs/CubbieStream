@@ -1,5 +1,12 @@
 import Foundation
 import Observation
+import CryptoKit
+
+private func nativeSiloProviderID(_ session: SiloNativeSession) -> UnifiedProviderID {
+    let scope = "\(session.serverURL)|\(session.accountID)|\(session.profileID)"
+    let digest = SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
+    return UnifiedProviderID("silo-native:\(digest)")
+}
 
 struct UnifiedProviderOption: Identifiable, Hashable, Sendable {
     let id: UnifiedProviderID
@@ -19,9 +26,17 @@ struct UnifiedCollectionContents: Hashable {
 }
 
 /// Native v2 IDs never enter the MediaBrowser adapter namespace.
-private struct UnifiedNativeSiloSource: UnifiedLibraryProviderSource {
-    let providerID = UnifiedProviderID("silo-native:v2")
+private actor UnifiedNativeSiloSource: UnifiedLibraryProviderSource {
+    let providerID: UnifiedProviderID
     let session: SiloNativeSession
+    private var cursors: [UnifiedMediaKind: String] = [:]
+    private var nextOffsets: [UnifiedMediaKind: Int] = [:]
+    private var seen: [UnifiedMediaKind: Set<String>] = [:]
+
+    init(session: SiloNativeSession) {
+        self.session = session
+        providerID = nativeSiloProviderID(session)
+    }
 
     func page(kind: UnifiedMediaKind, offset: Int, limit: Int) async throws -> UnifiedLibraryPage {
         guard kind == .movie || kind == .series, let url = URL(string: session.serverURL) else {
@@ -30,19 +45,26 @@ private struct UnifiedNativeSiloSource: UnifiedLibraryProviderSource {
         let client = try SiloNativeCollectionsClient(serverURL: url)
         let identity = try SiloNativeIdentity(accountID: session.accountID, profileID: session.profileID,
                                               profileToken: session.profileToken)
-        let rows = try await client.catalog(type: kind == .movie ? "movie" : "series",
-                                            bearer: session.accessToken, identity: identity)
-        let sorted = rows.sorted { ($0.title.localizedStandardCompare($1.title) == .orderedAscending) }
-        let end = min(sorted.count, offset + limit)
-        let items: [UnifiedLibraryItem] = offset < end ? sorted[offset..<end].map { row in
+        if offset == 0 { cursors[kind] = nil; nextOffsets[kind] = 0; seen[kind] = [] }
+        guard offset == nextOffsets[kind, default: 0] else { throw UnifiedLibraryIndexError.providerPageDidNotAdvance }
+        let page = try await client.catalogPage(type: kind == .movie ? "movie" : "series",
+            cursor: cursors[kind], bearer: session.accessToken, identity: identity)
+        if let next = page.nextCursor {
+            guard seen[kind, default: []].insert(next).inserted, !page.items.isEmpty else {
+                throw SiloNativeCollectionsError.incompletePage
+            }
+            cursors[kind] = next
+        }
+        nextOffsets[kind] = offset + page.items.count
+        let items: [UnifiedLibraryItem] = page.items.map { row in
             UnifiedLibraryItem(id: row.contentID, title: row.title, year: nil, kind: kind,
                 externalIDs: UnifiedExternalIDs(tmdb: nil, tvdb: nil, imdb: nil), episode: nil,
                 availability: [UnifiedAvailability(providerID: providerID, providerItemID: row.contentID,
                     isPlayable: false, progress: nil, quality: nil, compatibility: nil, dataCost: nil)],
                 overview: row.overview)
-        } : []
-        return UnifiedLibraryPage(items: items, totalCount: sorted.count,
-                                  nextOffset: end < sorted.count ? end : nil)
+        }
+        return UnifiedLibraryPage(items: items, totalCount: nil,
+                                  nextOffset: page.nextCursor == nil ? nil : offset + items.count)
     }
 }
 
@@ -150,9 +172,10 @@ final class UnifiedLibraryRuntime {
     }
 
     func unregisterNativeSilo() async {
-        nativeSilo = nil
-        let id = UnifiedProviderID("silo-native:v2")
+        guard let session = nativeSilo else { return }
+        let id = nativeSiloProviderID(session)
         await index.unregister(providerID: id)
+        nativeSilo = nil
         providers.removeAll { $0.id == id }
         catalogGeneration &+= 1
     }
@@ -204,7 +227,7 @@ final class UnifiedLibraryRuntime {
         providers = (connectionStore?.connections.compactMap { connection -> UnifiedProviderOption? in
             let id = UnifiedProviderMapping.mediaServerID(connectionID: connection.id)
             return current.contains(id) ? UnifiedProviderOption(id: id, name: connection.displayName) : nil
-        } ?? []) + (nativeSilo.map { [UnifiedProviderOption(id: UnifiedProviderID("silo-native:v2"), name: "Silo · \($0.profileName)")] } ?? []) + iptv.providers.filter { $0.kind == .xtream }.map {
+        } ?? []) + (nativeSilo.map { [UnifiedProviderOption(id: nativeSiloProviderID($0), name: "Silo · \($0.profileName)")] } ?? []) + iptv.providers.filter { $0.kind == .xtream }.map {
             UnifiedProviderOption(id: UnifiedProviderMapping.iptvID(providerID: $0.id), name: $0.name)
         }
         // Publish restored providers and their existing disk snapshots before a potentially

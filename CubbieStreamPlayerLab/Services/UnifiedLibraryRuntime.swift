@@ -13,6 +13,11 @@ struct UnifiedHomeData: Sendable {
     var series: [UnifiedLibraryItem] = []
 }
 
+struct UnifiedCollectionContents: Hashable {
+    let members: Set<String>
+    let records: [UnifiedLibraryItem]
+}
+
 /// Adapts one saved media-server session to the disk index without exposing its credential.
 @MainActor
 private final class UnifiedMediaServerSource: UnifiedLibraryProviderSource {
@@ -180,9 +185,7 @@ final class UnifiedLibraryRuntime {
     func seriesDiscovery() async throws -> MoviesDiscovery { try await index.seriesDiscovery() }
 
     func seriesCollectionMembers(providerID: UnifiedProviderID, collectionID: String) async throws -> Set<String> {
-        guard let (adapter, session) = serverSessions[providerID], adapter.supportsCollections else { return [] }
-        let ids = try await adapter.seriesCollectionItemIDs(session: session, collectionID: collectionID)
-        return Set(ids.map { UnifiedAvailability(providerID: providerID, providerItemID: $0, isPlayable: false).id })
+        try await collectionContents(providerID: providerID, collectionID: collectionID, kind: .series).members
     }
 
     func refreshSeries() async {
@@ -357,15 +360,28 @@ final class UnifiedLibraryRuntime {
         Set(serverSessions.compactMap { id, context in context.0.supportsCollections ? id : nil })
     }
 
-    func movieCollections(providerID: UnifiedProviderID, offset: Int) async throws -> [MediaCollection] {
-        guard let (adapter, session) = serverSessions[providerID], adapter.supportsCollections else { return [] }
-        return try await adapter.collections(session: session, startIndex: offset)
+    func movieCollections(providerID: UnifiedProviderID, offset: Int) async throws -> MediaServerCollectionPage {
+        guard let (adapter, session) = serverSessions[providerID], adapter.supportsCollections else {
+            throw MediaServerError.unsupportedOperation
+        }
+        return try await adapter.collectionPage(session: session, startIndex: offset)
     }
 
     func movieCollectionMembers(providerID: UnifiedProviderID, collectionID: String) async throws -> Set<String> {
-        guard let (adapter, session) = serverSessions[providerID], adapter.supportsCollections else { return [] }
-        let ids = try await adapter.movieCollectionItemIDs(session: session, collectionID: collectionID)
-        return Set(ids.map { UnifiedAvailability(providerID: providerID, providerItemID: $0, isPlayable: true).id })
+        try await collectionContents(providerID: providerID, collectionID: collectionID, kind: .movie).members
+    }
+
+    func collectionContents(providerID: UnifiedProviderID, collectionID: String,
+                            kind: MediaKind) async throws -> UnifiedCollectionContents {
+        guard let (adapter, session) = serverSessions[providerID], adapter.supportsCollections else {
+            throw MediaServerError.unsupportedOperation
+        }
+        let items = try await adapter.collectionItems(session: session, collectionID: collectionID)
+            .filter { $0.kind == kind }
+        try Task.checkCancellation()
+        let records = items.compactMap { UnifiedProviderMapping.item($0, providerID: providerID) }
+        let members = Set(records.flatMap { $0.availability.map(\.id) })
+        return UnifiedCollectionContents(members: members, records: records)
     }
 
     /// Detail requests preserve provider IDs. The browse snapshot is only a fallback for

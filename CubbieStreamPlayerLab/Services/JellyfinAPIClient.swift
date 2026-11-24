@@ -154,7 +154,8 @@ struct JellyfinAPIClient {
         var components = URLComponents(url: serverURL.appendingPathComponent("Users/\(userID)/Items"), resolvingAgainstBaseURL: false)!
         components.queryItems = query
         let response: JellyfinItemsResponse = try await request(path: components.url!.absoluteString)
-        return JellyfinItemsPage(items: response.items, totalCount: response.totalRecordCount ?? startIndex + response.items.count)
+        return JellyfinItemsPage(items: response.items, totalCount: response.totalRecordCount ?? startIndex + response.items.count,
+                                reportedTotalCount: response.totalRecordCount)
     }
 
     /// One page of a library type with only the fields needed to read its external
@@ -498,6 +499,8 @@ private struct JellyfinPlaybackReport: Encodable {
 struct JellyfinItemsPage {
     let items: [JellyfinItem]
     let totalCount: Int
+    /// A missing count must not be mistaken for a complete collections page.
+    var reportedTotalCount: Int? = nil
 }
 
 private struct JellyfinItemsResponse: Codable {

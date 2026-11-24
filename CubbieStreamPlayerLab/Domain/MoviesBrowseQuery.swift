@@ -31,6 +31,9 @@ struct MoviesBrowseQuery: Hashable, Sendable {
     var watch: LibraryWatchFilter = .all
     var sort: LibrarySort = .title
     var collectionMembers: Set<String>?
+    /// Collection rows returned by the provider, including entries not yet in the
+    /// disk catalog. Never persisted into another provider's catalog snapshot.
+    var collectionRecords: [UnifiedLibraryItem] = []
     var tmdbIDs: Set<String>?
     var shelf: Shelf?
 
@@ -144,9 +147,18 @@ struct MoviesBrowseQuery: Hashable, Sendable {
     }
 
     func results(_ records: [UnifiedLibraryItem]) -> (items: [UnifiedLibraryItem], genres: [String]) {
+        let availableRecords: [UnifiedLibraryItem]
+        if collectionMembers != nil {
+            let indexed = Set(records.flatMap { $0.availability.map(\.id) })
+            availableRecords = records + collectionRecords.filter { item in
+                !item.availability.contains { indexed.contains($0.id) }
+            }
+        } else {
+            availableRecords = records
+        }
         let scoped = collectionMembers.map { members in
-            records.filter { item in item.availability.contains { members.contains($0.id) } }
-        } ?? records
+            availableRecords.filter { item in item.availability.contains { members.contains($0.id) } }
+        } ?? availableRecords
         let genres = shelf == nil ? Set(scoped.flatMap { $0.genres ?? [] }).sorted() : []
         let needle = UnifiedLibraryIdentity.normalize(search)
         let filtered = needle.isEmpty && tmdbIDs == nil && genre == nil && watch == .all && shelf == nil

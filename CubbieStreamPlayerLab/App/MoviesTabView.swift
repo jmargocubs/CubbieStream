@@ -341,11 +341,17 @@ struct MoviesTabView: View {
                 SiloEmptyStateView(icon: "square.stack", title: "No collections available").frame(minHeight: 280)
             }
         } else {
-            LazyVGrid(columns: columns, spacing: SiloPosterGrid.rowSpacing) {
-                ForEach(collections) { route in
-                    NavigationLink(value: route) {
-                        SiloCollectionCard(collection: route.collection, loader: .homeProvider(runtime, route.providerID))
-                    }.buttonStyle(.plain)
+            VStack(spacing: SiloMetrics.smallPadding) {
+                if collectionError {
+                    Button("Some collections couldn’t be loaded. Retry") { retry &+= 1 }
+                        .font(.siloBody)
+                }
+                LazyVGrid(columns: columns, spacing: SiloPosterGrid.rowSpacing) {
+                    ForEach(collections) { route in
+                        NavigationLink(value: route) {
+                            SiloCollectionCard(collection: route.collection, loader: .homeProvider(runtime, route.providerID))
+                        }.buttonStyle(.plain)
+                    }
                 }
             }
         }
@@ -353,6 +359,8 @@ struct MoviesTabView: View {
 
     private func loadCollections(key: String) async {
         if isTelevision, completedTVCollectionsKey == key { return }
+        collectionLoadID = nil
+        collectionError = false
         var results: [MovieCollectionRoute] = []
         var failed = false
         for provider in collectionProviders {
@@ -361,13 +369,13 @@ struct MoviesTabView: View {
                 var offset = 0
                 while !Task.isCancelled {
                     let page = try await runtime.movieCollections(providerID: provider, offset: offset)
-                    let fresh = page.filter { seen.insert($0.id).inserted }
+                    let fresh = page.items.filter { seen.insert($0.id).inserted }
                     for collection in fresh {
                         if isTelevision {
                             do {
-                                let members = try await runtime.seriesCollectionMembers(providerID: provider, collectionID: collection.id)
-                                if !members.isEmpty {
-                                    results.append(MovieCollectionRoute(providerID: provider, collection: collection, seriesMembers: members))
+                                let content = try await runtime.collectionContents(providerID: provider, collectionID: collection.id, kind: .series)
+                                if !content.members.isEmpty {
+                                    results.append(MovieCollectionRoute(providerID: provider, collection: collection, seriesContent: content))
                                 }
                             } catch { failed = true }
                         } else {
@@ -378,8 +386,12 @@ struct MoviesTabView: View {
                         collections = sortedCollections(results)
                         collectionLoadID = key
                     }
-                    guard !page.isEmpty, fresh.count == page.count else { break }
-                    offset += page.count
+                    if fresh.count != page.items.count { throw CollectionPageError.incomplete }
+                    offset += page.items.count
+                    if let total = page.totalCount {
+                        if offset >= total { break }
+                        if page.items.isEmpty { throw CollectionPageError.incomplete }
+                    } else if page.items.count < 100 { break }
                 }
             } catch { failed = true }
         }
@@ -506,7 +518,7 @@ private struct MovieShelfRow: View {
 private struct MovieCollectionRoute: Hashable, Identifiable {
     let providerID: UnifiedProviderID
     let collection: MediaCollection
-    var seriesMembers: Set<String>? = nil
+    var seriesContent: UnifiedCollectionContents? = nil
     var id: String { "\(providerID.rawValue)|\(collection.id)" }
 }
 
@@ -514,17 +526,21 @@ private struct MovieCollectionPage: View {
     let route: MovieCollectionRoute
     let runtime: UnifiedLibraryRuntime
     var isTelevision = false
-    @State private var members: Set<String>?
+    @State private var content: UnifiedCollectionContents?
     @State private var error = false
     @State private var retry = 0
 
     var body: some View {
         Group {
-            if let members = members ?? route.seriesMembers {
-                MoviesGridPage(runtime: runtime, query: MoviesBrowseQuery(collectionMembers: members), onRefresh: load,
+            if let content = content ?? route.seriesContent {
+                MoviesGridPage(runtime: runtime,
+                               query: MoviesBrowseQuery(collectionMembers: content.members, collectionRecords: content.records), onRefresh: load,
                                isTelevision: isTelevision) { _ in
                     if let overview = route.collection.overview, !overview.isEmpty {
                         Text(overview).font(.siloBody).padding(SiloMetrics.padding)
+                    }
+                    if error {
+                        Button("Couldn’t refresh this collection. Retry") { retry &+= 1 }
                     }
                 }
             } else if error {
@@ -536,18 +552,18 @@ private struct MovieCollectionPage: View {
         .background(SiloColor.background.ignoresSafeArea())
         .navigationTitle(route.collection.title).navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .task(id: "\(runtime.catalogGeneration)|\(retry)") { await load() }
+        .task(id: "\(runtime.catalogGeneration)|\(retry)") {
+            if retry == 0, route.seriesContent != nil { return }
+            await load()
+        }
     }
 
     private func load() async {
         do {
-            let result = if isTelevision {
-                try await runtime.seriesCollectionMembers(providerID: route.providerID, collectionID: route.collection.id)
-            } else {
-                try await runtime.movieCollectionMembers(providerID: route.providerID, collectionID: route.collection.id)
-            }
+            let result = try await runtime.collectionContents(providerID: route.providerID,
+                collectionID: route.collection.id, kind: isTelevision ? .series : .movie)
             guard !Task.isCancelled else { return }
-            members = result; error = false
+            content = result; error = false
         } catch { if !Task.isCancelled { self.error = true } }
     }
 }

@@ -133,53 +133,43 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
 
     /// MediaBrowser "BoxSet" collections (additive; used by the Movies Collections tab).
     func collections(session: MediaServerSession, startIndex: Int) async throws -> [MediaCollection] {
+        try await collectionPage(session: session, startIndex: startIndex).items
+    }
+
+    func collectionPage(session: MediaServerSession, startIndex: Int) async throws -> MediaServerCollectionPage {
         let client = client(for: session)
         let page = try await client.itemPage(userID: session.userID, types: "BoxSet", startIndex: startIndex,
                                              limit: 100)
-        return page.items.map { item in
+        let items = page.items.map { item in
             MediaCollection(id: item.id, title: item.name,
                             imageURL: item.imageTags?["Primary"].flatMap { client.imageURL(itemID: item.id, tag: $0) },
                             backdropURL: item.backdropImageTags?.first.flatMap { client.backdropURL(itemID: item.id, tag: $0) },
                             overview: item.overview)
         }
+        return MediaServerCollectionPage(items: items, totalCount: page.reportedTotalCount)
     }
 
     func collectionItems(session: MediaServerSession, collectionID: String) async throws -> [MediaItem] {
         let client = client(for: session)
-        return try await client.items(userID: session.userID, parentID: collectionID, limit: 200)
-            .filter { $0.type == "Movie" || $0.type == "Series" }
+        let items = try await CollectionPagination.all(id: { $0.id }) { offset, limit in
+            // Fetch both kinds together: a collection can contain movies and shows. The
+            // old one-page read silently truncated collections beyond 200 entries.
+            let page = try await client.itemPage(userID: session.userID, types: "Movie,Series",
+                                                 startIndex: offset, limit: limit, parentID: collectionID)
+            return CollectionPagination.Page(items: page.items, total: page.reportedTotalCount)
+        }
+        return items.filter { $0.type == "Movie" || $0.type == "Series" }
             .map { mediaItem(from: $0, client: client) }
     }
 
     func movieCollectionItemIDs(session: MediaServerSession, collectionID: String) async throws -> Set<String> {
-        let client = client(for: session)
-        var ids = Set<String>()
-        var offset = 0
-        while true {
-            try Task.checkCancellation()
-            let page = try await client.itemPage(userID: session.userID, types: "Movie", startIndex: offset,
-                                                 limit: 100, parentID: collectionID)
-            let count = ids.count
-            ids.formUnion(page.items.filter { $0.type == "Movie" }.map(\.id))
-            guard !page.items.isEmpty, ids.count > count else { return ids }
-            offset += page.items.count
-            if offset >= page.totalCount { return ids }
-        }
+        Set(try await collectionItems(session: session, collectionID: collectionID)
+            .filter { $0.kind == .movie }.map(\.id))
     }
 
     func seriesCollectionItemIDs(session: MediaServerSession, collectionID: String) async throws -> Set<String> {
-        let client = client(for: session)
-        var ids = Set<String>()
-        var offset = 0
-        while true {
-            try Task.checkCancellation()
-            let page = try await client.itemPage(userID: session.userID, types: "Series", startIndex: offset,
-                                                 limit: 100, parentID: collectionID)
-            let count = ids.count
-            ids.formUnion(page.items.filter { $0.type == "Series" }.map(\.id))
-            offset += page.items.count
-            if page.items.isEmpty || ids.count == count || offset >= page.totalCount { return ids }
-        }
+        Set(try await collectionItems(session: session, collectionID: collectionID)
+            .filter { $0.kind == .series }.map(\.id))
     }
 
     func genres(session: MediaServerSession) async throws -> [String] {

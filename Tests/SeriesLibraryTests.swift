@@ -43,6 +43,10 @@ private struct SeriesFixture: UnifiedLibraryProviderSource {
         let source = other.availability[0]
         let collection = try await index.series(.init(collectionMembers: [source.id]), offset: 0, limit: 48)
         precondition(collection.items.map(\.id) == browse.items.map(\.id))
+        let missing = show("Manual collection series", "uncataloged", external: nil, provider: a)
+        let manual = try await index.series(.init(collectionMembers: [missing.availability[0].id],
+                                                   collectionRecords: [missing]), offset: 0, limit: 48)
+        precondition(manual.items.count == 1 && manual.items[0].availability[0].providerItemID == "uncataloged")
         let lookup = try await index.seriesMatching([source.id])
         precondition(lookup[source.id] == browse.items.first)
         await index.unregister(providerID: b)

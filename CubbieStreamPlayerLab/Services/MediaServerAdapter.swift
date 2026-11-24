@@ -25,6 +25,12 @@ struct MediaServerPage {
     let totalCount: Int
 }
 
+struct MediaServerCollectionPage {
+    let items: [MediaCollection]
+    /// nil only for providers without a reported count.
+    let totalCount: Int?
+}
+
 struct MediaServerProviderIDRecord {
     let itemID: String
     let ids: [String: String]?
@@ -94,6 +100,7 @@ protocol MediaServerAdapter: MediaSegmentProvider, Sendable {
     var supportsCollections: Bool { get }
     /// One page of the provider's collections. Optional; throws `unsupportedOperation` by default.
     func collections(session: MediaServerSession, startIndex: Int) async throws -> [MediaCollection]
+    func collectionPage(session: MediaServerSession, startIndex: Int) async throws -> MediaServerCollectionPage
     /// The movies and series inside one collection. Optional.
     func collectionItems(session: MediaServerSession, collectionID: String) async throws -> [MediaItem]
     func movieCollectionItemIDs(session: MediaServerSession, collectionID: String) async throws -> Set<String>
@@ -107,6 +114,9 @@ extension MediaSegmentProvider {
 }
 
 extension MediaServerAdapter {
+    func collectionPage(session: MediaServerSession, startIndex: Int) async throws -> MediaServerCollectionPage {
+        MediaServerCollectionPage(items: try await collections(session: session, startIndex: startIndex), totalCount: nil)
+    }
     func televisionEpisodes(session: MediaServerSession, seriesID: String, seasonID: String) async throws -> [MediaItem] {
         try await episodes(session: session, seriesID: seriesID, seasonID: seasonID)
     }

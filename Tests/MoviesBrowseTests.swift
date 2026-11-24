@@ -63,6 +63,18 @@ private struct MoviesFixtureSource: UnifiedLibraryProviderSource {
         precondition(released.items.first?.title == "Drama")
         let collection = try await index.movies(MoviesBrowseQuery(collectionMembers: [resume.id]), offset: 0, limit: 48)
         precondition(collection.items.map(\.id) == [merged.id])
+        // Members supplied by the collection endpoint must still be shown if the
+        // provider's initial catalog snapshot has not yet imported them.
+        let missing = movie("Only in collection", "collection-only", jellyfin, "9999", year: 2023,
+                            genre: "Drama", rating: 8)
+        let extended = try await index.movies(MoviesBrowseQuery(
+            collectionMembers: [space.availability[0].id, missing.availability[0].id],
+            collectionRecords: [space, missing]), offset: 0, limit: 48)
+        precondition(extended.items.count == 2, "do not duplicate a catalog item also returned by the collection")
+        precondition(extended.items.contains { $0.availability.contains { $0.id == missing.availability[0].id } })
+        let isolated = try await index.movies(MoviesBrowseQuery(
+            collectionMembers: [missing.availability[0].id], collectionRecords: [alternate, missing]), offset: 0, limit: 48)
+        precondition(isolated.items.count == 1 && isolated.items[0].availability[0].providerID == jellyfin)
         let empty = try await index.movies(MoviesBrowseQuery(search: "nonexistent"), offset: 0, limit: 48)
         precondition(empty.items.isEmpty && empty.nextOffset == nil)
 

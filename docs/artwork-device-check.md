@@ -1,8 +1,32 @@
 # Kyro artwork check on an iPhone
 
-Ordinary Release IPAs do **not** include artwork diagnostics. Use the dedicated
-unsigned diagnostic IPA (`scripts/build-diagnostic-ipa.sh`) for Feather installs,
-or an Xcode Debug build when the phone is connected to a Mac.
+Artwork Diagnostics is available in builds compiled with `ARTWORK_DIAGNOSTICS`
+and in Xcode Debug builds. It is off until enabled in Settings. If the
+next test build does not expose the Settings entry, use the existing dedicated
+unsigned diagnostic IPA workflow (`scripts/build-diagnostic-ipa.sh`).
+
+## Build 15: capture artwork, Home and Collections on the signed-in phone
+
+1. In Settings → **Artwork Diagnostics**, enable capture and clear the buffer.
+2. Refresh Home. Wait for the first row of artwork, scroll horizontally and
+   vertically, switch to Movies and TV Shows, then return to the same Home
+   cards. Note which step left the artwork blank.
+3. Open known non-empty curated, smart, and personal collections in Movies
+   and TV Shows. Note the tabs and expected type of member; do not paste
+   server addresses, authorization headers, or raw response bodies.
+4. Copy or Share the diagnostic text, then disable capture.
+
+`native-start`, `http`, `native-metrics`, and `native-error` share a
+process-local request hash. They distinguish count/bytes, HTTP status,
+time to first byte, total latency, redirects and URLSession cache source.
+`silo-paint` reports whether a mounted cell could draw from its retained
+bitmap, the shared decoded cache, or only its placeholder. The same asset
+hash links the paint and cancellation to the request and decode.
+`collection-page` reports source, hashed collection/library IDs, page
+number, returned media-type counts and cursor presence; `collection-map`
+reports how many rows were retained for the chosen medium. No cursors,
+URLs, account identifiers, titles, request headers or response bodies are
+exported by these native events.
 
 ## Feather diagnostic IPA (recommended when away from the Mac)
 

@@ -35,6 +35,17 @@ struct ArtworkRequestKeyTests {
         let publicA = ArtworkRequestKey(scope: "xtream-a", url: original.url, pixelWidth: 480)
         let publicB = ArtworkRequestKey(scope: "xtream-a", url: rotated.url, pixelWidth: 480)
         precondition(publicA != publicB, "Opaque public query items are not safe to canonicalize")
+        func native(_ name: String, _ query: String, scope: String = "silo-native:child") -> ArtworkRequestKey {
+            ArtworkRequestKey(scope: scope,
+                url: URL(string: "https://fixture.invalid/api/v2/artwork/42/poster/\(name)?\(query)")!,
+                pixelWidth: 480, serverArtwork: true)
+        }
+        let signed = native("w480.rev1.webp", "sig=first&exp=1&variant=card")
+        precondition(signed == native("w480.rev1.webp", "exp=2&variant=card&sig=second"))
+        precondition(signed != native("w480.rev1.webp", "variant=detail&sig=first"))
+        precondition(signed != native("w480.rev2.webp", "variant=card&sig=first"))
+        precondition(signed != native("w480.rev1.webp", "variant=card&sig=first", scope: "silo-native:adult"))
+        precondition(native("w480.webp", "sig=first") != native("w480.webp", "sig=second"))
         precondition(ArtworkRequestKey.accountScope(provider: "silo", server: url, userID: "u")
                      != ArtworkRequestKey.accountScope(provider: "jellyfin", server: url, userID: "u"))
         precondition(ArtworkPresentationIdentity(media: "account-a|42", candidates: []).retains(original, for: "account-a|42"))

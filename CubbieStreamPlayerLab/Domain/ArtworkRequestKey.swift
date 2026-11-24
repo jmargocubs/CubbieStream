@@ -14,7 +14,7 @@ struct ArtworkRequestKey: Hashable, Sendable {
         self.scope = scope
         self.url = url
         self.pixelWidth = pixelWidth
-        var identity = url.absoluteString
+        var identity = scope.hasPrefix("silo-native:") ? Self.revisionedSiloIdentity(url) ?? url.absoluteString : url.absoluteString
         // Only canonicalize known server image routes. Arbitrary signed URLs may
         // use any query parameter to select a different image.
         if serverArtwork, url.path.range(of: "/Items/[^/]+/Images/[^/]+(?:/[0-9]+)?$", options: .regularExpression) != nil,
@@ -51,6 +51,28 @@ struct ArtworkRequestKey: Hashable, Sendable {
     }
 
     var sourceID: String { Self.digest("\(scope.utf8.count):\(scope)\(asset)") }
+
+    // Build 111 ArtworkCacheKey.swift (Silo, AGPL-3.0-or-later), adapted to a
+    // profile-scoped hash. Never strip authorization from mutable artwork.
+    private static func revisionedSiloIdentity(_ url: URL) -> String? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let name = url.pathComponents.last else { return nil }
+        let fields = name.split(separator: ".", omittingEmptySubsequences: false)
+        guard fields.count >= 3, !fields[fields.count - 2].isEmpty else { return nil }
+        let kind = url.deletingLastPathComponent().lastPathComponent
+        let variant = fields[0]
+        guard url.path.contains("/api/v2/artwork/") ||
+            (["poster", "backdrop", "still", "logo", "profile", "banner", "thumb", "clearart", "disc"].contains(kind)
+             && (variant == "original" || (variant.hasPrefix("w") && !variant.dropFirst().isEmpty
+                    && variant.dropFirst().allSatisfy { $0.isASCII && $0.isNumber }))) else { return nil }
+        let kept = (parts.percentEncodedQueryItems ?? []).filter {
+            let name = $0.name.lowercased()
+            return !["exp", "sig", "verify"].contains(name) && !name.hasPrefix("x-amz-")
+        }.sorted { ($0.name, $0.value ?? "") < ($1.name, $1.value ?? "") }
+        parts.percentEncodedQueryItems = kept.isEmpty ? nil : kept
+        parts.fragment = nil
+        return parts.string
+    }
 
     static func serverURL(_ url: URL, provider: String, pixelWidth: Int) -> URL {
         guard provider == "jellyfin", pixelWidth > 0,

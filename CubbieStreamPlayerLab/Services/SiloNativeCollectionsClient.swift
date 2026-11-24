@@ -49,12 +49,51 @@ struct SiloNativeMember: Equatable, Sendable {
     let type: String
     let poster: URL?
     let overview: String?
+    var backdrop: URL? = nil
+    var still: URL? = nil
+    var year: Int? = nil
+    var dateAdded: String? = nil
+    var seriesID: String? = nil
+    var seriesName: String? = nil
+    var season: Int? = nil
+    var episode: Int? = nil
+    var seconds: Double? = nil
+    var played: Bool? = nil
+    var runtimeMinutes: Int? = nil
+
+    var videoType: String {
+        switch type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "show", "shows", "tv", "tvshow", "tvshows", "television", "series": "series"
+        case "movie", "movies", "film": "movie"
+        case "episodes": "episode"
+        default: type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+    }
 }
 
 /// This transport does not own credentials or select a household profile. The caller must supply
 /// an explicit native bearer AND an explicit profile identity from the same account for every read.
 /// No native identifiers are ever cast to compatibility identifiers here.
 struct SiloNativeCollectionsClient: Sendable {
+    struct HomeSection: Sendable {
+        let id: String
+        let title: String
+        let kind: String
+        let items: [SiloNativeMember]
+    }
+
+    func home(bearer: String, identity: SiloNativeIdentity) async throws -> [HomeSection] {
+        let data = try await request("/api/v2/home/sections",
+            query: Self.cardArtwork.merging(["backdrop_width": "720", "still_width": "720"]) { _, new in new },
+            bearer: bearer, identity: identity)
+        return try decode(HomeDocument.self, data).sections.map {
+            HomeSection(id: $0.id, title: $0.title, kind: $0.sectionType ?? $0.id,
+                        items: $0.items.map(member))
+        }
+    }
+
+    private static let cardArtwork = ["poster_width": "480"]
+
     struct CatalogPage: Sendable {
         let items: [SiloNativeMember]
         let nextCursor: String?
@@ -87,12 +126,14 @@ struct SiloNativeCollectionsClient: Sendable {
         let thumb: URL?
     }
 
-    func detail(itemID: String, bearer: String, identity: SiloNativeIdentity) async throws -> NativeDetail {
+    func detail(itemID: String, bearer: String, identity: SiloNativeIdentity,
+                includeVersions: Bool = true) async throws -> NativeDetail {
         let data = try await request("/api/v2/catalog/items/\(try segment(itemID))",
                                      bearer: bearer, identity: identity)
         let item = try decode(ItemDetailRow.self, data)
         let versions: [VersionRow]
-        if let embedded = item.versions { versions = embedded }
+        if !includeVersions { versions = [] }
+        else if let embedded = item.versions { versions = embedded }
         else {
             let data = try await request("/api/v2/catalog/items/\(try segment(itemID))/versions",
                                          bearer: bearer, identity: identity)
@@ -192,8 +233,8 @@ struct SiloNativeCollectionsClient: Sendable {
             request.setValue(identity.profileID, forHTTPHeaderField: "X-Profile-Id")
             if let proof = identity.profileToken { request.setValue(proof, forHTTPHeaderField: "X-Profile-Token") }
         }
-        let (data, response) = try await session.data(for: request,
-            delegate: sameOrigin ? SameOriginRedirects(origin: serverURL) : nil)
+        let (data, response) = try await measured(request,
+            redirectOrigin: sameOrigin ? serverURL : nil, operation: "artwork")
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw SiloNativeCollectionsError.invalidResponse
         }
@@ -327,17 +368,14 @@ struct SiloNativeCollectionsClient: Sendable {
 
     func catalogPage(type: String, cursor: String?, bearer: String,
                      identity: SiloNativeIdentity) async throws -> CatalogPage {
-        var query = ["type": type, "limit": "100"]
+        var query = Self.cardArtwork.merging(["type": type, "limit": "100"]) { _, new in new }
         if let cursor { query["cursor"] = cursor }
         let data = try await request("/api/v2/catalog", query: query, bearer: bearer, identity: identity)
         let page = try decode(MemberPage.self, data)
         guard !page.page.hasMore || (page.page.nextCursor?.isEmpty == false) else {
             throw SiloNativeCollectionsError.incompletePage
         }
-        return CatalogPage(items: page.items.map {
-            SiloNativeMember(contentID: $0.contentId, title: $0.title, type: $0.type,
-                             poster: artworkURL($0.posterUrl), overview: $0.overview)
-        }, nextCursor: page.page.hasMore ? page.page.nextCursor : nil)
+        return CatalogPage(items: page.items.map(member), nextCursor: page.page.hasMore ? page.page.nextCursor : nil)
     }
 
     func collections(libraryID: String, bearer: String, identity: SiloNativeIdentity) async throws -> [SiloNativeCollection] {
@@ -396,13 +434,16 @@ struct SiloNativeCollectionsClient: Sendable {
     /// Reads every cursor under one immutable account/profile scope. Partial results are never
     /// returned on an HTTP failure, malformed continuation, duplicate cursor, or page limit.
     func members(of collection: SiloNativeCollection, bearer: String,
-                 identity: SiloNativeIdentity, mediaType: String? = nil) async throws -> [SiloNativeMember] {
+                 identity: SiloNativeIdentity, mediaType: String? = nil,
+                 includeOwningLibrary: Bool? = nil) async throws -> [SiloNativeMember] {
         guard !collection.id.isEmpty else { throw SiloNativeCollectionsError.invalidResponse }
-        var query = ["source": collection.kind == .personal ? "user_collection" : "library_collection",
-                     "collection_id": collection.id, "limit": "100", "match": "all"]
+        var query = Self.cardArtwork
+        query.merge(["source": collection.kind == .personal ? "user_collection" : "library_collection",
+                     "collection_id": collection.id, "limit": "60", "match": "all"]) { _, new in new }
         // Scope curated collections to their owning library and requested medium. A bare
         // collection ID is not a sufficient catalog identity across libraries.
-        if case .curated(let libraryID) = collection.kind, !libraryID.isEmpty {
+        if includeOwningLibrary ?? (mediaType != nil),
+           case .curated(let libraryID) = collection.kind, !libraryID.isEmpty {
             query["library_id"] = libraryID
         }
         if let mediaType { query["type"] = mediaType }
@@ -412,8 +453,11 @@ struct SiloNativeCollectionsClient: Sendable {
             try Task.checkCancellation()
             let data = try await request("/api/v2/catalog", query: query, bearer: bearer, identity: identity)
             let page = try decode(MemberPage.self, data)
-            result += page.items.map { SiloNativeMember(contentID: $0.contentId, title: $0.title,
-                type: $0.type, poster: artworkURL($0.posterUrl), overview: $0.overview) }
+#if DEBUG || ARTWORK_DIAGNOSTICS
+            let types = Dictionary(grouping: page.items.map(member), by: \.videoType)
+            ArtworkDiagnostics.recordFlash("collection-page id=\(ArtworkDiagnostics.token(collection.id)) library=\(query["library_id"].map(ArtworkDiagnostics.token) ?? "-") source=\(query["source"] ?? "-") type=\(mediaType ?? "all") page=\(seen.count + 1) rows=\(page.items.count) movies=\(types["movie"]?.count ?? 0) series=\(types["series"]?.count ?? 0) episodes=\(types["episode"]?.count ?? 0) more=\(page.page.hasMore)")
+#endif
+            result += page.items.map(member)
             if !page.page.hasMore {
                 guard page.page.nextCursor == nil else { throw SiloNativeCollectionsError.incompletePage }
                 return result
@@ -446,7 +490,14 @@ struct SiloNativeCollectionsClient: Sendable {
             request.setValue(identity.profileID, forHTTPHeaderField: "X-Profile-Id")
             if let proof = identity.profileToken { request.setValue(proof, forHTTPHeaderField: "X-Profile-Token") }
         }
-        let (data, response) = try await session.data(for: request, delegate: SameOriginRedirects(origin: serverURL))
+        let operation: String
+        if path.hasSuffix("/collections") { operation = "collections" }
+        else if path == "/api/v2/user/libraries" { operation = "libraries" }
+        else if path == "/api/v2/catalog" { operation = query["collection_id"] == nil ? "catalog" : "collection-members" }
+        else if path == "/api/v2/home/sections" { operation = "home" }
+        else if path.hasPrefix("/api/v2/catalog/items/") { operation = "item-detail" }
+        else { operation = "" }
+        let (data, response) = try await measured(request, redirectOrigin: serverURL, operation: operation)
         guard let http = response as? HTTPURLResponse,
               http.url?.scheme == serverURL.scheme, http.url?.host == serverURL.host,
               http.url?.port == serverURL.port else { throw SiloNativeCollectionsError.invalidResponse }
@@ -455,6 +506,38 @@ struct SiloNativeCollectionsClient: Sendable {
             throw SiloNativeCollectionsError.httpStatus(http.statusCode)
         }
         return data
+    }
+
+    private func measured(_ request: URLRequest, redirectOrigin: URL?, operation: String) async throws -> (Data, URLResponse) {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+        guard !operation.isEmpty, ArtworkDiagnostics.isEnabled, let url = request.url else {
+            return try await session.data(for: request, delegate: redirectOrigin.map { SameOriginRedirects(origin: $0) })
+        }
+        let start = ProcessInfo.processInfo.systemUptime
+        let id = ArtworkDiagnostics.asset(url)
+        ArtworkDiagnostics.record("native-start operation=\(operation) request=\(id)")
+        do {
+            let result = try await session.data(for: request, delegate: SameOriginRedirects(origin: redirectOrigin, diagnosticID: id))
+            ArtworkDiagnostics.response(url: url, http: result.1 as? HTTPURLResponse,
+                                        bytes: result.0.count, since: start, fetch: "native")
+            return result
+        } catch {
+            ArtworkDiagnostics.record("native-error operation=\(operation) request=\(id) code=\((error as NSError).code) ms=\(ArtworkDiagnostics.milliseconds(since: start))")
+            throw error
+        }
+#else
+        return try await session.data(for: request, delegate: redirectOrigin.map { SameOriginRedirects(origin: $0) })
+#endif
+    }
+
+    private func member(_ row: MemberRow) -> SiloNativeMember {
+        SiloNativeMember(contentID: row.contentId, title: row.title, type: row.type,
+            poster: artworkURL(row.posterUrl), overview: row.overview,
+            backdrop: artworkURL(row.backdropUrl), still: artworkURL(row.stillUrl ?? row.thumbUrl),
+            year: row.year, dateAdded: row.addedAt, seriesID: row.seriesId,
+            seriesName: row.seriesTitle, season: row.seasonNumber, episode: row.episodeNumber,
+            seconds: row.userData?.positionSeconds ?? row.positionSeconds,
+            played: row.userData?.played ?? row.userState?.played, runtimeMinutes: row.runtime)
     }
 
     private func decode<Value: Decodable>(_ type: Value.Type, _ data: Data) throws -> Value {
@@ -520,7 +603,7 @@ struct SiloNativeCollectionsClient: Sendable {
         let userData: UserDataRow?
         let posterUrl: String?; let backdropUrl: String?; let thumbUrl: String?
     }
-    private struct UserDataRow: Decodable { let positionSeconds: Double?; let lastFileId: String? }
+    private struct UserDataRow: Decodable { let positionSeconds: Double?; let lastFileId: String?; let played: Bool? }
     private struct PlaybackCapabilities: Decodable {
         let installationId: String; let allowed: Bool; let protocolVersions: [Int]; let features: [String]
     }
@@ -535,16 +618,39 @@ struct SiloNativeCollectionsClient: Sendable {
     }
     private struct MemberRow: Decodable {
         let contentId: String; let title: String; let type: String; let posterUrl: String?; let overview: String?
+        let backdropUrl: String?; let stillUrl: String?; let thumbUrl: String?
+        let year: Int?; let addedAt: String?; let seriesId: String?; let seriesTitle: String?
+        let seasonNumber: Int?; let episodeNumber: Int?; let runtime: Int?
+        let positionSeconds: Double?; let userData: UserDataRow?; let userState: UserDataRow?
+    }
+    private struct HomeDocument: Decodable {
+        let sections: [Section]
+        struct Section: Decodable {
+            let id: String; let title: String; let sectionType: String?; let items: [MemberRow]
+        }
     }
 
     private final class SameOriginRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-        let origin: URL
-        init(origin: URL) { self.origin = origin }
+        let origin: URL?
+        let diagnosticID: String?
+        init(origin: URL?, diagnosticID: String? = nil) {
+            self.origin = origin
+            self.diagnosticID = diagnosticID
+        }
+
+#if DEBUG || ARTWORK_DIAGNOSTICS
+        func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+            guard let diagnosticID, let last = metrics.transactionMetrics.last else { return }
+            let ttfb = last.responseStartDate.flatMap { end in last.requestStartDate.map { Int(end.timeIntervalSince($0) * 1000) } }
+            ArtworkDiagnostics.record("native-metrics request=\(diagnosticID) ttfbMs=\(ttfb ?? -1) fetch=\(last.resourceFetchType.rawValue) redirects=\(metrics.redirectCount)")
+        }
+#endif
 
         func urlSession(_ session: URLSession, task: URLSessionTask,
                         willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest,
                         completionHandler: @escaping (URLRequest?) -> Void) {
+            guard let origin else { completionHandler(request); return }
             guard let url = request.url, url.scheme == origin.scheme, url.host == origin.host,
                   url.port == origin.port else { completionHandler(nil); return }
             completionHandler(request)

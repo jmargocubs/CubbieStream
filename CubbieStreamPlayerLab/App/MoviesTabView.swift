@@ -92,6 +92,8 @@ struct MoviesTabView: View {
         .navigationDestination(for: MovieDetailRoute.self) { route in
             if route.movie.kind == .series {
                 UnifiedSeriesDetailView(series: route.movie, runtime: runtime, initialEpisode: route.episode)
+            } else if route.movie.kind == .episode {
+                UnifiedMediaDetailView(item: route.movie, runtime: runtime)
             } else {
                 MovieCinematicDetailView(movie: route.movie, runtime: runtime, autoplayResume: route.autoplayResume)
             }
@@ -696,9 +698,10 @@ struct MoviePosterLink: View {
     var body: some View {
         let availability = (landscape ? MoviePlaybackIntent.resumeSource(for: item) : nil)
             ?? runtime.displayAvailability(for: item)
-        let key = "\(runtime.catalogGeneration)|\(item.id)|\(runtime.artworkSourceKey(for: availability))|\(availability?.progress?.positionSeconds ?? 0)"
+        let key = "\(item.id)|\(runtime.artworkSourceKey(for: availability))|\(availability?.progress?.positionSeconds ?? 0)"
         let loader = SiloArtworkLoader.unified(runtime, providerID: availability?.providerID)
         let display = artwork.flatMap { $0.key == key ? $0.item : nil }
+            ?? runtime.seededMediaItem(item, availability: availability)
             ?? runtime.mediaItem(item, availability: availability)
         NavigationLink(value: MovieDetailRoute(movie: item)) {
             if landscape {

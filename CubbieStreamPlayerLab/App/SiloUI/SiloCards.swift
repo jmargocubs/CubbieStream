@@ -239,6 +239,19 @@ struct SiloFeedRow: View {
                         }
                         .onAppear { onAppearItem?(index) }
                         .task(id: itemTaskID?(item)) { await onItemTask?(item) }
+                        .task(id: lookaheadID(after: index)) {
+                            // Build 111's small, cancellable lookahead warms the same
+                            // decode the card will draw, without requesting item detail.
+                            guard index.isMultiple(of: 3) else { return }
+                            let first = min(index + 2, items.count)
+                            let end = min(first + 3, items.count)
+                            for neighbor in items[first..<end] {
+                                guard !Task.isCancelled else { return }
+                                let nextLoader = loaderForItem?(neighbor) ?? loader
+                                await nextLoader.warm(neighbor, style: usesStills ? .still : .poster,
+                                    width: 3 * (usesStills ? HomeFeedMetrics.stillWidth : HomeFeedMetrics.posterWidth))
+                            }
+                        }
                     }
                     if hasMore, let onLoadMore {
                         ProgressView().tint(SiloColor.onSurface)
@@ -250,6 +263,18 @@ struct SiloFeedRow: View {
             }
             .contentMargins(.horizontal, HomeFeedMetrics.gutter, for: .scrollContent)
             .scrollClipDisabled()
+        }
+    }
+
+    private func lookaheadID(after index: Int) -> [ArtworkRequestKey] {
+        guard index.isMultiple(of: 3) else { return [] }
+        let first = min(index + 2, items.count)
+        let end = min(first + 3, items.count)
+        let style: SiloArtworkStyle = usesStills ? .still : .poster
+        let width = 3 * (usesStills ? HomeFeedMetrics.stillWidth : HomeFeedMetrics.posterWidth)
+        return items[first..<end].compactMap { item in
+            guard let url = SiloArtworkPlan.candidates(for: item, style: style).first else { return nil }
+            return (loaderForItem?(item) ?? loader).scoped(to: item).key(at: url, width: width)
         }
     }
 }

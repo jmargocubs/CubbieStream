@@ -205,10 +205,12 @@ struct HomeView: View {
     @Environment(PlaybackCoordinator.self) private var playback
     @State private var scrolled = false
     @State private var playError: String?
-    @State private var indexed = UnifiedHomeData()
     @State private var progress = UnifiedHomeData()
-    @State private var loadedProviders: [UnifiedProviderID]?
+    @State private var nativeFeed = UnifiedHomeData()
     @State private var progressProviders: [UnifiedProviderID]?
+    @State private var nativeFeedProviders: [UnifiedProviderID]?
+    @State private var indexedShelves: [UnifiedHomeShelf] = []
+    @State private var indexedProviders: [UnifiedProviderID]?
     @State private var artwork: [String: MediaItem] = [:]
     @State private var selectedUnified: UnifiedLibraryItem?
     @State private var progressRefresh = 0
@@ -235,28 +237,31 @@ struct HomeView: View {
     var body: some View {
         let providers = runtime.providers.map(\.id)
         let active = model.activeConnectionID.map(UnifiedProviderMapping.mediaServerID(connectionID:))
-        let catalog = loadedProviders == providers ? indexed : UnifiedHomeData()
         let personal = progressProviders == providers ? progress : UnifiedHomeData()
-        let resumes = HomeFeedPlanner.additions(personal.continueWatching,
+        let native = nativeFeedProviders == providers ? nativeFeed : UnifiedHomeData()
+        let resumes = HomeFeedPlanner.additions(personal.continueWatching + native.continueWatching,
             excluding: service.discoveryRows.first { $0.kind == .continueWatching }?.items ?? [], providerID: active)
-        let nextUp = HomeFeedPlanner.additions(personal.nextUp, excluding: service.nextUpEpisodes, providerID: active)
-        let useCatalog = providers.count > 1 || !service.isAuthenticated || service.discoveryRows.isEmpty
-        let movies = useCatalog ? HomeFeedPlanner.additions(catalog.movies,
-            excluding: service.discoveryRows.first { $0.kind == .recentMovies }?.items ?? [], providerID: active) : []
-        let series = useCatalog ? catalog.series : []
-        let sources = [DiscoveryKind.continueWatching.id: resumes, DiscoveryKind.nextUp.id: nextUp,
-                       "Movies": movies, "TV Shows": series]
+        let nextUp = HomeFeedPlanner.additions(personal.nextUp + native.nextUp,
+                                             excluding: service.nextUpEpisodes, providerID: active)
+        let additions = supplementalHomeRows(personal.rows, resumes: resumes, active: active)
+        let discovery = native.discovery + (indexedProviders == providers ? indexedShelves : [])
+        let sources = Dictionary(
+            additions.map { ($0.key.id, $0.value) }
+            + [(DiscoveryKind.nextUp.id, nextUp)]
+            + discovery.map { ($0.id, $0.items) },
+            uniquingKeysWith: { first, _ in first })
         let sections = HomeFeedPlanner.sections(rows: service.discoveryRows,
                                                 nextUp: service.nextUpEpisodes + cards(nextUp),
-                                                supplementalRows: [.continueWatching: cards(resumes)],
-                                                catalogMovies: cards(movies), catalogSeries: cards(series),
+                                                supplementalRows: additions.mapValues(cards),
                                                 configuration: rowConfiguration)
+            + discovery.map { HomeFeedSection(kind: nil, title: $0.title, icon: nil,
+                                                    style: .poster, items: cards($0.items), hasMore: false, shelfID: $0.id) }
         ZStack(alignment: .top) {
             SiloColor.background.ignoresSafeArea()
             Group {
                 if !sections.isEmpty {
                     feed(sections, sources: sources)
-                } else if service.isLoading || runtime.isPreparing || loadedProviders != providers
+                } else if service.isLoading || runtime.isPreparing || nativeFeedProviders != providers
                             || progressProviders != providers {
                     ScrollView { SiloPosterRowsSkeleton().padding(.top, Self.runway) }
                         .scrollDisabled(true)
@@ -276,11 +281,11 @@ struct HomeView: View {
             header
         }
         .toolbar(.hidden, for: .navigationBar)
-        .task(id: runtime.catalogGeneration) {
-            let data = await runtime.homeCatalog()
+        .task(id: "\(providers)|\(progressRefresh)") {
+            let data = await runtime.nativeHome()
             guard !Task.isCancelled else { return }
-            indexed = data
-            loadedProviders = providers
+            nativeFeed = data
+            nativeFeedProviders = providers
         }
         .task(id: "\(runtime.catalogGeneration)|\(progressRefresh)") {
             let data = await runtime.homeProgress()
@@ -288,7 +293,13 @@ struct HomeView: View {
             progress = data
             progressProviders = providers
         }
-        .onChange(of: runtime.catalogGeneration) { _, _ in artwork = [:] }
+        .task(id: runtime.catalogGeneration) {
+            let shelves = await runtime.indexedHomeShelves()
+            guard !Task.isCancelled else { return }
+            indexedShelves = shelves
+            indexedProviders = providers
+        }
+        .onChange(of: providers) { _, _ in artwork = [:] }
         .onChange(of: progressRefresh) { _, _ in artwork = [:] }
         .sheet(item: $selectedUnified) { item in
             UnifiedMediaDetailView(item: item, runtime: runtime)
@@ -315,15 +326,26 @@ struct HomeView: View {
     /// Header height plus its padding: the first row starts below it.
     private static let runway: CGFloat = SiloMetrics.topBarIconHitSize + SiloMetrics.smallPadding * 2 + 8
 
+    private func supplementalHomeRows(_ rows: [DiscoveryKind: [UnifiedLibraryItem]],
+                                      resumes: [UnifiedLibraryItem],
+                                      active: UnifiedProviderID?) -> [DiscoveryKind: [UnifiedLibraryItem]] {
+        var result: [DiscoveryKind: [UnifiedLibraryItem]] = [.continueWatching: resumes]
+        for (kind, items) in rows {
+            result[kind] = HomeFeedPlanner.additions(items,
+                excluding: service.discoveryRows.first { $0.kind == kind }?.items ?? [], providerID: active)
+        }
+        return result
+    }
+
     private func cards(_ items: [UnifiedLibraryItem]) -> [MediaItem] {
         items.map { source in
-            artwork[artworkKey(source)] ?? runtime.mediaItem(source)
+            artwork[artworkKey(source)] ?? runtime.seededMediaItem(source) ?? runtime.mediaItem(source)
         }
     }
 
     private func artworkKey(_ item: UnifiedLibraryItem) -> String {
         let source = runtime.displayAvailability(for: item)
-        return "\(runtime.catalogGeneration)|\(progressRefresh)|\(runtime.artworkSourceKey(for: source))|\(item.id)|\(source?.progress?.positionSeconds ?? 0)|\(source?.progress?.isPlayed == true)"
+        return "\(runtime.artworkSourceKey(for: source))|\(item.id)|\(source?.progress?.positionSeconds ?? 0)|\(source?.progress?.isPlayed == true)"
     }
 
     private func feed(_ sections: [HomeFeedSection], sources: [String: [UnifiedLibraryItem]]) -> some View {

@@ -48,7 +48,8 @@ struct HomeFeedSection: Identifiable {
     let style: HomeFeedCardStyle
     let items: [MediaItem]
     var hasMore: Bool
-    var id: String { kind?.id ?? title }
+    var shelfID: String? = nil
+    var id: String { kind?.id ?? shelfID ?? title }
 }
 
 /// Orders and shapes Home's shelves. Continue Watching leads, Next Up follows it, then the

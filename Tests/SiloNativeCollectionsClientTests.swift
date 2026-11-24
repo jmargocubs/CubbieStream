@@ -206,6 +206,25 @@ struct SiloNativeCollectionsClientTests {
         precondition(paths.filter { $0.hasSuffix("/catalog") }.count == 3)
 
         FixtureProtocol.handler = { request in
+            let url = request.url!
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
+            let param = { (key: String) in query.first { $0.name == key }?.value }
+            precondition(request.value(forHTTPHeaderField: "X-Profile-Id") == "child")
+            if url.path.hasSuffix("/home/sections") {
+                return (200, #"{"sections":[{"id":"resume-1","section_type":"continue_watching","title":"Continue Watching","items":[{"content_id":"episode-1","type":"episode","title":"Pilot","series_id":"show-1","series_title":"Show","season_number":1,"episode_number":1,"runtime":42,"position_seconds":123,"backdrop_url":"/art/still.webp"}]}]}"#)
+            }
+            precondition(param("source") == "library_collection" && param("collection_id") == "curated")
+            precondition(param("library_id") == nil && param("type") == nil && param("limit") == "60")
+            return (200, #"{"items":[{"content_id":"show-1","type":"tvshows","title":"Show"},{"content_id":"episode-1","type":"episode","title":"Pilot","series_id":"show-1","season_number":1,"episode_number":1}],"page":{"has_more":false}}"#)
+        }
+        let mixed = try await client.members(of: curated[0], bearer: auth.accessToken, identity: identity)
+        precondition(mixed.map(\.videoType) == ["series", "episode"])
+        let home = try await client.home(bearer: auth.accessToken, identity: identity)
+        precondition(home.first?.kind == "continue_watching")
+        precondition(home.first?.items.first?.seconds == 123 && home.first?.items.first?.runtimeMinutes == 42)
+        precondition(home.first?.items.first?.backdrop?.path == "/art/still.webp")
+
+        FixtureProtocol.handler = { request in
             let cursor = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems?
                 .first(where: { $0.name == "cursor" })?.value
             precondition(request.value(forHTTPHeaderField: "X-Profile-Id") == "child")

@@ -68,25 +68,35 @@ enum SiloArtworkLoader {
             if provider.rawValue.hasPrefix("xtream:") {
                 return ArtworkRequestKey(scope: scope, url: url, pixelWidth: pixels)
             }
-            return runtime.homeArtworkKey(at: url, providerID: provider, pixelWidth: pixels)
+            return runtime.homeArtworkKey(at: url, providerID: provider,
+                                          pixelWidth: ArtworkDecoding.cardPixelWidth(width))
         }
     }
 
-    func image(for key: ArtworkRequestKey) async -> UIImage? {
+    func image(for key: ArtworkRequestKey, lane: ArtworkFetchLane = ArtworkFetchLane(visible: true)) async -> UIImage? {
         switch self {
         case .unavailable:
             return nil
         case .library(let service):
-            return await ArtworkDecoding.image(for: key, service: service)
+            return await ArtworkDecoding.image(for: key, service: service, lane: lane)
         case .publicURL, .publicAccount:
-            return await ArtworkDecoding.publicImage(for: key)
+            return await ArtworkDecoding.publicImage(for: key, lane: lane)
         case .homeProvider(let runtime, let provider):
-            if provider.rawValue.hasPrefix("xtream:") { return await ArtworkDecoding.publicImage(for: key) }
-            let result = await ArtworkDecoding.image(for: key) {
+            if provider.rawValue.hasPrefix("xtream:") { return await ArtworkDecoding.publicImage(for: key, lane: lane) }
+            let result = await ArtworkDecoding.image(for: key, lane: lane) {
                 await runtime.homeArtworkData(at: $0, providerID: provider, scope: key.scope)
             }
             return runtime.homeArtworkScope(for: provider) == key.scope ? result : nil
         }
+    }
+
+    func warm(_ item: MediaItem, style: SiloArtworkStyle, width: CGFloat) async {
+        guard let url = SiloArtworkPlan.candidates(for: item, style: style).first,
+              let key = scoped(to: item).key(at: url, width: width),
+              ArtworkDecoding.cachedVariant(for: key)?.sufficient != true,
+              await ArtworkPrefetchBudget.shared.acquire() else { return }
+        _ = await scoped(to: item).image(for: key, lane: ArtworkFetchLane(visible: false))
+        await ArtworkPrefetchBudget.shared.release()
     }
 
     func image(at url: URL, width: CGFloat) async -> UIImage? {
@@ -131,7 +141,7 @@ struct SiloURLArtwork: View {
         let keys = candidates.compactMap { loader.key(at: $0, width: targetPixelWidth) }
         let request = ArtworkPresentationIdentity(media: retentionID, candidates: keys)
         let retained = loadedKey.flatMap { request.retains($0, for: loadedMedia) ? image : nil }
-        let cached = keys.lazy.compactMap { ArtworkDecoding.cachedImage(for: $0) }.first
+        let cached = keys.lazy.compactMap { ArtworkDecoding.cachedVariant(for: $0)?.image }.first
         ZStack {
             if let shown = retained ?? cached {
                 Image(uiImage: shown).resizable().aspectRatio(contentMode: contentMode)
@@ -141,12 +151,25 @@ struct SiloURLArtwork: View {
             }
         }
         .clipped()
+        .onAppear {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+            ArtworkDiagnostics.recordFlash("silo-paint media=\(ArtworkDiagnostics.token(retentionID ?? "")) asset=\(keys.first.map { ArtworkDiagnostics.asset($0.url) } ?? "-") source=\(retained != nil ? "state" : cached != nil ? "decoded" : "placeholder")")
+#endif
+        }
         .task(id: request) {
             if let loadedKey, !request.retains(loadedKey, for: loadedMedia) { image = nil; self.loadedKey = nil }
             for key in keys {
                 if key == loadedKey, image != nil { return }
-                let loaded = await loader.image(for: key)
-                guard !Task.isCancelled else { return }
+                let variant = ArtworkDecoding.cachedVariant(for: key)
+                let loaded: UIImage?
+                if let variant, variant.sufficient { loaded = variant.image }
+                else { loaded = await loader.image(for: key) }
+                guard !Task.isCancelled else {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                    ArtworkDiagnostics.recordFlash("silo-cancel asset=\(ArtworkDiagnostics.asset(key.url))")
+#endif
+                    return
+                }
                 if let loaded {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: SiloMetrics.slowDuration)) {
                         image = loaded

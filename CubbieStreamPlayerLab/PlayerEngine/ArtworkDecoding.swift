@@ -81,6 +81,21 @@ enum ArtworkDecoding {
         return cache.image(for: key)
     }
 
+    // Build 111 PosterImageCache.cachedVariant: immediately paint the smallest
+    // sufficient decode (or the best smaller one while the new decode runs).
+    static func cachedVariant(for key: ArtworkRequestKey) -> (image: UIImage, sufficient: Bool)? {
+        installMemoryWarningHandler()
+        return cache.variant(for: key)
+    }
+
+    // Build 111's third-octave decode ladder, expressed in width for this
+    // pipeline (our ImageIO thumbnail decoder accounts for source aspect).
+    private static let cardWidths = (0...12).map { Int((128 * pow(2.0, Double($0) / 3)).rounded()) }
+    static func cardPixelWidth(_ width: CGFloat) -> Int {
+        let pixels = pixelWidth(width)
+        return cardWidths.first { $0 >= pixels } ?? pixels
+    }
+
 #if DEBUG || ARTWORK_DIAGNOSTICS
     /// Whether a bitmap is stored. Unlike `cachedImage`, this does not update
     /// recency, so a diagnostic read cannot keep an off-screen image alive.
@@ -259,12 +274,21 @@ enum ArtworkDecoding {
 private final class DecodedArtworkCache {
     private var budget: ArtworkMemoryBudget<ArtworkRequestKey>
     private var images: [ArtworkRequestKey: UIImage] = [:]
+    private var sizes: [String: Set<ArtworkRequestKey>] = [:]
 
     init(limit: Int) {
         budget = ArtworkMemoryBudget(limit: limit, countLimit: 256)
     }
 
     func contains(_ key: ArtworkRequestKey) -> Bool { images[key] != nil }
+
+    func variant(for key: ArtworkRequestKey) -> (UIImage, Bool)? {
+        guard let variants = sizes[key.sourceID],
+              let best = variants.filter({ $0.pixelWidth >= key.pixelWidth }).min(by: { $0.pixelWidth < $1.pixelWidth })
+                    ?? variants.max(by: { $0.pixelWidth < $1.pixelWidth }),
+              let image = image(for: best) else { return nil }
+        return (image, best.pixelWidth >= key.pixelWidth)
+    }
 
     func image(for key: ArtworkRequestKey) -> UIImage? {
         guard let image = images[key] else { return nil }
@@ -276,12 +300,16 @@ private final class DecodedArtworkCache {
         let removedKeys = budget.store(key: key, cost: cost)
         var removed: [UIImage] = []
         for eviction in removedKeys {
+            let sourceID = eviction.key.sourceID
+            sizes[sourceID]?.remove(eviction.key)
+            if sizes[sourceID]?.isEmpty == true { sizes[sourceID] = nil }
             if let existing = images.removeValue(forKey: eviction.key) {
                 removed.append(existing)
             }
         }
         if budget.contains(key) {
             images[key] = image
+            sizes[key.sourceID, default: []].insert(key)
         } else {
             images[key] = nil
         }
@@ -290,6 +318,7 @@ private final class DecodedArtworkCache {
 
     func removeAll() {
         images.removeAll()
+        sizes.removeAll()
         _ = budget.removeAll()
     }
 }

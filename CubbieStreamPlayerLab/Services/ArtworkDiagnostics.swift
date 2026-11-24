@@ -44,7 +44,8 @@ enum ArtworkDiagnostics {
     static func kind(_ url: URL) -> String {
         let parts = url.pathComponents
         guard let index = parts.firstIndex(of: "Images"), index + 1 < parts.count else { return "other" }
-        return parts[index + 1].lowercased()
+        let kind = parts[index + 1].lowercased()
+        return ["primary", "backdrop", "thumb", "logo", "banner", "art", "disc", "box"].contains(kind) ? kind : "other"
     }
 
     /// Image types the item exposes, e.g. `primary,backdrop`, or `none`.

@@ -6,6 +6,8 @@ Home/Movies/Series screens. **Build 4 (2026-11-23): the user approved direct reu
 (AGPL-3.0-or-later) for this personal-use project**, superseding the earlier "no AGPL code before
 approval" gate in `AGENTS.md` and `parallel-workstreams-contract.md` for the browsing and detail UI.
 Donor-to-file mapping: `docs/build4-silo-ui-mapping.md`.
+Build 15's additional artwork adaptations from the original Build 111
+revision are listed in [Build 15 regression notes](build15-regression-notes.md).
 
 ## Source
 - Donor (read-only): `jmargocubs/Kyro`, branch `kyro/branding-asset-prep`, commit

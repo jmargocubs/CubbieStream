@@ -84,6 +84,32 @@ struct SportsHubTests {
                      now: now)
         precondition(store.events.isEmpty && !store.isShowingCachedGuide,
                      "cached guide must not cross accounts")
+        let suite = "SportsHubTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = SportsHubStore(defaults: defaults)
+        preferences.toggleTeam("Boston Celtics", league: .nba)
+        preferences.toggleLeague(.nba)
+        let restored = SportsHubStore(defaults: defaults)
+        precondition(restored.favoriteTeams == preferences.favoriteTeams)
+        precondition(restored.favoriteLeagues == [SportsLeague.nba.rawValue])
+        precondition(!restored.favoriteTeams.contains(SportsHubStore.teamKey("Boston Celtics", league: .collegeBasketball)))
+        let scheduled = SportsFeedGame(id: "fixture.nba", league: .nba, away: "Boston Celtics", home: "Los Angeles Lakers",
+            start: now.addingTimeInterval(60), state: .scheduled, awayScore: nil, homeScore: nil,
+            status: nil, venue: nil, broadcast: nil, source: "fixture", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [], sets: [], channels: [])
+        let snapshot = SportsHubStore.homeSnapshot(games: [scheduled], teams: restored.favoriteTeams,
+            leagues: restored.favoriteLeagues, now: now)
+        precondition(snapshot.today.count == 1 && snapshot.teams.count == 1 && snapshot.leagues.count == 1 && snapshot.upcoming.count == 1)
+        let empty = SportsHubStore.homeSnapshot(games: [], teams: restored.favoriteTeams, leagues: restored.favoriteLeagues, now: now)
+        precondition(empty.rows.values.allSatisfy(\.isEmpty), "No provider or games must not invent Home rows")
+        let live = SportsFeedGame(id: "fixture.live", league: .nba, away: scheduled.away, home: scheduled.home,
+            start: now, state: .live, awayScore: nil, homeScore: nil, status: nil, venue: nil,
+            broadcast: nil, source: "fixture", competition: nil, competitionKey: nil, round: nil,
+            playerIDs: [], sets: [], channels: [])
+        let crossProvider = listings + [SportsListing(channel: channel("one", provider: secondProvider), programs: [game])]
+        let matches = SportsFeedMatcher.channels(for: live, listings: crossProvider, now: now)
+        precondition(Set(matches.map(\.providerID)) == [firstProvider, secondProvider])
         print("SportsHubTests passed")
     }
 }

@@ -9,17 +9,20 @@ private enum SportsWatchTab: String, CaseIterable {
 struct SportsHubView: View {
     let service: IPTVService
     @Environment(PlaybackCoordinator.self) private var playback
-    @State private var store = SportsHubStore()
+    @Bindable var store: SportsHubStore
     @State private var selectedEventID: String?
     @State private var selectedFeedID: String?
     @State private var selectedWatchTab: SportsWatchTab = .watch
+    @State private var manualGame: SportsFeedGame?
+    @State private var manualEvent: SportsEvent?
+    @State private var channelQuery = ""
     @State private var now = Date.now
 
     private var selectedEvent: SportsEvent? { store.events.first { $0.id == selectedEventID } }
     private var selectedFeedGame: SportsFeedGame? { store.feedGames.first { $0.id == selectedFeedID } }
 
     private var listings: [SportsListing] {
-        service.visibleChannels.map { SportsListing(channel: $0, programs: service.programs(for: $0)) }
+        service.channels.map { SportsListing(channel: $0, programs: service.programs(for: $0)) }
     }
 
     private var catalogRevision: String {
@@ -33,6 +36,7 @@ struct SportsHubView: View {
                 if let game = selectedFeedGame { feedWatching(game) }
                 if let event = selectedEvent { watching(event) }
                 filters
+                DatePicker("Schedule", selection: $store.selectedDay, displayedComponents: .date)
                 if store.selectedLeague == .soccer { soccerCompetitionPicker }
                 feedSection
                 if !service.providers.isEmpty {
@@ -56,9 +60,34 @@ struct SportsHubView: View {
         }
         .background(KyroTheme.background)
         .navigationTitle("Sports")
+        .sheet(item: $manualGame) { game in
+            NavigationStack {
+                List {
+                    Text("Manual selection — channel contents are not verified as this event.").font(.caption)
+                    ForEach(service.channels.filter {
+                        $0.streamURL != nil && (channelQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(channelQuery))
+                    }.prefix(100), id: \.sportsIdentity) { channel in
+                        Button(channel.name) {
+                            guard game.isLive, !store.feedStale else { return }
+                            let event = SportsEvent(id: game.id, league: game.league, title: game.title,
+                                away: game.away, home: game.home, start: now.addingTimeInterval(-60),
+                                end: now.addingTimeInterval(3600), channels: [channel])
+                            manualEvent = event
+                            watch(channel, in: event)
+                            manualGame = nil
+                        }
+                    }
+                }
+                .searchable(text: $channelQuery, prompt: "Search your IPTV channels")
+                .navigationTitle("Choose channel")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { manualGame = nil } } }
+            }
+        }
         .task(id: catalogRevision) { refresh() }
-        .task(id: "\(catalogRevision)|\(store.selectedLeague?.rawValue ?? "all")|\(store.selectedSoccerKey)") {
-            await store.loadFeed(listings: listings)
+        .task(id: "\(catalogRevision)|\(store.selectedLeague?.rawValue ?? "all")|\(store.selectedSoccerKey)|\(store.selectedDay)") {
+            selectedFeedID = nil
+            store.clearDetail()
+            await store.loadFeed(listings: listings, now: store.selectedDay)
         }
         .task {
             while !Task.isCancelled {
@@ -71,11 +100,12 @@ struct SportsHubView: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(120))
                 if Task.isCancelled { break }
-                await store.loadFeed(listings: listings)
+                await store.loadFeed(listings: listings, now: store.selectedDay)
             }
         }
         .onChange(of: service.selectedProviderID) { _, _ in
             selectedEventID = nil
+            manualEvent = nil
             selectedFeedID = nil
             store.clearDetail()
             if playback.presentation == .inline { playback.minimize() }
@@ -92,7 +122,7 @@ struct SportsHubView: View {
                 .font(KyroTheme.TypeScale.eyebrow).tracking(2)
                 .foregroundStyle(KyroTheme.highlight)
             Text("Scores & live games").font(.largeTitle.bold())
-            Text("Free sports data · Streams only from your selected IPTV provider")
+            Text("Free sports data · Streams from your IPTV providers")
                 .font(.subheadline).foregroundStyle(KyroTheme.textSecondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -120,8 +150,13 @@ struct SportsHubView: View {
     private func feedCard(_ game: SportsFeedGame) -> some View {
         Button {
             selectedEventID = nil
+            manualEvent = nil
             selectedFeedID = game.id
             selectedWatchTab = .watch
+            if !store.feedStale, let event = game.watchEvent(now: now),
+               let channel = event.channels.first(where: { $0.streamURL != nil }) {
+                watch(channel, in: event)
+            } else if playback.presentation == .inline { playback.minimize() }
             Task { await store.loadDetail(for: game) }
         } label: {
             VStack(alignment: .leading, spacing: 10) {
@@ -169,6 +204,18 @@ struct SportsHubView: View {
                 } label: { Image(systemName: "xmark.circle.fill") }
                 .accessibilityLabel("Close game details")
             }
+            HStack {
+                Button { store.toggleLeague(game.league) } label: {
+                    Label(game.league.rawValue, systemImage: store.favoriteLeagues.contains(game.league.rawValue) ? "star.fill" : "star")
+                }
+                Menu("Teams") {
+                    ForEach([game.away, game.home], id: \.self) { team in
+                        Button { store.toggleTeam(team, league: game.league) } label: {
+                            Label(team, systemImage: store.favoriteTeams.contains(SportsHubStore.teamKey(team, league: game.league)) ? "star.fill" : "star")
+                        }
+                    }
+                }
+            }.font(.caption)
             HStack(spacing: 0) {
                 ForEach(SportsWatchTab.allCases, id: \.self) { tab in
                     Button {
@@ -187,9 +234,12 @@ struct SportsHubView: View {
                 }
             }
             if selectedWatchTab == .watch {
-                if let event = game.watchEvent(now: now), !store.feedStale {
+                if game.isLive, !store.feedStale {
+                    Button("Choose channel manually") { channelQuery = ""; manualGame = game }
+                }
+                if let event = (manualEvent?.id == game.id ? manualEvent : game.watchEvent(now: now)), !store.feedStale {
                     inlinePlayer(for: event)
-                    ForEach(event.channels) { channel in
+                    ForEach(event.channels, id: \.sportsIdentity) { channel in
                         Button { watch(channel, in: event) } label: {
                             Label("Watch on \(channel.name)", systemImage: "play.fill")
                         }
@@ -354,7 +404,7 @@ struct SportsHubView: View {
                 .disabled(channel.streamURL == nil)
             } else if event.isLive(at: now) {
                 Menu {
-                    ForEach(event.channels) { channel in
+                    ForEach(event.channels, id: \.sportsIdentity) { channel in
                         Button(channel.name) { watch(channel, in: event) }
                             .disabled(channel.streamURL == nil)
                     }
@@ -399,7 +449,7 @@ struct SportsHubView: View {
             if event.channels.count > 1, event.isLive(at: now) {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
-                        ForEach(event.channels) { channel in
+                        ForEach(event.channels, id: \.sportsIdentity) { channel in
                             Button(channel.name) { watch(channel, in: event) }
                                 .buttonStyle(.bordered)
                                 .tint(KyroTheme.accent)
@@ -459,6 +509,9 @@ struct SportsHubView: View {
                         }
                         .accessibilityLabel(playback.session?.isPlaying == true ? "Pause" : "Play")
                         Spacer()
+                        Button { playback.startPictureInPicture() } label: {
+                            Image(systemName: "pip.enter")
+                        }.accessibilityLabel("Picture in Picture")
                         Button { playback.expand() } label: {
                             Image(systemName: "arrow.up.left.and.arrow.down.right")
                         }.accessibilityLabel("Open fullscreen")
@@ -474,7 +527,7 @@ struct SportsHubView: View {
     }
 
     private func refresh() {
-        store.update(providerID: service.selectedProviderID, listings: listings)
+        store.update(providerID: service.selectedProviderID ?? service.providers.first?.id, listings: listings)
         if let selectedEventID, !store.events.contains(where: { $0.id == selectedEventID }) {
             self.selectedEventID = nil
             if playback.presentation == .inline { playback.minimize() }
@@ -492,8 +545,12 @@ struct SportsHubView: View {
 
     private func watch(_ channel: IPTVChannel, in event: SportsEvent) {
         guard let plan = SportsWatchPlan(channel: channel, event: event, now: now) else { return }
-        selectedEventID = event.id
+        if selectedFeedID == nil { selectedEventID = event.id }
         service.markWatched(channel)
         playback.startLive(channel: plan.channel, channels: plan.channels, inline: plan.inline)
     }
+}
+
+private extension IPTVChannel {
+    var sportsIdentity: String { "\(providerID.uuidString)|\(id)" }
 }

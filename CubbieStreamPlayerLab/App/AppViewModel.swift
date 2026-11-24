@@ -24,7 +24,8 @@ final class AppViewModel {
     @ObservationIgnored let connectionStore: ConnectionStore?
     let unifiedLibrary: UnifiedLibraryRuntime
     let homeAvailability = HomeAvailabilityCache()
-    var homeSports = UniversalHomeSportsSnapshot()
+    let sports = SportsHubStore()
+    var homeSports: UniversalHomeSportsSnapshot { sports.homeSnapshot() }
     let nativeSilo = SiloNativeConnection()
 
     init(connectionStore suppliedStore: ConnectionStore? = nil) {
@@ -202,10 +203,10 @@ final class AppViewModel {
 }
 
 enum AppTab: String, CaseIterable, Identifiable {
-    case home = "Home", movies = "Movies", shows = "TV Shows", live = "Live TV", discover = "Discover", settings = "Settings"
+    case home = "Home", movies = "Movies", shows = "TV Shows", live = "Live TV", sports = "Sports", discover = "Discover", settings = "Settings"
     var id: String { rawValue }
     var icon: String {
-        switch self { case .home: "house.fill"; case .movies: "film.fill"; case .shows: "tv.fill"; case .live: "dot.radiowaves.left.and.right"; case .discover: "sparkle.magnifyingglass"; case .settings: "gearshape.fill" }
+        switch self { case .home: "house.fill"; case .movies: "film.fill"; case .shows: "tv.fill"; case .live: "dot.radiowaves.left.and.right"; case .sports: "sportscourt.fill"; case .discover: "sparkle.magnifyingglass"; case .settings: "gearshape.fill" }
     }
     /// Home and Movies/TV stay reachable with any/no provider; Discover still requires the media
     /// server-backed trending availability flow.

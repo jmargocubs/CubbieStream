@@ -7,6 +7,7 @@ import Foundation
 enum SportsLeague: String, CaseIterable, Identifiable, Sendable {
     case nfl = "NFL", nba = "NBA", nhl = "NHL", mlb = "MLB"
     case collegeFootball = "College Football", collegeBasketball = "College Basketball"
+    case collegeBasketballWomen = "Women's College Basketball"
     case soccer = "Soccer", atp = "ATP", wta = "WTA", other = "Other Sports"
 
     var id: String { rawValue }
@@ -151,6 +152,7 @@ enum SportsHubCatalog {
     }
 
     private static func league(for text: String) -> SportsLeague {
+        if text.contains("ncaaw") || text.contains("women's college basketball") || text.contains("womens-college-basketball") { return .collegeBasketballWomen }
         if text.contains("college football") || text.contains("ncaa football") { return .collegeFootball }
         if text.contains("college basketball") || text.contains("ncaa basketball") { return .collegeBasketball }
         if text.contains("nfl") { return .nfl }

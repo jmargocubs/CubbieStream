@@ -5,6 +5,79 @@ import Observation
 @MainActor
 @Observable
 final class SportsHubStore {
+    private let defaults: UserDefaults
+    var favoriteLeagues: Set<String> { didSet { defaults.set(Array(favoriteLeagues).sorted(), forKey: "kyrox.sports.leagues") } }
+    var favoriteTeams: Set<String> { didSet { defaults.set(Array(favoriteTeams).sorted(), forKey: "kyrox.sports.teams") } }
+    var selectedDay = Date.now
+    private(set) var homeGames: [SportsFeedGame] = []
+    private var homeLoadedAt: Date?
+    private var homeLoading = false
+    private(set) var homeUnavailable = false
+    private var feedScope: String?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        favoriteLeagues = Set(defaults.stringArray(forKey: "kyrox.sports.leagues") ?? [])
+        favoriteTeams = Set(defaults.stringArray(forKey: "kyrox.sports.teams") ?? [])
+        selectedLeague = defaults.string(forKey: "kyrox.sports.selectedLeague").flatMap(SportsLeague.init(rawValue:))
+        selectedSoccerKey = defaults.string(forKey: "kyrox.sports.soccer")
+            .flatMap { key in SportsSoccerRegistry.verified.contains { $0.key == key } ? key : nil } ?? "eng.1"
+    }
+
+    static func teamKey(_ name: String, league: SportsLeague) -> String { "\(league.rawValue)|\(name)" }
+
+    func toggleTeam(_ name: String, league: SportsLeague) {
+        let key = Self.teamKey(name, league: league)
+        if !favoriteTeams.insert(key).inserted { favoriteTeams.remove(key) }
+    }
+
+    func toggleLeague(_ league: SportsLeague) {
+        if !favoriteLeagues.insert(league.rawValue).inserted { favoriteLeagues.remove(league.rawValue) }
+    }
+
+    /// Home shares this store and keyless cache, not a server's configured feed.
+    /// Two local days, finite league routes, and no fan-out over the soccer registry.
+    func loadHomeFeed(now: Date = .now) async {
+        guard !homeLoading, homeLoadedAt.map({ now.timeIntervalSince($0) >= 120 }) ?? true else { return }
+        homeLoading = true
+        defer { homeLoading = false }
+        var received: [SportsFeedGame] = []
+        var failed = false
+        for day in [now, Calendar.current.date(byAdding: .day, value: 1, to: now)!] {
+            for league in SportsFeedMapping.paths.map(\.0) + [.soccer] {
+                guard !Task.isCancelled else { return }
+                do {
+                    let result = try await feed.games(for: league, date: day,
+                        competitionKey: league == .soccer ? selectedSoccerKey : nil)
+                    received += result.games
+                } catch { failed = true }
+            }
+        }
+        // Never silently publish old scores as fresh Home data after an endpoint failure.
+        var byID: [String: SportsFeedGame] = [:]
+        for game in received { byID[game.id] = game }
+        homeGames = byID.values.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+        homeLoadedAt = failed ? nil : now
+        homeUnavailable = failed
+    }
+
+    func homeSnapshot(now: Date = .now) -> UniversalHomeSportsSnapshot {
+        Self.homeSnapshot(games: homeGames, teams: favoriteTeams, leagues: favoriteLeagues, now: now)
+    }
+
+    static func homeSnapshot(games: [SportsFeedGame], teams: Set<String>, leagues: Set<String>,
+                             now: Date) -> UniversalHomeSportsSnapshot {
+        let calendar = Calendar.current
+        let relevant = games.filter { calendar.isDate($0.start, inSameDayAs: now) || $0.start > now }
+        func entries(_ games: [SportsFeedGame]) -> [UniversalHomeSportsSnapshot.Entry] {
+            games.prefix(40).map { .init(id: $0.id, title: $0.title,
+                subtitle: "\($0.league.rawValue) · \($0.status ?? $0.start.formatted(date: .abbreviated, time: .shortened))") }
+        }
+        return .init(today: entries(relevant.filter { calendar.isDate($0.start, inSameDayAs: now) }),
+            teams: entries(relevant.filter { teams.contains(teamKey($0.away, league: $0.league)) || teams.contains(teamKey($0.home, league: $0.league)) }),
+            leagues: entries(relevant.filter { leagues.contains($0.league.rawValue) }),
+            upcoming: entries(relevant.filter { $0.state == .scheduled && $0.start > now }))
+    }
     private let feed = SportsFeedClient()
     private(set) var feedGames: [SportsFeedGame] = []
     private(set) var feedLoading = false
@@ -16,12 +89,16 @@ final class SportsHubStore {
     private(set) var detailError: String?
     private var feedGeneration = 0
     private var detailGeneration = 0
-    var selectedSoccerKey = "eng.1"
+    var selectedSoccerKey = "eng.1" {
+        didSet { defaults.set(selectedSoccerKey, forKey: "kyrox.sports.soccer") }
+    }
     private(set) var events: [SportsEvent] = []
     private(set) var isShowingCachedGuide = false
     private var providerID: UUID?
     private var lastFreshAt: Date?
-    var selectedLeague: SportsLeague?
+    var selectedLeague: SportsLeague? {
+        didSet { defaults.set(selectedLeague?.rawValue, forKey: "kyrox.sports.selectedLeague") }
+    }
 
     var visibleEvents: [SportsEvent] {
         guard let selectedLeague else { return events }
@@ -42,6 +119,8 @@ final class SportsHubStore {
     }
 
     func loadFeed(listings: [SportsListing], now: Date = .now) async {
+        let scope = "\(selectedLeague?.rawValue ?? "all")|\(selectedSoccerKey)|\(Calendar.current.startOfDay(for: now))"
+        if feedScope != scope { feedGames = []; feedStale = false; feedScope = scope }
         feedGeneration += 1
         let generation = feedGeneration
         feedLoading = true
@@ -56,7 +135,7 @@ final class SportsHubStore {
             do {
                 let result = try await feed.games(for: league, date: now,
                     competitionKey: league == .soccer ? selectedSoccerKey : nil)
-                games += result.games.map { $0.withChannels(SportsFeedMatcher.channels(for: $0, listings: listings, now: now)) }
+                games += result.games.map { $0.withChannels(SportsFeedMatcher.channels(for: $0, listings: listings)) }
                 stale = stale || result.stale
             } catch { failures += 1 }
         }

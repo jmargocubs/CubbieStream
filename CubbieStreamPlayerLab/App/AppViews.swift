@@ -138,7 +138,7 @@ struct CubbieStreamRootView: View {
             }
         }
         .onChange(of: model.libraryService.isAuthenticated) { _, authenticated in
-            if !authenticated { playback.close() }
+            if !authenticated && !playback.isLive { playback.close() }
         }
         .onChange(of: playback.session == nil) { wasIdle, idle in
             if !wasIdle && idle { model.homeActivityRevision &+= 1 }
@@ -157,6 +157,9 @@ struct CubbieStreamRootView: View {
         }
         .task(id: model.serviceGeneration) {
             await model.libraryService.restoreSavedSessionIfNeeded()
+        }
+        .task(id: model.selectedTab) {
+            if model.selectedTab == .home { await model.sports.loadHomeFeed() }
         }
         .task(id: unifiedSourcesKey) {
             await model.unifiedLibrary.prepare(iptv: iptv)
@@ -194,6 +197,7 @@ struct CubbieStreamRootView: View {
                                     onScrollRange: { showsCanMinimize = $0.permitsMinimizing(previous: showsCanMinimize) },
                                     isTelevision: true)
         case .live: LiveTVView(service: iptv)
+        case .sports: SportsHubView(service: iptv, store: model.sports)
         case .discover: DiscoverView(model: model, path: $discoverPath)
         case .settings: SettingsView(model: model, iptv: iptv)
         }
@@ -760,12 +764,13 @@ struct HomeView: View {
                     } else if let entries = sports[row], !entries.isEmpty {
                         UniversalHomeRail(title: row.title) {
                             ForEach(entries) { entry in
-                                VStack(alignment: .leading) {
+                                Button { model.selectedTab = .sports } label: { VStack(alignment: .leading) {
                                     Text(entry.title).font(.headline)
                                     Text(entry.subtitle).font(.subheadline).foregroundStyle(.secondary)
                                 }
                                 .padding(16).frame(width: HomeFeedMetrics.stillWidth, alignment: .leading)
                                 .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: HomeFeedMetrics.stillRadius))
+                                }.buttonStyle(.plain)
                             }
                         }
                     }
@@ -775,7 +780,10 @@ struct HomeView: View {
                         Text("Some Home sections are unavailable").font(.subheadline.weight(.semibold))
                         Text(unavailableRows.map(\.title).joined(separator: ", "))
                             .font(.footnote).foregroundStyle(.secondary)
-                        Button("Retry") { model.homeActivityRevision &+= 1 }.font(.footnote)
+                        Button("Retry") {
+                            model.homeActivityRevision &+= 1
+                            Task { await model.sports.loadHomeFeed() }
+                        }.font(.footnote)
                     }
                     .padding(.horizontal, 16)
                 }
@@ -791,6 +799,9 @@ struct HomeView: View {
 
     private var unavailableRows: [UniversalHomeRow] {
         preferences.orderedRows.filter { row in
+            if model.sports.homeUnavailable,
+               [.sportsToday, .myTeams, .myLeagues, .upcomingSports].contains(row),
+               !preferences.hidden.contains(row) { return true }
             guard !preferences.hidden.contains(row), !loadingRows.contains(row),
                   let reason = audits[row]?.failure else { return false }
             return reason != "none" && reason != "saved-channels-not-in-connected-catalog"

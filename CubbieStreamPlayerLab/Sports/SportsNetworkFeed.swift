@@ -141,6 +141,7 @@ enum SportsFeedMapping {
         (.nfl, "football/nfl"), (.nba, "basketball/nba"), (.nhl, "hockey/nhl"),
         (.mlb, "baseball/mlb"), (.collegeFootball, "football/college-football"),
         (.collegeBasketball, "basketball/mens-college-basketball"),
+        (.collegeBasketballWomen, "basketball/womens-college-basketball"),
         (.atp, "tennis/atp"), (.wta, "tennis/wta")
     ]
 

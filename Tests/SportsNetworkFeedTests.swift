@@ -15,6 +15,7 @@ private actor FeedTransport: SportsHTTPTransport {
 @main
 struct SportsNetworkFeedTests {
     static func main() async throws {
+        precondition(SportsFeedMapping.path(for: .collegeBasketballWomen) == "basketball/womens-college-basketball")
         let scoreboard = Data(#"{"events":[{"id":"401","date":"2026-11-23T20:00Z","status":{"type":{"state":"in","shortDetail":"Q2"}},"competitions":[{"date":"2026-11-23T20:00Z","competitors":[{"homeAway":"away","score":"12","team":{"displayName":"Boston Celtics"}},{"homeAway":"home","score":"18","team":{"displayName":"Los Angeles Lakers"}}]}]},{"id":"bad","competitions":[]}]}"#.utf8)
         let games = try SportsFeedMapping.games(scoreboard, league: .nba)
         precondition(games.count == 1 && games[0].isLive)

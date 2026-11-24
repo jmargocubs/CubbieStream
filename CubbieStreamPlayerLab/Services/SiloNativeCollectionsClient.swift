@@ -111,6 +111,10 @@ struct SiloNativeCollectionsClient: Sendable {
         let episodeNumber: Int
         let overview: String?
         let still: URL?
+        var played: Bool? = nil
+        var positionSeconds: Double? = nil
+        var inProgress: Bool? = nil
+        var hasFiles: Bool? = nil
     }
     struct NativeVersion: Sendable {
         let fileID: String
@@ -264,7 +268,80 @@ struct SiloNativeCollectionsClient: Sendable {
         }
         return list.items.map { NativeEpisode(id: $0.contentId, title: $0.title,
             seasonNumber: $0.seasonNumber, episodeNumber: $0.episodeNumber,
-            overview: $0.overview, still: artworkURL($0.stillUrl)) }
+            overview: $0.overview, still: artworkURL($0.stillUrl),
+            played: $0.userData?.played, positionSeconds: $0.userData?.positionSeconds,
+            inProgress: $0.userData?.isInProgress, hasFiles: $0.files.map { !$0.isEmpty }) }
+    }
+
+    /// Uses the native history card's exact watched episode ID as an anchor. Native IDs
+    /// are opaque; do not infer episode numbers from them or mix in compatibility IDs.
+    func nextUp(bearer: String, identity: SiloNativeIdentity) async throws -> (items: [SiloNativeMember], failures: Int) {
+        var seen = Set<String>()
+        var candidates: [HistoryCard] = []
+        var historyCount = 0
+        var query = ["limit": "60"]
+        var cursors = Set<String>()
+        for _ in 0..<3 {
+            try Task.checkCancellation()
+            let data = try await request("/api/v2/history", query: query, bearer: bearer, identity: identity)
+            let history = try decode(HistoryPage.self, data)
+            historyCount += history.items.count
+            candidates += history.items.filter {
+                $0.type == "series" && seen.insert($0.contentId).inserted && $0.watch.completed
+            }.prefix(12 - candidates.count)
+            if candidates.count == 12 || !history.page.hasMore { break }
+            guard let cursor = history.page.nextCursor, !cursor.isEmpty, cursors.insert(cursor).inserted else {
+                throw SiloNativeCollectionsError.incompletePage
+            }
+            query["cursor"] = cursor
+        }
+        var results: [SiloNativeMember] = []
+        var failures = 0
+        // Keep expansion bounded, and preserve the server's history ordering.
+        for start in stride(from: 0, to: candidates.count, by: 4) {
+            try Task.checkCancellation()
+            let batch = await withTaskGroup(of: (Int, Result<SiloNativeMember?, Error>).self) { group in
+                for index in start..<min(start + 4, candidates.count) {
+                    let card = candidates[index]
+                    group.addTask {
+                        do { return (index, .success(try await successor(to: card, bearer: bearer, identity: identity))) }
+                        catch { return (index, .failure(error)) }
+                    }
+                }
+                var batch: [(Int, Result<SiloNativeMember?, Error>)] = []
+                for await value in group { batch.append(value) }
+                return batch.sorted { $0.0 < $1.0 }
+            }
+            try Task.checkCancellation()
+            for (_, result) in batch {
+                switch result {
+                case .success(let item): if let item { results.append(item) }
+                case .failure: failures += 1
+                }
+            }
+        }
+        ArtworkDiagnostics.record(.home, "native-next-up history=\(historyCount) eligible=\(candidates.count) matched=\(results.count) failures=\(failures)")
+        return (results, failures)
+    }
+
+    private func successor(to card: HistoryCard, bearer: String, identity: SiloNativeIdentity) async throws -> SiloNativeMember? {
+        let seasons = try await seasons(seriesID: card.contentId, bearer: bearer, identity: identity)
+        var foundAnchor = false
+        for season in Set(seasons.map(\.number)).filter({ $0 > 0 }).sorted().prefix(30) {
+            try Task.checkCancellation()
+            let episodes = try await episodes(seriesID: card.contentId, seasonNumber: season, bearer: bearer, identity: identity)
+            for episode in episodes.filter({ $0.seasonNumber == season && $0.episodeNumber > 0 })
+                .sorted(by: { ($0.episodeNumber, $0.id) < ($1.episodeNumber, $1.id) }) {
+                if episode.id == card.watch.mediaItemId { foundAnchor = true; continue }
+                guard foundAnchor, episode.played != true, episode.hasFiles != false else { continue }
+                // An in-progress successor belongs in Continue Watching, not Next Up.
+                guard episode.inProgress != true, (episode.positionSeconds ?? 0) <= 0 else { return nil }
+                return SiloNativeMember(contentID: episode.id, title: episode.title, type: "episode",
+                    poster: artworkURL(card.posterUrl), overview: episode.overview, still: episode.still,
+                    seriesID: card.contentId, seriesName: card.title, season: season, episode: episode.episodeNumber)
+            }
+        }
+        return nil
     }
     struct Login: Equatable, Sendable {
         let accountID: String
@@ -455,10 +532,7 @@ struct SiloNativeCollectionsClient: Sendable {
             try Task.checkCancellation()
             let data = try await request("/api/v2/catalog", query: query, bearer: bearer, identity: identity)
             let page = try decode(MemberPage.self, data)
-#if DEBUG || ARTWORK_DIAGNOSTICS
-            let types = Dictionary(grouping: page.items.map(member), by: \.videoType)
-            ArtworkDiagnostics.recordFlash("collection-page id=\(ArtworkDiagnostics.token(collection.id)) library=\(query["library_id"].map(ArtworkDiagnostics.token) ?? "-") source=\(query["source"] ?? "-") type=\(mediaType ?? "all") page=\(seen.count + 1) rows=\(page.items.count) movies=\(types["movie"]?.count ?? 0) series=\(types["series"]?.count ?? 0) episodes=\(types["episode"]?.count ?? 0) more=\(page.page.hasMore)")
-#endif
+            ArtworkDiagnostics.record(.collections, "membership-page scoped=\(query["library_id"] != nil) page=\(seen.count + 1) returned=\(page.items.count) more=\(page.page.hasMore)")
             result += page.items.map(member)
             if !page.page.hasMore {
                 guard page.page.nextCursor == nil else { throw SiloNativeCollectionsError.incompletePage }
@@ -497,6 +571,11 @@ struct SiloNativeCollectionsClient: Sendable {
         else if path == "/api/v2/user/libraries" { operation = "libraries" }
         else if path == "/api/v2/catalog" { operation = query["collection_id"] == nil ? "catalog" : "collection-members" }
         else if path == "/api/v2/home/sections" { operation = "home" }
+        else if path == "/api/v2/history" { operation = "history" }
+        else if path == "/api/v2/auth/login" { operation = "login" }
+        else if path == "/api/v2/auth/refresh" { operation = "refresh-session" }
+        else if path == "/api/v2/profiles" { operation = "profiles" }
+        else if path.hasSuffix("/verify-pin") { operation = "verify-profile" }
         else if path.hasPrefix("/api/v2/catalog/items/") { operation = "item-detail" }
         else { operation = "" }
         let (data, response) = try await measured(request, redirectOrigin: serverURL, operation: operation)
@@ -511,25 +590,25 @@ struct SiloNativeCollectionsClient: Sendable {
     }
 
     private func measured(_ request: URLRequest, redirectOrigin: URL?, operation: String) async throws -> (Data, URLResponse) {
-#if DEBUG || ARTWORK_DIAGNOSTICS
         guard !operation.isEmpty, ArtworkDiagnostics.isEnabled, let url = request.url else {
             return try await session.data(for: request, delegate: redirectOrigin.map { SameOriginRedirects(origin: $0) })
         }
         let start = ProcessInfo.processInfo.systemUptime
         let id = ArtworkDiagnostics.asset(url)
+        let category: ArtworkDiagnostics.Category = operation == "collection-members" || operation == "collections"
+            ? .collections : (operation == "home" || operation == "history" ? .home : .providers)
         ArtworkDiagnostics.record("native-start operation=\(operation) request=\(id)")
         do {
             let result = try await session.data(for: request, delegate: SameOriginRedirects(origin: redirectOrigin, diagnosticID: id))
             ArtworkDiagnostics.response(url: url, http: result.1 as? HTTPURLResponse,
                                         bytes: result.0.count, since: start, fetch: "native")
+            ArtworkDiagnostics.record(category, "native operation=\(operation) status=\((result.1 as? HTTPURLResponse)?.statusCode ?? 0) ms=\(ArtworkDiagnostics.milliseconds(since: start))")
             return result
         } catch {
             ArtworkDiagnostics.record("native-error operation=\(operation) request=\(id) code=\((error as NSError).code) ms=\(ArtworkDiagnostics.milliseconds(since: start))")
+            ArtworkDiagnostics.record(category, "native operation=\(operation) outcome=\(Task.isCancelled || (error as? URLError)?.code == .cancelled ? "cancelled" : "transport-failed") ms=\(ArtworkDiagnostics.milliseconds(since: start))")
             throw error
         }
-#else
-        return try await session.data(for: request, delegate: redirectOrigin.map { SameOriginRedirects(origin: $0) })
-#endif
     }
 
     private func member(_ row: MemberRow) -> SiloNativeMember {
@@ -595,6 +674,14 @@ struct SiloNativeCollectionsClient: Sendable {
     private struct EpisodeRow: Decodable {
         let contentId: String; let title: String; let seasonNumber: Int; let episodeNumber: Int
         let overview: String?; let stillUrl: String?
+        let userData: UserDataRow?
+        let files: [VersionRow]?
+    }
+    private struct HistoryPage: Decodable { let items: [HistoryCard]; let page: Page }
+    private struct HistoryCard: Decodable {
+        let contentId: String; let type: String; let title: String; let posterUrl: String?
+        let watch: Watch
+        struct Watch: Decodable { let mediaItemId: String; let completed: Bool }
     }
     private struct VersionRow: Decodable {
         let fileId: String; let resolution: String?; let container: String?
@@ -608,6 +695,7 @@ struct SiloNativeCollectionsClient: Sendable {
     }
     private struct UserDataRow: Decodable {
         let positionSeconds: Double?; let lastFileId: String?; let played: Bool?; let isFavorite: Bool?
+        let isInProgress: Bool?
     }
     private struct PlaybackCapabilities: Decodable {
         let installationId: String; let allowed: Bool; let protocolVersions: [Int]; let features: [String]

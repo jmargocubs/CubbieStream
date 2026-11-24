@@ -663,6 +663,9 @@ private struct MoviesGridPage<Header: View>: View {
             let page = try await fetch(limit: limit)
             guard !Task.isCancelled, request == requestID, generation == runtime.catalogGeneration else { return }
             records = page.items; genres = page.genres; next = page.nextOffset
+            if let members = query.collectionMembers {
+                ArtworkDiagnostics.record(.collections, "grid displayed=\(records.count) membershipKeys=\(members.count) more=\(next != nil)")
+            }
             loadedQuery = query; loadedGeneration = generation
         } catch {
             guard !Task.isCancelled, request == requestID else { return }
@@ -680,6 +683,9 @@ private struct MoviesGridPage<Header: View>: View {
             let page = try await fetch(offset: offset)
             guard !Task.isCancelled, request == requestID, generation == runtime.catalogGeneration else { return }
             records += page.items; next = page.nextOffset
+            if query.collectionMembers != nil {
+                ArtworkDiagnostics.record(.collections, "grid displayed=\(records.count) more=\(next != nil)")
+            }
         } catch { if !Task.isCancelled, request == requestID { self.error = true } }
     }
 

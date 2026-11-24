@@ -11,7 +11,10 @@ final class HomeAvailabilityCache {
 
     func services(client: TMDBTrendingClient, kind: TrendingKind, id: Int, region: String) async throws -> [HomeStreamingService] {
         let key = "\(region)|\(kind.rawValue)|\(id)"
-        if let entry = entries[key], entry.expires > .now { return entry.services }
+        if let entry = entries[key], entry.expires > .now {
+            ArtworkDiagnostics.recordHomeRequest("watch-providers-cache hit=true kind=\(kind.rawValue) matches=\(entry.services.count)")
+            return entry.services
+        }
         // Check sequentially and pace uncached requests. Verified matches appear as they arrive.
         try await Task.sleep(for: .milliseconds(125))
         let matches = try await client.subscriptionServices(kind: kind, id: id, region: region)

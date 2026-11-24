@@ -1,4 +1,3 @@
-#if DEBUG || ARTWORK_DIAGNOSTICS
 import Foundation
 import OSLog
 
@@ -6,11 +5,20 @@ import OSLog
 /// Events keep short process-local asset hashes and truncated media IDs.
 /// They never store credentials, tokens, or full server URLs.
 enum ArtworkDiagnostics {
+    enum Category: String, CaseIterable {
+        case home = "Home Diagnostics"
+        case artwork = "Artwork Diagnostics"
+        case collections = "Collection Diagnostics"
+        case providers = "Provider Connection Diagnostics"
+    }
+
     static let didChangeNotification = Notification.Name("KyroArtworkDiagnosticsDidChange")
     private static let logger = Logger(subsystem: "com.cubbiestream.app", category: "Artwork")
     private static let lock = NSLock()
     private static var buffer: [String] = []
     private static var flash: [String] = []
+    private static var sections: [Category: [String]] = [:]
+    private static var homeRequests: [String] = []
     private static let limit = 400
     private static let flashLimit = 800
 
@@ -33,12 +41,48 @@ enum ArtworkDiagnostics {
 
     /// Truncated media identifier for correlation (first UUID segment when possible).
     static func media(_ id: String) -> String {
-        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "none" }
-        if let dash = trimmed.firstIndex(of: "-") {
-            return String(trimmed[..<dash])
+        id.isEmpty ? "none" : token(id)
+    }
+
+    /// Only pass fixed labels, numeric measurements, and process-local hashes.
+    /// Never pass URL strings, response bodies, headers, or localized errors.
+    static func record(_ category: Category, _ event: @autoclosure () -> String) {
+        guard isEnabled else { return }
+        let line = "t=\(Int(ProcessInfo.processInfo.systemUptime * 1000)) \(event())"
+        lock.lock()
+        sections[category, default: []].append(line)
+        if sections[category, default: []].count > limit {
+            sections[category]?.removeFirst()
         }
-        return String(trimmed.prefix(8))
+        lock.unlock()
+    }
+
+    static func reportSections() -> [Category: [String]] {
+        lock.lock()
+        defer { lock.unlock() }
+        var result = sections
+        // Flash events also appear in the general artwork buffer.
+        let flashLines = Set(flash)
+        result[.artwork] = flash + buffer.filter { !flashLines.contains($0) }
+        if !homeRequests.isEmpty {
+            result[.home, default: []] += ["— Recent TMDB requests —"] + homeRequests
+        }
+        return result
+    }
+
+    static func recordHomeRequest(_ event: @autoclosure () -> String) {
+        guard isEnabled else { return }
+        let line = "t=\(Int(ProcessInfo.processInfo.systemUptime * 1000)) \(event())"
+        lock.lock()
+        homeRequests.append(line)
+        if homeRequests.count > limit { homeRequests.removeFirst() }
+        lock.unlock()
+    }
+
+    static func safeRegion(_ region: String?) -> String {
+        guard let region, region.utf8.count == 2,
+              region.utf8.allSatisfy({ (65...90).contains($0) }) else { return "unavailable" }
+        return region
     }
 
     static func kind(_ url: URL) -> String {
@@ -130,6 +174,8 @@ enum ArtworkDiagnostics {
         lock.lock()
         buffer.removeAll(keepingCapacity: true)
         flash.removeAll(keepingCapacity: true)
+        sections.removeAll(keepingCapacity: true)
+        homeRequests.removeAll(keepingCapacity: true)
         lock.unlock()
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: didChangeNotification, object: nil)
@@ -146,4 +192,3 @@ enum ArtworkDiagnostics {
 #endif
     }
 }
-#endif

@@ -356,7 +356,11 @@ final class UnifiedLibraryRuntime {
         guard !isPreparing else { needsPrepareAgain = true; return }
         isPreparing = true; preparationError = nil
         homeSourcesReady = false
-        defer { isPreparing = false }
+        let started = ProcessInfo.processInfo.systemUptime
+        defer {
+            isPreparing = false
+            ArtworkDiagnostics.record(.providers, "prepare ready=\(homeSourcesReady) cancelled=\(Task.isCancelled) ms=\(ArtworkDiagnostics.milliseconds(since: started))")
+        }
         var current = Set<UnifiedProviderID>()
         var restored: [UnifiedProviderID: (any MediaServerAdapter, MediaServerSession)] = [:]
         var jellyfin: [(SavedConnection, String, SiloMediaServerAdapter, MediaServerSession)] = []
@@ -401,6 +405,7 @@ final class UnifiedLibraryRuntime {
             }
             for await (offset, verified, revoked) in group {
                 let (connection, credential, adapter, session) = jellyfin[offset]
+                ArtworkDiagnostics.record(.providers, "validate provider=jellyfin verified=\(verified) rejected=\(revoked)")
                 guard !Task.isCancelled, connectionStore?.credential(for: connection.id) == credential else { continue }
                 if revoked { connectionStore?.clearCredential(id: connection.id) }
                 if verified {
@@ -426,6 +431,7 @@ final class UnifiedLibraryRuntime {
             }
             for await (offset, verified, revoked) in group {
                 let (connection, credential, adapter, session) = emby[offset]
+                ArtworkDiagnostics.record(.providers, "validate provider=emby verified=\(verified) rejected=\(revoked)")
                 guard !Task.isCancelled, connectionStore?.credential(for: connection.id) == credential else { continue }
                 if revoked { connectionStore?.clearCredential(id: connection.id) }
                 if verified {
@@ -450,6 +456,7 @@ final class UnifiedLibraryRuntime {
         // Publish atomically; an unrelated provider refresh must not temporarily
         // make the current account's artwork keys disappear between actor hops.
         serverSessions = restored
+        ArtworkDiagnostics.record(.providers, "registered mediaServers=\(restored.count) nativeSilo=\(nativeSilo != nil) iptv=\(iptv.providers.count)")
         for (id, (adapter, session)) in restored {
             await index.register(UnifiedMediaServerSource(providerID: id, adapter: adapter, session: session, artwork: artworkSeeds))
         }
@@ -748,6 +755,16 @@ final class UnifiedLibraryRuntime {
 
     func collectionContents(providerID: UnifiedProviderID, collectionID: String,
                             kind: MediaKind) async throws -> UnifiedCollectionContents {
+        do {
+            return try await readCollectionContents(providerID: providerID, collectionID: collectionID, kind: kind)
+        } catch {
+            ArtworkDiagnostics.record(.collections, "membership outcome=\(Task.isCancelled ? "cancelled" : "failed") medium=\(kind.rawValue)")
+            throw error
+        }
+    }
+
+    private func readCollectionContents(providerID: UnifiedProviderID, collectionID: String,
+                                        kind: MediaKind) async throws -> UnifiedCollectionContents {
         if let native = try await activeNativeSession(for: providerID),
            let url = URL(string: native.serverURL), let key = NativeCollectionKey(collectionID) {
             let client = try SiloNativeCollectionsClient(serverURL: url)
@@ -775,18 +792,16 @@ final class UnifiedLibraryRuntime {
                 guard seen.insert(row.contentID).inserted else { return nil }
                 return mapNative(row, kind: mediaKind, providerID: providerID)
             }
-#if DEBUG || ARTWORK_DIAGNOSTICS
-            ArtworkDiagnostics.recordFlash("collection-map id=\(ArtworkDiagnostics.token(key.id)) medium=\(kind.rawValue) received=\(members.count) presented=\(records.count)")
-#endif
+            ArtworkDiagnostics.record(.collections, "membership provider=native-silo outcome=ok medium=\(kind.rawValue) received=\(members.count) filtered=\(members.count - records.count) mapped=\(records.count)")
             return UnifiedCollectionContents(members: Set(records.flatMap { $0.availability.map(\.id) }), records: records)
         }
         guard let (adapter, session) = serverSessions[providerID], adapter.supportsCollections else {
             throw MediaServerError.unsupportedOperation
         }
         let items = try await adapter.collectionItems(session: session, collectionID: collectionID)
-            .filter { $0.kind == kind }
         try Task.checkCancellation()
-        let records = items.compactMap { UnifiedProviderMapping.item($0, providerID: providerID) }
+        let records = items.filter { $0.kind == kind }.compactMap { UnifiedProviderMapping.item($0, providerID: providerID) }
+        ArtworkDiagnostics.record(.collections, "membership provider=\(adapter.provider.rawValue) outcome=ok medium=\(kind.rawValue) received=\(items.count) filtered=\(items.count - records.count) mapped=\(records.count)")
         let members = Set(records.flatMap { $0.availability.map(\.id) })
         return UnifiedCollectionContents(members: members, records: records)
     }
@@ -806,11 +821,16 @@ final class UnifiedLibraryRuntime {
         return await iptvService?.vodItem(id: availability.providerItemID)
     }
 
-    func universalHomeSignals(onPartial: ((UniversalHomeSignals) -> Void)? = nil) async -> UniversalHomeSignals {
+    func universalHomeSignals(onPartial: (@MainActor (UniversalHomeSignals) -> Void)? = nil) async -> UniversalHomeSignals {
         let fetched = await withTaskGroup(of: (String, UniversalHomeSignals).self) { group in
+            var nativeAuthorization: Task<SiloNativeSession?, Error>?
+            defer { nativeAuthorization?.cancel() }
             if let nativeSilo {
-                let id = nativeSiloProviderID(nativeSilo).rawValue
-                group.addTask { (id, await self.nativeHomeSignals()) }
+                let provider = nativeSiloProviderID(nativeSilo)
+                let authorization = Task { try await self.activeNativeSession(for: provider) }
+                nativeAuthorization = authorization
+                group.addTask { (provider.rawValue, await self.nativeHomeSignals(provider: provider, authorization: authorization)) }
+                group.addTask { (provider.rawValue + ":next-up", await self.nativeNextUpSignals(provider: provider, authorization: authorization)) }
             }
             for (provider, (adapter, session)) in serverSessions {
                 group.addTask {
@@ -875,23 +895,19 @@ final class UnifiedLibraryRuntime {
         return value
     }
 
-    private func nativeHomeSignals() async -> UniversalHomeSignals {
+    private func nativeHomeSignals(provider: UnifiedProviderID, authorization: Task<SiloNativeSession?, Error>) async -> UniversalHomeSignals {
         var value = UniversalHomeSignals()
-        guard let snapshot = nativeSilo else { return value }
-        let provider = nativeSiloProviderID(snapshot)
         do {
-            guard let native = try await activeNativeSession(for: provider),
+            guard let native = try await authorization.value,
                   let url = URL(string: native.serverURL) else { throw MediaServerError.unauthorized }
             let client = try SiloNativeCollectionsClient(serverURL: url)
             let identity = try SiloNativeIdentity(accountID: native.accountID, profileID: native.profileID,
                                                   profileToken: native.profileToken)
             let sections = try await client.home(bearer: native.accessToken, identity: identity)
             guard !Task.isCancelled, nativeSilo.map(nativeSiloProviderID) == provider else { return value }
-            if !sections.contains(where: { UniversalHomeSignals.nativeSignal($0.kind) == .nextUp }) {
-                value.unavailable[.nextUp] = "native-next-up-signal-unavailable"
-            }
             for section in sections {
                 let signal = UniversalHomeSignals.nativeSignal(section.kind)
+                guard signal != .nextUp else { continue }
                 for member in section.items {
                     let kind: MediaKind
                     switch member.videoType {
@@ -906,14 +922,35 @@ final class UnifiedLibraryRuntime {
                     guard signal != nil || isResumable || member.favorite == true || member.dateAdded != nil || isNew,
                           let item = mapNative(member, kind: kind, providerID: provider) else { continue }
                     if isResumable || signal == .continueWatching { value.resumes.append(item) }
-                    if signal == .nextUp { value.upNext.append(item) }
                     if member.favorite == true { value.favorites.append(item) }
                     if member.dateAdded != nil && kind != .episode { value.recent.append(item) }
                     if isNew { value.orderedRecent.append(item) }
                 }
             }
         } catch {
-            for row in UniversalHomeSignals.activityRows { value.unavailable[row] = "native-activity-request-failed" }
+            for row in UniversalHomeSignals.activityRows where row != .nextUp {
+                value.unavailable[row] = "native-activity-request-failed"
+            }
+        }
+        return value
+    }
+
+    private func nativeNextUpSignals(provider: UnifiedProviderID, authorization: Task<SiloNativeSession?, Error>) async -> UniversalHomeSignals {
+        var value = UniversalHomeSignals()
+        do {
+            guard let native = try await authorization.value,
+                  let url = URL(string: native.serverURL) else { throw MediaServerError.unauthorized }
+            try Task.checkCancellation()
+            let client = try SiloNativeCollectionsClient(serverURL: url)
+            let identity = try SiloNativeIdentity(accountID: native.accountID, profileID: native.profileID,
+                                                  profileToken: native.profileToken)
+            let result = try await client.nextUp(bearer: native.accessToken, identity: identity)
+            guard !Task.isCancelled, nativeSilo.map(nativeSiloProviderID) == provider else { return value }
+            value.upNext = result.items.compactMap { mapNative($0, kind: .episode, providerID: provider) }
+            if result.failures > 0 { value.unavailable[.nextUp] = "native-episode-progression-incomplete" }
+        } catch {
+            guard !Task.isCancelled, nativeSilo.map(nativeSiloProviderID) == provider else { return value }
+            value.unavailable[.nextUp] = "native-history-request-failed"
         }
         return value
     }

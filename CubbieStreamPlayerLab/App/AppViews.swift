@@ -331,15 +331,17 @@ struct HomeView: View {
         .task(id: HomeTaskKey(metadataKey, restoredKey)) { await loadMetadata(metadataKey) }
         .task(id: snapshotRevision) { await persistHome() }
         .task(id: liveKey) { await loadChannels() }
-        .onChange(of: report, initial: true) { _, lines in
-            for line in lines { homeLog.info("\(line, privacy: .public)") }
+        .onChange(of: report, initial: true) { previous, lines in
+            for line in lines where !previous.contains(line) || previous == lines {
+                recordHome(line)
+            }
             if !displayed.isEmpty && !firstFeedRecorded {
                 firstFeedRecorded = true
-                homeLog.notice("first-usable-home ms=\(startupMilliseconds) restored=\(restoredMedia)")
+                recordHome("first-usable-home ms=\(startupMilliseconds) restored=\(restoredMedia)")
             }
             if hasMedia && !firstMediaRecorded {
                 firstMediaRecorded = true
-                homeLog.notice("first-media-home ms=\(startupMilliseconds) restored=\(restoredMedia)")
+                recordHome("first-media-home ms=\(startupMilliseconds) restored=\(restoredMedia)")
             }
         }
         .onChange(of: scenePhase) { _, phase in if phase == .active { revision &+= 1 } }
@@ -408,7 +410,7 @@ struct HomeView: View {
         loadingRows = []
         restoredKey = key
         let elapsed = start.duration(to: .now).components
-        homeLog.info("snapshot hit=\(value != nil) ms=\(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)")
+        recordHome("snapshot hit=\(value != nil) ms=\(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000) media=\(restoredMedia)")
         if value == nil { await runtime.invalidateHomeSnapshot(profile: key.profile, unlessScope: key.scope) }
     }
 
@@ -419,7 +421,12 @@ struct HomeView: View {
                                           region: metadataRegion, savedAt: .now)
         do { try await runtime.saveHomeSnapshot(value, profile: key.profile) }
         catch is CancellationError {}
-        catch { homeLog.error("snapshot-write-failed") }
+        catch { recordHome("snapshot-write-failed") }
+    }
+
+    private func recordHome(_ line: String) {
+        homeLog.info("\(line, privacy: .public)")
+        ArtworkDiagnostics.record(.home, line)
     }
 
     private var liveKey: String {
@@ -460,7 +467,14 @@ struct HomeView: View {
         let coreRows = UniversalHomeSignals.activityRows + [.recentMovies, .recentShows]
         contentLoading = true
         loadingRows.formUnion(coreRows)
-        async let activity = runtime.universalHomeSignals()
+        async let activity = runtime.universalHomeSignals(onPartial: { partial in
+            guard !Task.isCancelled, scope == key else { return }
+            // Independent native progression can take longer than the other activity reads.
+            // Fill blank shelves without replacing scoped snapshot rows or saving partial data.
+            for (row, items) in partial.rows() where row != .nextUp && !items.isEmpty && rows[row]?.isEmpty != false {
+                rows[row] = items
+            }
+        })
         async let latest = runtime.universalHomeLatest()
         let (signals, newest) = await (activity, latest)
         guard !Task.isCancelled, scope == key else { return }
@@ -520,6 +534,7 @@ struct HomeView: View {
             metadataRegion = key.region
         }
         let client = TMDBTrendingClient()
+        recordHome("metadata revision=\(key.content.revision) region=\(ArtworkDiagnostics.safeRegion(key.region)) tmdbConfigured=\(client.isConfigured)")
         guard client.isConfigured else {
             for row in key.enabled { audits[row] = .init(failure: "tmdb-not-configured") }
             metadataFailed = true
@@ -540,6 +555,7 @@ struct HomeView: View {
             let identified = items.filter { $0.externalIDs.tmdb.flatMap(Int.init).map { $0 > 0 } == true &&
                 ($0.kind == .series || $0.availability.contains(where: \.isPlayable)) }
             let byID = Dictionary(grouping: identified, by: Self.metadataID)
+            recordHome("metadata-catalog total=\(items.count) eligible=\(identified.count) uniqueIDs=\(byID.count) movies=\(identified.filter { $0.kind == .movie }.count) series=\(identified.filter { $0.kind == .series }.count)")
             for (row, kind) in [(UniversalHomeRow.trendingMovies, TrendingKind.movie), (.trendingShows, .tv)]
                 where key.enabled.contains(row) {
                 do {
@@ -752,8 +768,11 @@ struct HomeView: View {
     }
 
     private func refreshHome() async {
+        let start = ProcessInfo.processInfo.systemUptime
+        recordHome("retry-start revision=\(revision)")
         refreshFailed = !(await runtime.refreshAll())
         revision &+= 1
+        recordHome("retry-catalog revision=\(revision) success=\(!refreshFailed) ms=\(ArtworkDiagnostics.milliseconds(since: start))")
     }
 
     private func playLive(_ channel: IPTVChannel) {
@@ -1235,14 +1254,13 @@ struct SettingsView: View {
                 simklSection
                 availabilityDiagnosticsSection
                 aboutSection
-#if DEBUG || ARTWORK_DIAGNOSTICS
                 NavigationLink {
-                    ArtworkDiagnosticsView()
+                    DiagnosticsView()
                 } label: {
                     VStack(alignment: .leading, spacing: 8) {
-                        Label("ARTWORK DIAGNOSTICS", systemImage: "waveform.badge.magnifyingglass")
+                        Label("Diagnostics", systemImage: "waveform.badge.magnifyingglass")
                             .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
-                        Text("Capture on-device artwork timing for Feather installs. Temporary debug tool.")
+                        Text("Capture and export Home, artwork, collections, and provider connection activity.")
                             .font(.subheadline).foregroundStyle(.white.opacity(0.65))
                             .multilineTextAlignment(.leading)
                     }
@@ -1250,7 +1268,6 @@ struct SettingsView: View {
                     .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
                 }
                 .buttonStyle(.plain)
-#endif
                 if let error = model.libraryService.errorMessage {
                     Text(error).font(.subheadline).foregroundStyle(.red)
                 }

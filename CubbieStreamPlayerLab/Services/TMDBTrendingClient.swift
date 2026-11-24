@@ -80,7 +80,8 @@ struct TMDBTrendingClient {
 
         let data: Data
         let response: URLResponse
-        do { (data, response) = try await transport(request) }
+        let operation = "trending-\(kind.rawValue) page=\(page)"
+        do { (data, response) = try await homeTransport(request, operation: operation) }
         catch is CancellationError { throw CancellationError() }
         catch let error as URLError where error.code == .cancelled { throw CancellationError() }
         catch { throw TMDBError.network }
@@ -91,7 +92,14 @@ struct TMDBTrendingClient {
         case 429: throw TMDBError.rateLimited
         default: throw TMDBError.badResponse
         }
-        return try Self.parse(data, kind: kind, limit: limit)
+        do {
+            let titles = try Self.parse(data, kind: kind, limit: limit)
+            ArtworkDiagnostics.recordHomeRequest("tmdb \(operation) decoded=\(titles.count)")
+            return titles
+        } catch {
+            ArtworkDiagnostics.recordHomeRequest("tmdb \(operation) decode-failed")
+            throw error
+        }
     }
 
     func artwork(kind: TrendingKind, tmdbID: Int) async throws -> TMDBArtworkPaths {
@@ -224,11 +232,33 @@ struct TMDBTrendingClient {
     }
 
     func subscriptionServices(kind: TrendingKind, id: Int, region: String) async throws -> [HomeStreamingService] {
-        let data = try await authorizedData(path: "/3/\(kind.rawValue)/\(id)/watch/providers", query: [])
-        return try HomeStreamingService.decode(data, region: region)
+        let operation = "watch-providers-\(kind.rawValue)"
+        let data = try await authorizedData(path: "/3/\(kind.rawValue)/\(id)/watch/providers", query: [], homeOperation: operation)
+        do {
+            let services = try HomeStreamingService.decode(data, region: region)
+            ArtworkDiagnostics.recordHomeRequest("tmdb \(operation) decoded=\(services.count)")
+            return services
+        } catch {
+            ArtworkDiagnostics.recordHomeRequest("tmdb \(operation) decode-failed")
+            throw error
+        }
     }
 
-    private func authorizedData(path: String, query: [URLQueryItem]) async throws -> Data {
+    private func homeTransport(_ request: URLRequest, operation: String) async throws -> (Data, URLResponse) {
+        guard ArtworkDiagnostics.isEnabled else { return try await transport(request) }
+        let start = ProcessInfo.processInfo.systemUptime
+        do {
+            let result = try await transport(request)
+            ArtworkDiagnostics.recordHomeRequest("tmdb \(operation) status=\((result.1 as? HTTPURLResponse)?.statusCode ?? 0) ms=\(ArtworkDiagnostics.milliseconds(since: start))")
+            return result
+        } catch {
+            let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
+            ArtworkDiagnostics.recordHomeRequest("tmdb \(operation) outcome=\(cancelled ? "cancelled" : "transport-failed") ms=\(ArtworkDiagnostics.milliseconds(since: start))")
+            throw error
+        }
+    }
+
+    private func authorizedData(path: String, query: [URLQueryItem], homeOperation: String? = nil) async throws -> Data {
         guard let token else { throw TMDBError.notConfigured }
         var components = URLComponents()
         components.scheme = "https"
@@ -242,7 +272,10 @@ struct TMDBTrendingClient {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let data: Data
         let response: URLResponse
-        do { (data, response) = try await transport(request) }
+        do {
+            if let homeOperation { (data, response) = try await homeTransport(request, operation: homeOperation) }
+            else { (data, response) = try await transport(request) }
+        }
         catch is CancellationError { throw CancellationError() }
         catch let error as URLError where error.code == .cancelled { throw CancellationError() }
         catch { throw TMDBError.network }

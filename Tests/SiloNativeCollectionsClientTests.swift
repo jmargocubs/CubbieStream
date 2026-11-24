@@ -55,6 +55,28 @@ struct SiloNativeCollectionsClientTests {
         precondition(nativeSeasons.map(\.number) == [1] && nativeEpisodes.map(\.id) == ["ep-1"])
         precondition(nativeEpisodes.first?.still?.path == "/still/1")
         FixtureProtocol.handler = { request in
+            precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer bearer")
+            precondition(request.value(forHTTPHeaderField: "X-Profile-Id") == "child")
+            precondition(request.value(forHTTPHeaderField: "X-Profile-Token") == "proof")
+            switch request.url!.path {
+            case "/silo/api/v2/history":
+                if request.url?.query?.contains("cursor=") == true {
+                    return (200, #"{"items":[{"content_id":"show","type":"series","title":"Show","watch":{"media_item_id":"opaque-anchor","completed":true}}],"page":{"has_more":false}}"#)
+                }
+                return (200, #"{"items":[{"content_id":"movie","type":"movie","title":"Movie","watch":{"media_item_id":"movie","completed":true}},{"content_id":"unfinished","type":"series","title":"Unfinished","watch":{"media_item_id":"incomplete","completed":false}}],"page":{"has_more":true,"next_cursor":"opaque"}}"#)
+            case "/silo/api/v2/catalog/series/show/seasons":
+                return (200, #"{"items":[{"season_number":2,"title":"Two"},{"season_number":0,"title":"Specials"},{"season_number":1,"title":"One"}]}"#)
+            case "/silo/api/v2/catalog/series/show/seasons/1/episodes":
+                return (200, #"{"items":[{"content_id":"opaque-anchor","title":"Finale","season_number":1,"episode_number":8}]}"#)
+            case "/silo/api/v2/catalog/series/show/seasons/2/episodes":
+                return (200, #"{"items":[{"content_id":"native-next","title":"Next","season_number":2,"episode_number":3,"files":[{"file_id":"file"}],"user_data":{"played":false}},{"content_id":"already-seen","title":"Repeat","season_number":2,"episode_number":1,"user_data":{"played":true}},{"content_id":"not-in-library","title":"Missing","season_number":2,"episode_number":2,"files":[]}]}"#)
+            default: preconditionFailure("Next Up requested a route outside native history and episode inventory")
+            }
+        }
+        let nextUp = try await client.nextUp(bearer: "bearer", identity: identity)
+        precondition(nextUp.failures == 0 && nextUp.items.map(\.contentID) == ["native-next"])
+        precondition(nextUp.items.first?.seriesID == "show" && nextUp.items.first?.season == 2 && nextUp.items.first?.episode == 3)
+        FixtureProtocol.handler = { request in
             let path = request.url!.path
             if path.hasSuffix("/items/movie-1") {
                 return (200, #"{"versions":[{"file_id":"42","resolution":"1080p","container":"mkv","codec_video":"h264","codec_audio":"aac"}],"poster_url":"/poster/1"}"#)

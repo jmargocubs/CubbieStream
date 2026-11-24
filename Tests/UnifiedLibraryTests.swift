@@ -14,6 +14,19 @@ private struct FixtureUnifiedSource: UnifiedLibraryProviderSource {
 
 @main struct UnifiedLibraryTests {
     static func main() async throws {
+        // The catalog and source chooser must function before any Silo account exists.
+        let emptyRoot = FileManager.default.temporaryDirectory.appendingPathComponent("unified-empty-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: emptyRoot) }
+        let emptyIndex = UnifiedLibraryIndex(directory: emptyRoot)
+        let noServer = try await emptyIndex.query(UnifiedLibraryQuery(kind: .movie, limit: 10))
+        try expect(noServer.items.isEmpty, "launch with no Silo or other provider must have an empty catalog")
+        let onlyIPTV = UnifiedProviderID("xtream:fixture-only")
+        let iptvMovie = item("IPTV Only", provider: onlyIPTV, key: "vod/movie/1", tmdb: nil, year: 2024)
+        await emptyIndex.register(FixtureUnifiedSource(providerID: onlyIPTV, records: [iptvMovie]))
+        _ = try await emptyIndex.refresh(providerID: onlyIPTV, kind: .movie)
+        let iptvPage = try await emptyIndex.query(UnifiedLibraryQuery(kind: .movie, limit: 10))
+        try expect(iptvPage.items.count == 1 && iptvPage.items[0].availability[0].providerID == onlyIPTV,
+                   "IPTV-only browsing must not depend on Silo registration")
         let one = UnifiedProviderID("silo-account-1")
         let two = UnifiedProviderID("iptv-account-1")
         let a = item("Café Noir", provider: one, key: "server/movie/42", tmdb: "42", year: 2020)

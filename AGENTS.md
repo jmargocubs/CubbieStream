@@ -40,9 +40,20 @@ one player UI for every provider.
 
 - No provider is required to launch. Silo, Jellyfin, (later) Plex, Emby and IPTV are optional
   providers behind `MediaServerAdapter`. Never show a planned provider as connectable.
+- Native Silo is an entirely optional adapter, never an app-wide prerequisite. Do not require
+  Silo authentication, a Silo server, Silo onboarding, or a global Silo session to launch,
+  browse, display artwork, navigate, or resolve playback from other providers. Keep native
+  Silo credentials, profile state, IDs, catalog and playback resolution inside its adapter;
+  shared models and the single playback coordinator stay provider-neutral. A disconnected,
+  failing, or removed Silo connection must not disrupt Jellyfin, IPTV, or another source.
+  Native and compatibility Silo connections may coexist only without duplicating account
+  catalog entries or assuming their content IDs are interchangeable. Preserve compatibility
+  connections, favorites, and watch history when native Silo is added or removed.
 - Silo-original code from `Silo-Server/silo-apple` (and Silo-derived files in `jmargocubs/Kyro`)
-  is AGPL-3.0-or-later. Do not copy it into Kyro X until the user approves the licensing
-  decision. Kyro-original code (for example `Packages/KyroMediaCore`, `LiveTV`, `Kyro/*`) may be
+  is AGPL-3.0-or-later. The user approved reuse for licensing and implementation on November
+  23, 2026, solely for optional native integration; record exact provenance and preserve
+  required AGPL notices and source obligations. This does not authorize reverting to Silo-
+  dependent application architecture. Kyro-original code (for example `Packages/KyroMediaCore`, `LiveTV`, `Kyro/*`) may be
   used; record provenance. Never use Silo logos or wordmarks as Kyro X branding.
 
 ## Safety

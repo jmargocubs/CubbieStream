@@ -17,9 +17,17 @@ change credentials, IDs, URLs, or provider type.
 Native Silo is the current priority. Jellyfin, Plex, Emby, Xtream Codes and
 M3U/XMLTV will be evaluated separately **after** Silo implementation and
 physical-iPhone validation. This decision does not authorize copying
-AGPL-licensed Silo Apple source into Kyro X; the licensing decision in
-`AGENTS.md` remains explicit and separate. Build 111's native API contract may
-be inspected as a reference for an independently implemented client.
+AGPL-licensed Silo Apple source without preserving its license obligations and
+documenting exact provenance. The user approved such reuse on November 23, 2026.
+Build 111 is the reference, not the Kyro X application architecture.
+
+Native Silo must be optional behind `MediaServerAdapter`: no app-wide Silo login,
+profile, catalog, artwork, navigation, or playback prerequisite. A missing or
+failed Silo server cannot prevent Jellyfin-only or IPTV-only browsing and playback.
+Existing compatibility Silo connections are preserved as an optional fallback;
+native IDs and MediaBrowser IDs are not interchangeable. Any coexistence for one
+account must avoid duplicate catalog cards without dropping either connection's
+history, favorites, or source identity.
 
 The native v2 transport in `SiloNativeCollectionsClient` is a tested building
 block, **not** a connected provider. It deliberately does not reinterpret v2

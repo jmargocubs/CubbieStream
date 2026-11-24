@@ -38,6 +38,21 @@ one player UI for every provider.
 
 ## Providers and licensing
 
+### Universal Home
+
+- Kyro X permanently owns Home layout, row definitions, order, visibility and presentation.
+  Provider-configured Home feeds must never control any of these. Adapters may extract recognized
+  content and viewing signals, but only Kyro X defines shelves. No hero or alphabetical fallback.
+- Default order: Universal Continue Watching, Streaming Services, Next Up, Recently Watched Live TV,
+  Favorite Live TV Channels, Sports Today, My Teams, My Leagues, Upcoming Sports, Favorite Movies,
+  Favorite TV Shows, Trending Movies, Trending TV Shows, Recently Added Movies, Recently Added TV Shows.
+- Aggregate independent providers, safely reconcile identities and keep exact playback sources and
+  progress. Hide empty rows without changing persisted visibility or ordering preferences. Keep
+  loading, failure and empty states distinct. Use shared Sports Hub data only when available.
+- Streaming Services requires verified, region-specific streaming availability for connected-library
+  titles. Network and production credits alone are not availability. No service login; play locally
+  available copies through their connected providers.
+
 - No provider is required to launch. Silo, Jellyfin, (later) Plex, Emby and IPTV are optional
   providers behind `MediaServerAdapter`. Never show a planned provider as connectable.
 - Native Silo is an entirely optional adapter, never an app-wide prerequisite. Do not require

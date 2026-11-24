@@ -10,42 +10,7 @@ struct HomeFeedModelTests {
                   runtimeMinutes: minutes, resumePositionTicks: ticks, seriesName: series, seriesID: seriesID,
                   seasonNumber: season, episodeNumber: episode)
     }
-    static func row(_ kind: DiscoveryKind, _ ids: [String]) -> DiscoveryRow {
-        DiscoveryRow(kind: kind, items: ids.map { item($0) }, hasMore: false, nextStartIndex: ids.count)
-    }
-
     static func main() {
-        // Planner: Continue Watching leads as stills, Next Up follows, posters after.
-        let rows = [row(.recentMovies, ["m1"]), row(.continueWatching, ["c1"]), row(.favorites, [])]
-        let next = [item("e1", kind: .episode, seriesID: "s1"), item("e2", kind: .episode, seriesID: "s1"),
-                    item("e3", kind: .episode, seriesID: "s2")]
-        let sections = HomeFeedPlanner.sections(rows: rows, nextUp: next)
-        precondition(sections.map(\.kind) == [DiscoveryKind.continueWatching, .nextUp, .recentMovies],
-                     "\(sections.map(\.kind))")
-        precondition(sections.map(\.style) == [.still, .still, .poster])
-        precondition(sections[1].items.map(\.id) == ["e1", "e3"], "one Next Up card per series")
-        precondition(HomeFeedPlanner.sections(rows: [row(.recentMovies, ["m1"])], nextUp: next).first?.kind == .nextUp,
-                     "Next Up leads when nothing is resuming")
-        precondition(HomeFeedPlanner.sections(rows: [], nextUp: []).isEmpty)
-
-        let mixed = HomeFeedPlanner.sections(rows: rows, nextUp: next,
-                                             supplementalRows: [.continueWatching: [item("other-resume")]],
-                                             catalogMovies: [item("indexed-movie")],
-                                             catalogSeries: [item("indexed-series", kind: .series)])
-        precondition(mixed.map(\.title) == ["Continue Watching", "Next Up", "Recently Added Movies", "Movies", "TV Shows"])
-        precondition(Set(mixed.map(\.id)).count == mixed.count, "render each shelf only once")
-        precondition(mixed[0].items.map(\.id) == ["c1", "other-resume"])
-        precondition(mixed[3].items.map(\.id) == ["indexed-movie"] && mixed[4].items.map(\.id) == ["indexed-series"])
-        let active = UnifiedProviderID("media-server:active")
-        let other = UnifiedProviderID("media-server:other")
-        let native = MediaItem(id: "native", title: "Same movie", subtitle: "", kind: .movie,
-                               imageURL: nil, accent: "purple", year: 2000, tmdbID: 10)
-        let duplicate = MediaItem(id: "remote", title: "Same movie", subtitle: "", kind: .movie,
-                                  imageURL: nil, accent: "purple", year: 2000, tmdbID: 10)
-        let duplicateRecord = UnifiedProviderMapping.item(duplicate, providerID: other)!
-        let distinctRecord = UnifiedProviderMapping.item(item("unique"), providerID: other)!
-        precondition(HomeFeedPlanner.additions([duplicateRecord, distinctRecord], excluding: [native],
-                                               providerID: active).map(\.id) == [distinctRecord.id])
 
         // Progress and captions.
         let half = item("p", ticks: 30 * 60 * 10_000_000, minutes: 60)

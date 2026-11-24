@@ -205,6 +205,11 @@ struct TMDBTrendingClient {
         return record
     }
 
+    func subscriptionServices(kind: TrendingKind, id: Int, region: String) async throws -> [HomeStreamingService] {
+        let data = try await authorizedData(path: "/3/\(kind.rawValue)/\(id)/watch/providers", query: [])
+        return try HomeStreamingService.decode(data, region: region)
+    }
+
     private func authorizedData(path: String, query: [URLQueryItem]) async throws -> Data {
         guard let token else { throw TMDBError.notConfigured }
         var components = URLComponents()

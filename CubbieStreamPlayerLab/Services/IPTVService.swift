@@ -6,7 +6,9 @@ import OSLog
 @Observable
 final class IPTVService {
     private(set) var providers: [IPTVProvider] = []
-    private(set) var channels: [IPTVChannel] = []
+    private(set) var channels: [IPTVChannel] = [] {
+        didSet { homeActivityRevision &+= 1 }
+    }
     /// Every provider's kept programmes, flattened. Lookups go through `guides`; this exists for
     /// cheap change tracking and callers that only need to know whether any guide data is loaded.
     private(set) var programs: [EPGProgram] = []
@@ -19,6 +21,7 @@ final class IPTVService {
     private(set) var guideStatuses: [UUID: IPTVGuideStatus] = [:]
     /// Bumped whenever guide data is replaced, so the grid re-reads programmes.
     private(set) var guideRevision = 0
+    private(set) var homeActivityRevision = 0
     private(set) var lastImportMetrics: IPTVImportMetrics?
     /// Latest size-bounded download per stage ("live channel list", "movie list", "program guide"…):
     /// limit, observed bytes, attempts. Holds no URLs or credentials.
@@ -182,19 +185,27 @@ final class IPTVService {
 
     func isFavorite(_ channel: IPTVChannel) -> Bool { favoriteIDs.contains(channel.id) }
 
-    var liveFavoriteIDs: Set<String> { favoriteIDs }
-    var liveRecentIDs: [String] { recentIDs }
+    var liveFavoriteIDs: Set<String> {
+        _ = homeActivityRevision
+        return favoriteIDs
+    }
+    var liveRecentIDs: [String] {
+        _ = homeActivityRevision
+        return recentIDs
+    }
 
     func toggleFavorite(_ channel: IPTVChannel) {
         var ids = favoriteIDs
         if ids.contains(channel.id) { ids.remove(channel.id) } else { ids.insert(channel.id) }
         defaults.set(Array(ids), forKey: Self.favoriteKey)
+        homeActivityRevision &+= 1
     }
 
     func markWatched(_ channel: IPTVChannel) {
         var ids = recentIDs.filter { $0 != channel.id }
         ids.insert(channel.id, at: 0)
         defaults.set(Array(ids.prefix(30)), forKey: Self.recentKey)
+        homeActivityRevision &+= 1
     }
 
     func addM3UURL(name: String, playlistURL: String, epgURL: String?) async throws {

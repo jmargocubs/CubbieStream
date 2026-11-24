@@ -60,6 +60,8 @@ struct SiloNativeMember: Equatable, Sendable {
     var seconds: Double? = nil
     var played: Bool? = nil
     var runtimeMinutes: Int? = nil
+    var favorite: Bool? = nil
+    var tmdbID: Int? = nil
 
     var videoType: String {
         switch type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
@@ -537,7 +539,8 @@ struct SiloNativeCollectionsClient: Sendable {
             year: row.year, dateAdded: row.addedAt, seriesID: row.seriesId,
             seriesName: row.seriesTitle, season: row.seasonNumber, episode: row.episodeNumber,
             seconds: row.userData?.positionSeconds ?? row.positionSeconds,
-            played: row.userData?.played ?? row.userState?.played, runtimeMinutes: row.runtime)
+            played: row.userData?.played ?? row.userState?.played, runtimeMinutes: row.runtime,
+            favorite: row.userData?.isFavorite ?? row.userState?.isFavorite, tmdbID: row.tmdbId)
     }
 
     private func decode<Value: Decodable>(_ type: Value.Type, _ data: Data) throws -> Value {
@@ -603,7 +606,9 @@ struct SiloNativeCollectionsClient: Sendable {
         let userData: UserDataRow?
         let posterUrl: String?; let backdropUrl: String?; let thumbUrl: String?
     }
-    private struct UserDataRow: Decodable { let positionSeconds: Double?; let lastFileId: String?; let played: Bool? }
+    private struct UserDataRow: Decodable {
+        let positionSeconds: Double?; let lastFileId: String?; let played: Bool?; let isFavorite: Bool?
+    }
     private struct PlaybackCapabilities: Decodable {
         let installationId: String; let allowed: Bool; let protocolVersions: [Int]; let features: [String]
     }
@@ -622,6 +627,7 @@ struct SiloNativeCollectionsClient: Sendable {
         let year: Int?; let addedAt: String?; let seriesId: String?; let seriesTitle: String?
         let seasonNumber: Int?; let episodeNumber: Int?; let runtime: Int?
         let positionSeconds: Double?; let userData: UserDataRow?; let userState: UserDataRow?
+        let tmdbId: Int?
     }
     private struct HomeDocument: Decodable {
         let sections: [Section]

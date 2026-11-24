@@ -179,14 +179,26 @@ private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked S
         adapter2.nextUpItems = [MediaItem(id: "episode-9", title: "Pilot", subtitle: "", kind: .episode,
                                          imageURL: nil, accent: "purple", seriesID: "series-9",
                                          seasonNumber: 1, episodeNumber: 1)]
-        let home = await runtime.homeData()
-        try expect(home.movies.count == 4 && home.series.count == 1,
+        let signals = await runtime.universalHomeSignals()
+        let home = signals.rows()
+        let catalog = try await runtime.universalHomeCatalog()
+        let homeShows = catalog.filter { $0.kind == .series }
+        try expect(catalog.filter { $0.kind == .movie }.count == 4 && homeShows.count == 1,
                    "Home shelves must use the same indexed movies and shows as catalog tabs")
-        try expect(home.continueWatching.first?.availability.first?.providerItemID == "resume-9"
-                   && home.nextUp.first?.availability.first?.providerItemID == "episode-9",
+        try expect(home[.continueWatching]?.first?.availability.first?.providerItemID == "resume-9"
+                   && home[.nextUp]?.first?.availability.first?.providerItemID == "episode-9"
+                   && signals.failures > 0,
                    "A healthy Jellyfin source supplies progress and Next Up without Silo or a second working server")
-        let displayed = await runtime.displayMediaItem(home.series[0])
-        try expect(displayed.id == home.series[0].id && displayed.imageURL == seriesArt,
+        adapter1.shouldFailHome = false
+        adapter1.resumeItems = [MediaItem(id: "opaque/episode:1", title: "Other sender", subtitle: "", kind: .episode,
+            imageURL: nil, accent: "purple", resumePositionTicks: 55_000_000, seriesID: "series-1",
+            seasonNumber: 1, episodeNumber: 2)]
+        let mixed = await runtime.universalHomeSignals().rows()[.continueWatching] ?? []
+        try expect(Set(mixed.map(\.kind)) == [.movie, .episode] &&
+                   Set(mixed.flatMap(\.availability).map(\.providerItemID)) == ["opaque/episode:1", "resume-9"],
+                   "Continue Watching combines mixed providers and media kinds without altering playback IDs")
+        let displayed = await runtime.displayMediaItem(homeShows[0])
+        try expect(displayed.id == homeShows[0].id && displayed.imageURL == seriesArt,
                    "Home resolves the source artwork without replacing the canonical card identity")
         let accountScope = runtime.homeArtworkScope(for: provider2)
         let artBytes = await runtime.homeArtworkData(at: seriesArt, providerID: provider2, scope: accountScope)

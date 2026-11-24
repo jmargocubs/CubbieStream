@@ -53,6 +53,8 @@ struct PlexContainer: Decodable {
         let duration: Int?
         let viewOffset: Int?
         let viewCount: Int?
+        let addedAt: Int?
+        let Guid: [ExternalGUID]?
         let parentTitle: String?
         let grandparentTitle: String?
         let grandparentRatingKey: String?
@@ -60,6 +62,7 @@ struct PlexContainer: Decodable {
         let index: Int?
         let Media: [MediaVersion]?
     }
+    struct ExternalGUID: Decodable { let id: String }
     struct MediaVersion: Decodable {
         let id: Int
         let container: String?

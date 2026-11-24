@@ -20,6 +20,8 @@ final class AppViewModel {
     @ObservationIgnored var onAuthenticated: ((SavedConnection, MediaServerUser) -> Void)?
     @ObservationIgnored let connectionStore: ConnectionStore?
     let unifiedLibrary: UnifiedLibraryRuntime
+    let homeAvailability = HomeAvailabilityCache()
+    var homeSports = UniversalHomeSportsSnapshot()
     let nativeSilo = SiloNativeConnection()
 
     init(connectionStore suppliedStore: ConnectionStore? = nil) {

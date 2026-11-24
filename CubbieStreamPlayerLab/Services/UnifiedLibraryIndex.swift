@@ -119,6 +119,10 @@ actor UnifiedLibraryIndex {
 
     func movieCount() throws -> Int { try movieRecords().count }
 
+    func universalHomeCatalog() throws -> [UnifiedLibraryItem] {
+        try movieRecords() + seriesRecords()
+    }
+
     func series(_ query: MoviesBrowseQuery, offset: Int, limit: Int) throws -> MoviesBrowsePage {
         try Task.checkCancellation()
         if let seriesResults, seriesResults.query == query {

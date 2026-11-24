@@ -56,7 +56,7 @@ struct CubbieStreamRootView: View {
                         NavigationStack { SourceRequiredView(model: model, tab: tab) }
                     } else if tab == .home {
                         NavigationStack(path: $homePath) {
-                            HomeView(model: model, path: $homePath)
+                            HomeView(model: model, iptv: iptv, path: $homePath)
                                 .navigationTitle(tab.rawValue).toolbarTitleDisplayMode(.large)
                         }
                     } else if tab == .discover {
@@ -175,7 +175,7 @@ struct CubbieStreamRootView: View {
 
     @ViewBuilder private func destination(for tab: AppTab) -> some View {
         switch tab {
-        case .home: HomeView(model: model, path: $homePath)
+        case .home: HomeView(model: model, iptv: iptv, path: $homePath)
         case .movies: MoviesTabView(runtime: model.unifiedLibrary,
                                     onAddSource: { model.isPresentingSourcePicker = true },
                                     mode: $moviesMode,
@@ -201,77 +201,90 @@ struct CubbieStreamRootView: View {
 // provider-neutral discovery rows; Kyro X wordmark; Silo router, profile menu and requests omitted.
 struct HomeView: View {
     let model: AppViewModel
+    let iptv: IPTVService
     @Binding var path: [HomeSelection]
     @Environment(PlaybackCoordinator.self) private var playback
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.locale) private var locale
+    @AppStorage(UniversalHomePreferences.key) private var preferencesData = Data()
     @State private var scrolled = false
     @State private var playError: String?
-    @State private var progress = UnifiedHomeData()
-    @State private var nativeFeed = UnifiedHomeData()
-    @State private var progressProviders: [UnifiedProviderID]?
-    @State private var nativeFeedProviders: [UnifiedProviderID]?
-    @State private var indexedShelves: [UnifiedDiscoveryShelf] = []
-    @State private var indexedProviders: [UnifiedProviderID]?
+    @State private var rows: [UniversalHomeRow: [UnifiedLibraryItem]] = [:]
+    @State private var streaming: [Int: HomeServiceLibrary] = [:]
+    @State private var channels: [UniversalHomeRow: [IPTVChannel]] = [:]
+    @State private var contentScope: Scope?
+    @State private var metadataScope: MetadataScope?
+    @State private var contentFailed = false
+    @State private var contentLoading = true
+    @State private var refreshFailed = false
+    @State private var metadataFailed = false
+    @State private var metadataLoading = false
     @State private var artwork: [String: MediaItem] = [:]
     @State private var selectedUnified: UnifiedLibraryItem?
-    @State private var progressRefresh = 0
+    @State private var selectedService: HomeStreamingService?
+    @State private var customizesHome = false
+    @State private var revision = 0
     private var service: LibraryService { model.libraryService }
     private var runtime: UnifiedLibraryRuntime { model.unifiedLibrary }
-    /// Home's shelves and their order. Fixed until Settings offers Home customization.
-    private let rowConfiguration = HomeRowConfiguration.standard
+    private var preferences: UniversalHomePreferences { .init(data: preferencesData) }
 
-    /// Home's root opens only library titles, straight into their library detail. Rows report
-    /// taps; this view alone owns the destination, outside the lazy stack, so a tap is never lost
-    /// to a destination that was not loaded and a rapid second tap cannot push a second screen.
-    private func select(_ new: HomeSelection) {
-        guard let next = HomeNavigation.selectFromHome(new, on: path) else { return }
-        switch next {
-        case .library(let item), .confirmedSeries(let item, _):
-            ArtworkPrefetch.warmHero(for: item, service: service)
-        case .trending, .ranking: break
-        }
-        path.append(next)
+    private struct Scope: Hashable {
+        let providers: [UnifiedProviderID]
+        let generation: Int
+        let revision: Int
     }
 
-    /// Silo-style resume-first feed: a floating header over a clear runway, then Continue Watching
-    /// and Next Up stills, then poster shelves. There is no hero.
+    private struct MetadataScope: Hashable {
+        let content: Scope
+        let region: String?
+        let enabled: [UniversalHomeRow]
+    }
+
+    private var scope: Scope {
+        .init(providers: runtime.providers.map(\.id), generation: runtime.catalogGeneration, revision: revision)
+    }
+
+    private var currentRows: [UniversalHomeRow: [UnifiedLibraryItem]] {
+        guard let contentScope, contentScope.providers == scope.providers,
+              contentScope.generation == scope.generation else { return [:] }
+        return rows
+    }
+
+    private var metadataKey: MetadataScope {
+        let relevant: [UniversalHomeRow] = [.streamingServices, .trendingMovies, .trendingShows]
+        return .init(content: scope, region: locale.region?.identifier,
+                     enabled: relevant.filter { !preferences.hidden.contains($0) })
+    }
+
     var body: some View {
-        let providers = runtime.providers.map(\.id)
-        let active = model.activeConnectionID.map(UnifiedProviderMapping.mediaServerID(connectionID:))
-        let personal = progressProviders == providers ? progress : UnifiedHomeData()
-        let native = nativeFeedProviders == providers ? nativeFeed : UnifiedHomeData()
-        let resumes = HomeFeedPlanner.additions(personal.continueWatching + native.continueWatching,
-            excluding: service.discoveryRows.first { $0.kind == .continueWatching }?.items ?? [], providerID: active)
-        let nextUp = HomeFeedPlanner.additions(personal.nextUp + native.nextUp,
-                                             excluding: service.nextUpEpisodes, providerID: active)
-        let additions = supplementalHomeRows(personal.rows, resumes: resumes, active: active)
-        let discovery = native.discovery + (indexedProviders == providers ? indexedShelves : [])
-        let sources = Dictionary(
-            additions.map { ($0.key.id, $0.value) }
-            + [(DiscoveryKind.nextUp.id, nextUp)]
-            + discovery.map { ($0.id, $0.items) },
-            uniquingKeysWith: { first, _ in first })
-        let sections = HomeFeedPlanner.sections(rows: service.discoveryRows,
-                                                nextUp: service.nextUpEpisodes + cards(nextUp),
-                                                supplementalRows: additions.mapValues(cards),
-                                                configuration: rowConfiguration)
-            + discovery.map { HomeFeedSection(kind: nil, title: $0.title, icon: nil,
-                                                    style: .poster, items: cards($0.items), hasMore: false, shelfID: $0.id) }
+        let current = currentRows
+        let sports = model.homeSports.rows
+        let hasMetadata = metadataScope == metadataKey
+        let media = hasMetadata ? current : current.filter { $0.key != .trendingMovies && $0.key != .trendingShows }
+        let services = hasMetadata ? streaming : [:]
+        let populated = Set(media.filter { !$0.value.isEmpty }.keys)
+            .union(channels.filter { !$0.value.isEmpty }.keys)
+            .union(sports.filter { !$0.value.isEmpty }.keys)
+            .union(services.isEmpty ? [] : [.streamingServices])
+        let visible = preferences.visibleRows(populated: populated)
         ZStack(alignment: .top) {
             SiloColor.background.ignoresSafeArea()
             Group {
-                if !sections.isEmpty {
-                    feed(sections, sources: sources)
-                } else if service.isLoading || runtime.isPreparing || nativeFeedProviders != providers
-                            || progressProviders != providers {
+                if !visible.isEmpty {
+                    feed(visible, media: media, services: services, sports: sports)
+                } else if runtime.isPreparing || contentScope != scope || contentLoading
+                            || (!metadataKey.enabled.isEmpty && (!hasMetadata || metadataLoading))
+                            || (iptv.isLoading && (!preferences.hidden.contains(.recentLive) || !preferences.hidden.contains(.favoriteLive))) {
                     ScrollView { SiloPosterRowsSkeleton().padding(.top, Self.runway) }
                         .scrollDisabled(true)
-                } else if let message = runtime.preparationError ?? service.errorMessage {
-                    SiloErrorView(message: message, onRetry: { Task { await refreshHome() } })
+                } else if runtime.preparationError != nil || contentFailed || refreshFailed || metadataFailed || iptv.errorMessage != nil {
+                    SiloErrorView(message: "Some Home content couldn’t be loaded.",
+                                  onRetry: { Task { await refreshHome() } })
                         .frame(maxHeight: .infinity)
                 } else {
                     VStack(spacing: 18) {
                         SiloEmptyStateView(icon: "play.rectangle.on.rectangle", title: "Nothing to watch yet",
-                                           subtitle: "Add media to your libraries or start watching to see it here.")
+                                           subtitle: "Add media, start watching, or customize the rows shown here.")
                         Button("Refresh library") { Task { await refreshHome() } }
                             .buttonStyle(SiloSecondaryButtonStyle()).frame(width: 220)
                     }
@@ -281,27 +294,27 @@ struct HomeView: View {
             header
         }
         .toolbar(.hidden, for: .navigationBar)
-        .task(id: "\(providers)|\(progressRefresh)") {
-            let data = await runtime.nativeHome()
-            guard !Task.isCancelled else { return }
-            nativeFeed = data
-            nativeFeedProviders = providers
+        .task(id: scope) { await loadHome(scope) }
+        .task(id: metadataKey) { await loadMetadata(metadataKey) }
+        .task(id: liveKey) { await loadChannels() }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { revision &+= 1 } }
+        .onChange(of: model.selectedTab) { _, tab in if tab == .home { revision &+= 1 } }
+        .onChange(of: playback.session == nil) { _, idle in if idle { revision &+= 1 } }
+        .onChange(of: runtime.catalogGeneration) { _, _ in artwork = [:] }
+        .sheet(isPresented: $customizesHome) {
+            NavigationStack {
+                UniversalHomeCustomization()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { customizesHome = false }
+                        }
+                    }
+            }
         }
-        .task(id: "\(runtime.catalogGeneration)|\(progressRefresh)") {
-            let data = await runtime.homeProgress()
-            guard !Task.isCancelled else { return }
-            progress = data
-            progressProviders = providers
+        .sheet(item: $selectedService) { service in
+            HomeServiceBrowse(service: service, items: metadataScope == metadataKey ? streaming[service.id]?.items ?? [] : [],
+                              runtime: runtime, isLoading: metadataLoading, partial: metadataFailed)
         }
-        .task(id: runtime.catalogGeneration) {
-            _ = await runtime.homeCatalog()
-            let shelves = await runtime.indexedHomeShelves()
-            guard !Task.isCancelled else { return }
-            indexedShelves = shelves
-            indexedProviders = providers
-        }
-        .onChange(of: providers) { _, _ in artwork = [:] }
-        .onChange(of: progressRefresh) { _, _ in artwork = [:] }
         .sheet(item: $selectedUnified) { item in
             UnifiedMediaDetailView(item: item, runtime: runtime)
         }
@@ -315,28 +328,112 @@ struct HomeView: View {
             case .confirmedSeries(let item, let scope):
                 MediaDetailView(item: item, service: service, requiredSessionScope: scope)
             case .trending(let title):
-                // Only a library detail's related titles push TMDB details onto Home's stack.
                 TrendingRouteDestination(title: title, service: service, path: $path)
-            case .ranking:
-                // Rankings are Discover's; Home never offers one.
-                EmptyView()
+            case .ranking: EmptyView()
             }
         }
     }
 
-    /// Header height plus its padding: the first row starts below it.
     private static let runway: CGFloat = SiloMetrics.topBarIconHitSize + SiloMetrics.smallPadding * 2 + 8
 
-    private func supplementalHomeRows(_ rows: [DiscoveryKind: [UnifiedLibraryItem]],
-                                      resumes: [UnifiedLibraryItem],
-                                      active: UnifiedProviderID?) -> [DiscoveryKind: [UnifiedLibraryItem]] {
-        var result: [DiscoveryKind: [UnifiedLibraryItem]] = [.continueWatching: resumes]
-        for (kind, items) in rows {
-            result[kind] = HomeFeedPlanner.additions(items,
-                excluding: service.discoveryRows.first { $0.kind == kind }?.items ?? [], providerID: active)
-        }
-        return result
+    private var liveKey: [Int] {
+        [iptv.homeActivityRevision, iptv.channels.count, iptv.providers.count]
     }
+
+    private func loadChannels() async {
+        let favorites = await iptv.liveFavoritesAcrossProviders()
+        let recentIDs = iptv.liveRecentIDs
+        let lookup = Dictionary(iptv.channels.lazy.filter { recentIDs.contains($0.id) }.map { ($0.id, $0) },
+                                uniquingKeysWith: { first, _ in first })
+        guard !Task.isCancelled else { return }
+        channels = [
+            .recentLive: recentIDs.compactMap { lookup[$0] }.filter { $0.streamURL != nil },
+            .favoriteLive: Array(favorites.lazy.filter { $0.streamURL != nil }.prefix(40))
+        ]
+    }
+
+    private func loadHome(_ key: Scope) async {
+        contentLoading = true
+        let library = try? await runtime.universalHomeCatalog()
+        guard !Task.isCancelled, scope == key else { return }
+        let recent = UniversalHomeSignals.recentRows(library ?? [])
+        if contentScope?.providers != key.providers || contentScope?.generation != key.generation {
+            for row in [UniversalHomeRow.continueWatching, .nextUp, .favoriteMovies, .favoriteShows] { rows[row] = nil }
+        }
+        rows.merge(recent) { _, new in new }
+        contentScope = key
+        let signals = await runtime.universalHomeSignals { partial in
+            guard !Task.isCancelled, scope == key else { return }
+            rows.merge(partial.rows()) { _, new in new }
+        }
+        guard !Task.isCancelled, scope == key else { return }
+        rows.merge(signals.rows()) { _, new in new }
+        contentFailed = signals.failures > 0 || library == nil
+        contentLoading = false
+    }
+
+    private func loadMetadata(_ key: MetadataScope) async {
+        metadataScope = key
+        metadataFailed = false
+        metadataLoading = false
+        streaming = [:]
+        rows[.trendingMovies] = nil
+        rows[.trendingShows] = nil
+        let client = TMDBTrendingClient()
+        guard !key.enabled.isEmpty, client.isConfigured, !key.content.providers.isEmpty else { return }
+        metadataLoading = true
+        defer { if !Task.isCancelled, metadataKey == key { metadataLoading = false } }
+        do {
+            let items = try await runtime.universalHomeCatalog()
+            guard !Task.isCancelled, metadataKey == key else { return }
+            let identified = items.filter { $0.externalIDs.tmdb.flatMap(Int.init).map { $0 > 0 } == true &&
+                ($0.kind == .series || $0.availability.contains(where: \.isPlayable)) }
+            for (row, kind) in [(UniversalHomeRow.trendingMovies, TrendingKind.movie), (.trendingShows, .tv)]
+                where key.enabled.contains(row) {
+                do {
+                    let titles = try await client.weeklyTrending(kind, limit: 20)
+                    guard !Task.isCancelled, metadataKey == key else { return }
+                    let ranked = titles.flatMap { title in
+                        identified.filter { $0.kind == (kind == .movie ? .movie : .series) &&
+                            $0.externalIDs.tmdb.flatMap(Int.init) == title.tmdbID }
+                    }
+                    rows[row] = UniversalHomeSignals.shelf(ranked)
+                } catch { if !Task.isCancelled, metadataKey == key { metadataFailed = true } }
+            }
+            guard key.enabled.contains(.streamingServices), let region = key.region else { return }
+            let prioritized = identified.sorted { ($0.dateAdded ?? "", $0.id) > ($1.dateAdded ?? "", $1.id) }
+            await loadStreaming(prioritized, region: region, client: client, key: key)
+        } catch { if !Task.isCancelled, metadataKey == key { metadataFailed = true } }
+    }
+
+    private func loadStreaming(_ items: [UnifiedLibraryItem], region: String,
+                               client: TMDBTrendingClient, key: MetadataScope) async {
+        var byTitle: [String: [HomeStreamingService]] = [:]
+        for item in items {
+            guard !Task.isCancelled, metadataKey == key, let id = item.externalIDs.tmdb.flatMap(Int.init) else { return }
+            let kind: TrendingKind = item.kind == .movie ? .movie : .tv
+            let titleKey = "\(kind.rawValue):\(id)"
+            let services: [HomeStreamingService]
+            do {
+                if let prior = byTitle[titleKey] { services = prior }
+                else {
+                    services = try await model.homeAvailability.services(client: client, kind: kind, id: id, region: region)
+                    byTitle[titleKey] = services
+                }
+            } catch {
+                guard !Task.isCancelled, metadataKey == key else { return }
+                metadataFailed = true
+                if let failure = error as? TMDBError, failure != .badResponse { break }
+                byTitle[titleKey] = []
+                continue
+            }
+            guard !Task.isCancelled, metadataKey == key else { return }
+            for service in services {
+                streaming[service.id, default: HomeServiceLibrary(service: service)].items.append(item)
+            }
+        }
+    }
+
 
     private func cards(_ items: [UnifiedLibraryItem]) -> [MediaItem] {
         items.map { source in
@@ -349,37 +446,40 @@ struct HomeView: View {
         return "\(runtime.artworkSourceKey(for: source))|\(item.id)|\(source?.progress?.positionSeconds ?? 0)|\(source?.progress?.isPlayed == true)"
     }
 
-    private func feed(_ sections: [HomeFeedSection], sources: [String: [UnifiedLibraryItem]]) -> some View {
+    private func feed(_ visible: [UniversalHomeRow], media: [UniversalHomeRow: [UnifiedLibraryItem]],
+                      services: [Int: HomeServiceLibrary], sports: [UniversalHomeRow: [UniversalHomeSportsSnapshot.Entry]]) -> some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: HomeFeedMetrics.sectionSpacing) {
                 Color.clear.frame(height: Self.runway - HomeFeedMetrics.sectionSpacing)
-                ForEach(sections) { section in
-                    let sources = Dictionary((sources[section.id] ?? []).map { ($0.id, $0) },
-                                             uniquingKeysWith: { first, _ in first })
-                    SiloFeedRow(title: section.title, icon: section.icon, items: section.items,
-                                usesStills: section.style == .still, loader: .library(service),
-                                loaderForItem: { card in
-                                    guard let source = sources[card.id] else { return .library(service) }
-                                    return .home(runtime, item: source)
-                                },
-                                showsProgress: section.kind == .continueWatching, hasMore: section.hasMore,
-                                onLoadMore: section.kind.map { kind in
-                                    { Task { await service.loadMoreDiscovery(kind) } }
-                                },
-                                itemTaskID: { card in sources[card.id].map(artworkKey) },
-                                onItemTask: { card in
-                                    guard let source = sources[card.id] else { return }
-                                    let key = artworkKey(source)
-                                    guard artwork[key] == nil else { return }
-                                    let resolved = await runtime.displayMediaItem(source)
-                                    guard !Task.isCancelled, key == artworkKey(source) else { return }
-                                    artwork[key] = resolved
-                                },
-                                onSelect: { open($0, sources: sources) },
-                                onPlay: section.style == .still ? { item in
-                                    if let source = sources[item.id] { selectedUnified = source }
-                                    else { Task { await play(item) } }
-                                } : nil)
+                ForEach(visible) { row in
+                    if let items = media[row], !items.isEmpty {
+                        mediaShelf(row, items: items)
+                    } else if row == .streamingServices {
+                        UniversalHomeRail(title: row.title) {
+                            ForEach(HomeStreamingService.order.compactMap { services[$0]?.service }) { service in
+                                Button { selectedService = service } label: { HomeServiceLogo(service: service) }
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                    } else if let items = channels[row], !items.isEmpty {
+                        UniversalHomeRail(title: row.title) {
+                            ForEach(items) { channel in
+                                Build111LiveTVContinueCard(card: .init(channel: channel),
+                                    epg: .init { iptv.currentProgram(for: $0, at: $1) }) { playLive(channel) }
+                            }
+                        }
+                    } else if let entries = sports[row], !entries.isEmpty {
+                        UniversalHomeRail(title: row.title) {
+                            ForEach(entries) { entry in
+                                VStack(alignment: .leading) {
+                                    Text(entry.title).font(.headline)
+                                    Text(entry.subtitle).font(.subheadline).foregroundStyle(.secondary)
+                                }
+                                .padding(16).frame(width: HomeFeedMetrics.stillWidth, alignment: .leading)
+                                .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: HomeFeedMetrics.stillRadius))
+                            }
+                        }
+                    }
                 }
             }
             .padding(.bottom, HomeFeedMetrics.bottomRunway)
@@ -391,17 +491,41 @@ struct HomeView: View {
         .refreshable { await refreshHome() }
     }
 
-    private func open(_ card: MediaItem, sources: [String: UnifiedLibraryItem]) {
-        if let source = sources[card.id] { selectedUnified = source }
-        else { select(.library(card)) }
+    private func mediaShelf(_ row: UniversalHomeRow, items: [UnifiedLibraryItem]) -> some View {
+        let sources = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        let stills = row == .continueWatching || row == .nextUp
+        return SiloFeedRow(title: row.title, icon: row == .continueWatching ? "play.circle.fill" : nil,
+                           items: cards(items), usesStills: stills, loader: .library(service),
+                           loaderForItem: { card in
+                               sources[card.id].map { .home(runtime, item: $0) } ?? .library(service)
+                           }, showsProgress: row == .continueWatching,
+                           itemTaskID: { card in sources[card.id].map(artworkKey) },
+                           onItemTask: { card in
+                               guard let item = sources[card.id] else { return }
+                               let key = artworkKey(item)
+                               guard artwork[key] == nil else { return }
+                               let resolved = await runtime.displayMediaItem(item)
+                               guard !Task.isCancelled, key == artworkKey(item) else { return }
+                               artwork[key] = resolved
+                           },
+                           onSelect: { selectedUnified = sources[$0.id] },
+                           onPlay: stills ? { card in
+                               guard let item = sources[card.id] else { return }
+                               Task { await play(item) }
+                           } : nil)
     }
 
     private func refreshHome() async {
-        async let active: Void = service.refreshLibraries()
-        await runtime.refreshAll()
-        await active
-        progressRefresh &+= 1
+        refreshFailed = !(await runtime.refreshAll())
+        revision &+= 1
     }
+
+    private func playLive(_ channel: IPTVChannel) {
+        iptv.markWatched(channel)
+        let context = iptv.channels.filter { $0.providerID == channel.providerID }
+        playback.startLive(channel: channel, channels: context, inline: false)
+    }
+
 
     /// Wordmark pinned with the utilities; a glass strip appears once rows scroll underneath.
     private var header: some View {
@@ -409,6 +533,12 @@ struct HomeView: View {
             KyroWordmark(height: 26)
                 .frame(height: SiloMetrics.topBarIconHitSize)
             Spacer(minLength: 8)
+            Button { customizesHome = true } label: {
+                Image(systemName: "slider.horizontal.3").font(.system(size: 19, weight: .semibold))
+                    .frame(width: SiloMetrics.topBarIconHitSize, height: SiloMetrics.topBarIconHitSize)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Customize Home")
             Button { model.selectedTab = .discover } label: {
                 Image(systemName: "magnifyingglass").font(.system(size: 19, weight: .semibold))
                     .frame(width: SiloMetrics.topBarIconHitSize, height: SiloMetrics.topBarIconHitSize)
@@ -437,11 +567,17 @@ struct HomeView: View {
         }
     }
 
-    /// Direct playback from a resume still: the same source → coordinator path as detail pages.
-    @MainActor private func play(_ item: MediaItem) async {
-        guard item.kind == .movie || item.kind == .episode else { select(.library(item)); return }
-        do { try await SiloDirectPlayback.play(item, service: service, playback: playback) }
-        catch { playError = error.localizedDescription }
+    private func play(_ item: UnifiedLibraryItem) async {
+        guard let availability = runtime.displayAvailability(for: item) else { return }
+        let media = runtime.mediaItem(item, availability: availability)
+        do {
+            let source = try await playback.prepareSource(for: media) {
+                try await runtime.playbackSource(for: availability)
+            }
+            playback.start(source: source, itemID: media.id, title: media.title, item: media) {
+                playError = $0
+            }
+        } catch { playError = error.localizedDescription }
     }
 }
 
@@ -813,6 +949,10 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 22) {
                 LibraryHeading(title: "Settings", count: nil)
                 ProfileSettingsSection()
+                NavigationLink { UniversalHomeCustomization() } label: {
+                    Label("Customize Home", systemImage: "slider.horizontal.3")
+                }
+                .buttonStyle(.bordered)
                 MediaSourcesSettingsSection(model: model)
                 NavigationLink("Connect native Silo") { NativeSiloConnectView(model: model) }
                     .buttonStyle(.bordered)

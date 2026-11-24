@@ -4,7 +4,8 @@ struct PlexMediaServerAdapter: MediaServerAdapter {
     let clientIdentifier: String
     let http: URLSession
     var provider: MediaServerProvider { .plex }
-    var operations: Set<MediaServerOperation> { [.savedSession, .libraries, .pagination, .metadata, .artwork, .playbackSources, .playbackProgressReporting] }
+    var operations: Set<MediaServerOperation> { [.savedSession, .libraries, .pagination, .metadata, .artwork,
+        .playbackSources, .playbackProgressReporting, .resumePositions, .nextUp] }
 
     init(clientIdentifier: String, session: URLSession = .shared) {
         self.clientIdentifier = clientIdentifier; self.http = session
@@ -47,7 +48,8 @@ struct PlexMediaServerAdapter: MediaServerAdapter {
             let body = try await api.container("library/sections/\(section.id)/all", server: session.serverURL,
                                                token: session.credential,
                                                query: [URLQueryItem(name: "X-Plex-Container-Start", value: String(startIndex)),
-                                                       URLQueryItem(name: "X-Plex-Container-Size", value: "50")])
+                                                       URLQueryItem(name: "X-Plex-Container-Size", value: "50"),
+                                                       URLQueryItem(name: "includeGuids", value: "1")])
             items += (body.Metadata ?? []).compactMap { map($0, session: session) }
             total += body.totalSize ?? body.size ?? 0
         }
@@ -65,13 +67,24 @@ struct PlexMediaServerAdapter: MediaServerAdapter {
             guard let path, let url = URL(string: path, relativeTo: session.serverURL)?.absoluteURL else { return nil }
             return url
         }
+        func externalID(_ scheme: String) -> String? {
+            let prefix = "\(scheme)://"
+            let ids = Set((value.Guid ?? []).compactMap { guid in
+                guid.id.hasPrefix(prefix) ? String(guid.id.dropFirst(prefix.count)) : nil
+            })
+            return ids.count == 1 ? ids.first : nil
+        }
         return MediaItem(id: value.ratingKey, title: value.title, subtitle: value.grandparentTitle ?? "",
                          kind: kind, imageURL: artwork(value.thumb), backdropURL: artwork(value.art),
                          accent: "plex", overview: value.summary, year: value.year,
-                         runtimeMinutes: value.duration.map { $0 / 60000 }, isPlayed: (value.viewCount ?? 0) > 0,
+                         runtimeMinutes: value.duration.map { $0 / 60000 },
+                         dateCreated: value.addedAt.map { Date(timeIntervalSince1970: Double($0)).ISO8601Format() },
+                         isPlayed: (value.viewCount ?? 0) > 0 && (value.viewOffset ?? 0) == 0,
                          resumePositionTicks: Int64(value.viewOffset ?? 0) * 10_000,
                          seriesName: value.grandparentTitle, seriesID: value.grandparentRatingKey,
-                         seasonNumber: value.parentIndex, episodeNumber: value.index)
+                         seasonNumber: value.parentIndex, episodeNumber: value.index,
+                         tmdbID: externalID("tmdb").flatMap(Int.init), tvdbID: externalID("tvdb").flatMap(Int.init),
+                         imdbID: externalID("imdb"))
     }
     func artworkData(session: MediaServerSession, at url: URL) async throws -> Data {
         guard url.host == session.serverURL.host else { throw PlexError.noSecureConnection }
@@ -111,10 +124,31 @@ struct PlexMediaServerAdapter: MediaServerAdapter {
     func playbackSource(session: MediaServerSession, itemID: String) async throws -> PlaybackSource {
         try await PlexPlaybackService(api: api).source(session: session, itemID: itemID, policy: .direct)
     }
-    func discoveryPage(session: MediaServerSession, kind: DiscoveryKind, startIndex: Int) async throws -> MediaServerPage { throw MediaServerError.unsupportedOperation }
+    func discoveryPage(session: MediaServerSession, kind: DiscoveryKind, startIndex: Int) async throws -> MediaServerPage {
+        guard kind == .continueWatching else { throw MediaServerError.unsupportedOperation }
+        return try await onDeck(session: session, startIndex: startIndex, limit: 50) {
+            $0.resumePositionTicks > 0 && !$0.isPlayed
+        }
+    }
     func search(session: MediaServerSession, query: String, startIndex: Int) async throws -> MediaServerPage { throw MediaServerError.unsupportedOperation }
     func genres(session: MediaServerSession) async throws -> [String] { [] }
-    func nextUpPage(session: MediaServerSession, seriesID: String?, limit: Int) async throws -> MediaServerPage { throw MediaServerError.unsupportedOperation }
+    func nextUpPage(session: MediaServerSession, seriesID: String?, limit: Int) async throws -> MediaServerPage {
+        try await onDeck(session: session, startIndex: 0, limit: limit) {
+            $0.kind == .episode && !$0.isPlayed && $0.resumePositionTicks == 0 &&
+                (seriesID == nil || $0.seriesID == seriesID)
+        }
+    }
+
+    /// Personal On Deck data, not Plex's configurable hubs/layout.
+    private func onDeck(session: MediaServerSession, startIndex: Int, limit: Int,
+                        include: (MediaItem) -> Bool) async throws -> MediaServerPage {
+        let body = try await api.container("library/onDeck", server: session.serverURL, token: session.credential,
+            query: [.init(name: "X-Plex-Container-Start", value: String(startIndex)),
+                    .init(name: "X-Plex-Container-Size", value: String(max(1, limit))),
+                    .init(name: "includeGuids", value: "1")])
+        let items = (body.Metadata ?? []).compactMap { map($0, session: session) }.filter(include)
+        return .init(items: Array(items.prefix(limit)), totalCount: items.count)
+    }
     func seasons(session: MediaServerSession, seriesID: String) async throws -> [MediaItem] { throw MediaServerError.unsupportedOperation }
     func episodes(session: MediaServerSession, seriesID: String, seasonID: String) async throws -> [MediaItem] { throw MediaServerError.unsupportedOperation }
     func providerIDPage(session: MediaServerSession, kind: MediaKind, startIndex: Int, limit: Int) async throws -> MediaServerProviderIDPage { throw MediaServerError.unsupportedOperation }

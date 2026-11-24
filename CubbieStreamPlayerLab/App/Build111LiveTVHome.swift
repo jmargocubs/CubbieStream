@@ -847,7 +847,7 @@ private struct Build111LiveTVCardBackdrop: View {
     }
 }
 
-private struct Build111LiveTVContinueCard: View {
+struct Build111LiveTVContinueCard: View {
     let card: Build111LiveTVHomeCard
     let epg: Build111LiveTVHomeEPG
     let play: () -> Void

@@ -143,7 +143,7 @@ struct UnifiedMediaCatalogView: View {
 /// Resolve artwork from the exact source only for visible cards. The index deliberately keeps
 /// credential-bearing artwork URLs off disk, so a synchronous index-to-card conversion cannot
 /// supply images. Lazy grid tasks bound the number of provider detail requests in flight.
-private struct UnifiedPosterCard: View {
+struct UnifiedPosterCard: View {
     let item: UnifiedLibraryItem
     let runtime: UnifiedLibraryRuntime
     @State private var displayItem: (key: String, item: MediaItem)?

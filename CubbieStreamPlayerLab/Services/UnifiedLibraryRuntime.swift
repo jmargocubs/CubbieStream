@@ -18,6 +18,34 @@ struct UnifiedCollectionContents: Hashable {
     let records: [UnifiedLibraryItem]
 }
 
+/// Native v2 IDs never enter the MediaBrowser adapter namespace.
+private struct UnifiedNativeSiloSource: UnifiedLibraryProviderSource {
+    let providerID = UnifiedProviderID("silo-native:v2")
+    let session: SiloNativeSession
+
+    func page(kind: UnifiedMediaKind, offset: Int, limit: Int) async throws -> UnifiedLibraryPage {
+        guard kind == .movie || kind == .series, let url = URL(string: session.serverURL) else {
+            return UnifiedLibraryPage(items: [], totalCount: 0, nextOffset: nil)
+        }
+        let client = try SiloNativeCollectionsClient(serverURL: url)
+        let identity = try SiloNativeIdentity(accountID: session.accountID, profileID: session.profileID,
+                                              profileToken: session.profileToken)
+        let rows = try await client.catalog(type: kind == .movie ? "movie" : "series",
+                                            bearer: session.accessToken, identity: identity)
+        let sorted = rows.sorted { ($0.title.localizedStandardCompare($1.title) == .orderedAscending) }
+        let end = min(sorted.count, offset + limit)
+        let items: [UnifiedLibraryItem] = offset < end ? sorted[offset..<end].map { row in
+            UnifiedLibraryItem(id: row.contentID, title: row.title, year: nil, kind: kind,
+                externalIDs: UnifiedExternalIDs(tmdb: nil, tvdb: nil, imdb: nil), episode: nil,
+                availability: [UnifiedAvailability(providerID: providerID, providerItemID: row.contentID,
+                    isPlayable: false, progress: nil, quality: nil, compatibility: nil, dataCost: nil)],
+                overview: row.overview)
+        } : []
+        return UnifiedLibraryPage(items: items, totalCount: sorted.count,
+                                  nextOffset: end < sorted.count ? end : nil)
+    }
+}
+
 /// Adapts one saved media-server session to the disk index without exposing its credential.
 @MainActor
 private final class UnifiedMediaServerSource: UnifiedLibraryProviderSource {
@@ -84,6 +112,7 @@ final class UnifiedLibraryRuntime {
     @ObservationIgnored private let connectionStore: ConnectionStore?
     @ObservationIgnored private let index: UnifiedLibraryIndex
     private var serverSessions: [UnifiedProviderID: (any MediaServerAdapter, MediaServerSession)] = [:]
+    private var nativeSilo: SiloNativeSession?
     @ObservationIgnored private var iptvService: IPTVService?
     private var needsPrepareAgain = false
 
@@ -110,6 +139,24 @@ final class UnifiedLibraryRuntime {
         catalogGeneration &+= 1
     }
 
+    func registerNativeSilo(_ session: SiloNativeSession) async {
+        nativeSilo = session
+        let source = UnifiedNativeSiloSource(session: session)
+        await index.register(source)
+        providers.removeAll { $0.id == source.providerID }
+        providers.append(UnifiedProviderOption(id: source.providerID, name: "Silo · \(session.profileName)"))
+        await refreshIfNeeded(providerID: source.providerID)
+        catalogGeneration &+= 1
+    }
+
+    func unregisterNativeSilo() async {
+        nativeSilo = nil
+        let id = UnifiedProviderID("silo-native:v2")
+        await index.unregister(providerID: id)
+        providers.removeAll { $0.id == id }
+        catalogGeneration &+= 1
+    }
+
     func prepare(iptv: IPTVService) async {
         iptvService = iptv
         guard !isPreparing else { needsPrepareAgain = true; return }
@@ -125,6 +172,11 @@ final class UnifiedLibraryRuntime {
             let id = UnifiedProviderMapping.mediaServerID(connectionID: connection.id)
             current.insert(id)
             restored[id] = (adapter, session)
+        }
+        if let nativeSilo {
+            let source = UnifiedNativeSiloSource(session: nativeSilo)
+            current.insert(source.providerID)
+            await index.register(source)
         }
         // Publish atomically; an unrelated provider refresh must not temporarily
         // make the current account's artwork keys disappear between actor hops.
@@ -152,7 +204,7 @@ final class UnifiedLibraryRuntime {
         providers = (connectionStore?.connections.compactMap { connection -> UnifiedProviderOption? in
             let id = UnifiedProviderMapping.mediaServerID(connectionID: connection.id)
             return current.contains(id) ? UnifiedProviderOption(id: id, name: connection.displayName) : nil
-        } ?? []) + iptv.providers.filter { $0.kind == .xtream }.map {
+        } ?? []) + (nativeSilo.map { [UnifiedProviderOption(id: UnifiedProviderID("silo-native:v2"), name: "Silo · \($0.profileName)")] } ?? []) + iptv.providers.filter { $0.kind == .xtream }.map {
             UnifiedProviderOption(id: UnifiedProviderMapping.iptvID(providerID: $0.id), name: $0.name)
         }
         // Publish restored providers and their existing disk snapshots before a potentially

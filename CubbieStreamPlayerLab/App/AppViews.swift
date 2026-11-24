@@ -154,6 +154,7 @@ struct CubbieStreamRootView: View {
         .task(id: unifiedSourcesKey) {
             await model.libraryService.restoreSavedSessionIfNeeded()
             await model.unifiedLibrary.prepare(iptv: iptv)
+            try? await model.restoreNativeSilo()
             startupFinished = true
             if !model.hasConnections && !sourcePrompted {
                 sourcePrompted = true
@@ -790,6 +791,15 @@ struct SettingsView: View {
                 LibraryHeading(title: "Settings", count: nil)
                 ProfileSettingsSection()
                 MediaSourcesSettingsSection(model: model)
+                NavigationLink("Connect native Silo") { NativeSiloConnectView(model: model) }
+                    .buttonStyle(.bordered)
+                if let native = model.nativeSilo.session {
+                    Label("Native Silo · \(native.profileName)", systemImage: "checkmark.circle.fill")
+                    Button("Disconnect native Silo", role: .destructive) {
+                        model.nativeSilo.disconnect()
+                        Task { await model.unifiedLibrary.unregisterNativeSilo() }
+                    }
+                }
                 unifiedPlaybackSourcesSection
                 appearanceSection
                 if model.libraryService.isAuthenticated {

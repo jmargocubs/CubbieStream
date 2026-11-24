@@ -2,9 +2,21 @@ import Foundation
 
 // Independently implemented against the native v2 wire contract observed in Kyro Build 111.
 // Native content IDs are deliberately never presented as MediaBrowser playback IDs.
-enum SiloNativeCollectionsError: Error, Equatable {
+enum SiloNativeCollectionsError: LocalizedError, Equatable {
     case invalidEndpoint, unauthorized, httpStatus(Int), invalidResponse, incompletePage
     case profileRequired, incorrectPIN
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidEndpoint: "Enter a valid Silo server URL."
+        case .unauthorized: "Authentication was rejected or the session expired."
+        case .httpStatus(let code): "Silo returned HTTP \(code)."
+        case .invalidResponse: "Silo returned an unexpected response."
+        case .incompletePage: "The catalog response was incomplete."
+        case .profileRequired: "Select a profile and enter its PIN if required."
+        case .incorrectPIN: "The profile PIN was incorrect."
+        }
+    }
 }
 
 struct SiloNativeIdentity: Equatable, Sendable {
@@ -121,6 +133,26 @@ struct SiloNativeCollectionsClient: Sendable {
             return (list.items, list.page)
         }
         return rows.map { Library(id: $0.id, name: $0.name, type: $0.type) }
+    }
+
+    func catalog(type: String, bearer: String, identity: SiloNativeIdentity) async throws -> [SiloNativeMember] {
+        var cursor: String?
+        var seen = Set<String>()
+        var result: [SiloNativeMember] = []
+        for _ in 0..<100 {
+            var query = ["type": type, "limit": "100"]
+            if let cursor { query["cursor"] = cursor }
+            let data = try await request("/api/v2/catalog", query: query, bearer: bearer, identity: identity)
+            let page = try decode(MemberPage.self, data)
+            result += page.items.map { SiloNativeMember(contentID: $0.contentId, title: $0.title,
+                type: $0.type, poster: artworkURL($0.posterUrl), overview: $0.overview) }
+            if !page.page.hasMore { return result }
+            guard let next = page.page.nextCursor, !next.isEmpty, seen.insert(next).inserted else {
+                throw SiloNativeCollectionsError.incompletePage
+            }
+            cursor = next
+        }
+        throw SiloNativeCollectionsError.incompletePage
     }
 
     func collections(libraryID: String, bearer: String, identity: SiloNativeIdentity) async throws -> [SiloNativeCollection] {

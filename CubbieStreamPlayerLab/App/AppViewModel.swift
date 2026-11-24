@@ -19,6 +19,7 @@ final class AppViewModel {
     @ObservationIgnored var onAuthenticated: ((SavedConnection, MediaServerUser) -> Void)?
     @ObservationIgnored let connectionStore: ConnectionStore?
     let unifiedLibrary: UnifiedLibraryRuntime
+    let nativeSilo = SiloNativeConnection()
 
     init(connectionStore suppliedStore: ConnectionStore? = nil) {
         let store = suppliedStore ?? (try? ConnectionStore())
@@ -41,6 +42,12 @@ final class AppViewModel {
     var hasConnections: Bool { !connections.isEmpty }
 
     func connect() { Task { await libraryService.refreshLibraries() } }
+
+    func restoreNativeSilo() async throws {
+        if let session = try await nativeSilo.validSession() {
+            await unifiedLibrary.registerNativeSilo(session)
+        }
+    }
 
     func refreshConnections() {
         connections = (connectionStore?.connections ?? []).sorted { $0.lastUsedAt > $1.lastUsedAt }

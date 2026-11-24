@@ -8,10 +8,12 @@ import SwiftUI
 struct MoviesTabView: View {
     let runtime: UnifiedLibraryRuntime
     let onAddSource: () -> Void
+    @Binding var mode: MoviesMode
+    let onDockVisibility: (Bool) -> Void
+    let onScrollRange: (TabDockScrollRange) -> Void
     @State private var query = MoviesBrowseQuery()
     @State private var search = ""
     @State private var showsSearch = false
-    @State private var mode = MoviesMode.initial
     @State private var movieCount: Int?
     @State private var discovery: MoviesDiscovery?
     @State private var discoveryError = false
@@ -25,6 +27,13 @@ struct MoviesTabView: View {
     @FocusState private var searchFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(PlaybackCoordinator.self) private var playback
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private var usesNativeDock: Bool { TabDockAvailability.isSupported(sizeClass) }
+
+    private var dockScrollRange: ((TabDockScrollRange) -> Void)? {
+        usesNativeDock ? onScrollRange : nil
+    }
 
     private var collectionProviders: [UnifiedProviderID] {
         runtime.providers.map(\.id).filter { runtime.movieCollectionProviders.contains($0) }
@@ -38,19 +47,24 @@ struct MoviesTabView: View {
                 recommended
             case .collections:
                 ScrollView {
-                    header
-                    if collectionProviders.isEmpty {
-                        SiloEmptyStateView(icon: "square.stack", title: "No collections available",
-                                           subtitle: "Collections appear here when a connected source provides them.")
-                            .frame(minHeight: 280)
-                    } else {
-                        collectionGrid.padding(.horizontal, SiloMetrics.padding)
+                    VStack {
+                        header
+                        if collectionProviders.isEmpty {
+                            SiloEmptyStateView(icon: "square.stack", title: "No collections available",
+                                               subtitle: "Collections appear here when a connected source provides them.")
+                                .frame(minHeight: 280)
+                        } else {
+                            collectionGrid.padding(.horizontal, SiloMetrics.padding)
+                        }
                     }
+                    .tabDockScrollContent(enabled: usesNativeDock)
                 }
+                .reportsTabDockScrollRange(dockScrollRange)
                 .refreshable { retry &+= 1; await refreshCatalog() }
                 .task(id: collectionsKey) { await loadCollections(key: collectionsKey) }
             case .browse:
-                MoviesGridPage(runtime: runtime, query: query, onRefresh: refreshCatalog, onAddSource: onAddSource) { genres in
+                MoviesGridPage(runtime: runtime, query: query, onRefresh: refreshCatalog,
+                               onAddSource: onAddSource, onDockScrollRange: dockScrollRange) { genres in
                     header
                     filters(genres: genres)
                 }
@@ -59,8 +73,18 @@ struct MoviesTabView: View {
         .background(SiloColor.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .scrollIndicators(.hidden)
-        .safeAreaInset(edge: .bottom, spacing: 0) { modeSelector }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !usesNativeDock {
+                MoviesModeSelector(mode: $mode)
+                    .padding(.horizontal, SiloMetrics.padding)
+            }
+        }
         .kyroBottomClearance(base: 4)
+        .onAppear { onDockVisibility(true) }
+        .onDisappear { onDockVisibility(false) }
+        .onChange(of: mode) { _, option in
+            if option != .browse { closeSearch() }
+        }
         .navigationDestination(for: MovieDetailRoute.self) { route in
             MovieCinematicDetailView(movie: route.movie, runtime: runtime, autoplayResume: route.autoplayResume)
         }
@@ -115,7 +139,9 @@ struct MoviesTabView: View {
                         }.frame(minHeight: 280)
                     }
                 }
+                .tabDockScrollContent(enabled: usesNativeDock)
             }
+            .reportsTabDockScrollRange(dockScrollRange)
         }
         .task(id: "\(runtime.catalogGeneration)|\(retry)") { await loadDiscovery() }
         .task(id: runtime.catalogGeneration) { await loadTrending() }
@@ -181,44 +207,9 @@ struct MoviesTabView: View {
         }
     }
 
-    /// Movie-local chrome stays above the system tab bar and mini-player clearance.
-    private var modeSelector: some View {
-        ViewThatFits(in: .horizontal) {
-            modeChips
-            ScrollView(.horizontal, showsIndicators: false) { modeChips }
-        }
-        .padding(.horizontal, 5)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(SiloColor.outline, lineWidth: 1))
-        .padding(.horizontal, SiloMetrics.padding)
-    }
-
-    private var modeChips: some View {
-        HStack(spacing: 0) {
-            Image(systemName: "film").font(.siloSubheadline)
-                .foregroundStyle(SiloColor.onSurface)
-                .padding(.horizontal, 11)
-                .accessibilityHidden(true)
-            ForEach(MoviesMode.allCases) { option in
-                let selected = mode == option
-                Button { select(option) } label: {
-                    Text(option.rawValue)
-                        .font(.siloCaption).fontWeight(.semibold)
-                        .foregroundStyle(selected ? SiloColor.background : SiloColor.onSurface)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(Capsule().fill(selected ? SiloColor.onSurface : Color.clear))
-                        .frame(minHeight: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }.fixedSize(horizontal: true, vertical: false)
-    }
-
     private func select(_ option: MoviesMode) {
         guard mode != option else { return }
-        if option != .browse { closeSearch() }
-        withAnimation(.easeInOut(duration: SiloMetrics.normalDuration)) { mode = option }
+        mode = option
     }
 
     private func closeSearch() {
@@ -345,6 +336,49 @@ struct MoviesTabView: View {
     private func refreshCatalog() async { await runtime.refreshMovies() }
 }
 
+struct MoviesModeSelector: View {
+    @Binding var mode: MoviesMode
+    var usesAccessoryGlass = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            chips
+            ScrollView(.horizontal, showsIndicators: false) { chips }
+        }
+        .padding(.horizontal, 5)
+        .background {
+            if !usesAccessoryGlass {
+                Capsule()
+                    .fill(.ultraThinMaterial)
+                    .overlay(Capsule().strokeBorder(SiloColor.outline, lineWidth: 1))
+            }
+        }
+        .frame(maxWidth: usesAccessoryGlass ? .infinity : nil)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Movies browsing mode")
+    }
+
+    private var chips: some View {
+        HStack(spacing: 0) {
+            ForEach(MoviesMode.allCases) { option in
+                let selected = mode == option
+                Button { mode = option } label: {
+                    Text(option.rawValue)
+                        .font(.siloCaption).fontWeight(.semibold)
+                        .foregroundStyle(selected ? SiloColor.background : SiloColor.onSurface)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Capsule().fill(selected ? SiloColor.onSurface : Color.clear))
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                        .animation(reduceMotion ? nil : .easeInOut(duration: SiloMetrics.normalDuration), value: selected)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }.fixedSize(horizontal: true, vertical: false)
+    }
+}
+
 struct MovieDetailRoute: Hashable {
     let movie: UnifiedLibraryItem
     var autoplayResume = false
@@ -451,6 +485,7 @@ private struct MoviesGridPage<Header: View>: View {
     let query: MoviesBrowseQuery
     let onRefresh: () async -> Void
     var onAddSource: (() -> Void)? = nil
+    var onDockScrollRange: ((TabDockScrollRange) -> Void)? = nil
     @ViewBuilder let header: ([String]) -> Header
     @State private var records: [UnifiedLibraryItem] = []
     @State private var genres: [String] = []
@@ -494,7 +529,9 @@ private struct MoviesGridPage<Header: View>: View {
                 }
             }
             .padding(.bottom, SiloMetrics.padding)
+            .tabDockScrollContent(enabled: onDockScrollRange != nil)
         }
+        .reportsTabDockScrollRange(onDockScrollRange)
         .scrollPosition(id: $scrollID, anchor: .top)
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await refresh() }

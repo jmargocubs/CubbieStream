@@ -20,8 +20,11 @@ server sections; it does not calculate personalized, trending or IMDb rankings l
 
 - Recommended is the initial mode. Movies passes one unified catalog to Recommended, Browse
   and Collections regardless of whether a Silo server is connected. The references show a
-  persistent bottom capsule and partial third poster; the Movies-only capsule reserves its own
-  safe-area inset above the existing tab bar, without copying Silo's global destinations.
+  persistent bottom capsule and partial third poster. The Movies-only capsule has three modes
+  and no media-type switcher. On iOS 26.1+ in compact layouts, it uses the existing native tab
+  bar's accessory slot; the system draws the glass and moves the controls inline while the
+  tab bar is minimized. Earlier OS versions and regular-width layouts keep the capsule in a
+  safe-area inset above the existing tab bar.
 - Continue Watching uses exact provider resume IDs, with a bounded live page per compatible
   server and indexed fallback for unavailable sources. Recently Added requires a date added;
   Top Rated Movies uses actual provider ratings; Critically Acclaimed requires a reported critic
@@ -42,3 +45,17 @@ server sections; it does not calculate personalized, trending or IMDb rankings l
   range, audio and resume position when available. Main Play/Resume uses the existing automatic
   source policy (Smart Auto by default); a manual choice never falls back to another source.
   No streams are opened just to populate the Sources list.
+
+## Movies navigation refinement
+
+Reference: Silo upstream at `d9bbdc77c102f2bf5ec7daba86a1ca9b1693a129`,
+`ContentView.swift` (main tab layout), `iOS/PageDock.swift` (native accessory),
+and `iOS/LibraryDock.swift` (vertical scroll ownership), together with the
+supplied recording. Kyro X uses the same system APIs with its own compact
+scroll registration and three-mode selector; no new Silo source was copied.
+
+On iPhone, verify that vertical scrolling minimizes the active Movies tab,
+that its icon and returning to the top both expand it, and that horizontal
+shelves do not move the tab bar. Check all three modes in both placements,
+including the last row, short/empty content, navigation to details and back,
+leaving Movies for Home, and Reduce Motion.

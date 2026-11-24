@@ -22,6 +22,9 @@ struct CubbieStreamRootView: View {
     @State private var startupFinished = false
     @State private var homePath: [HomeSelection] = []
     @State private var discoverPath: [HomeSelection] = []
+    @State private var moviesMode = MoviesMode.initial
+    @State private var moviesRootVisible = false
+    @State private var moviesCanMinimize = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -63,6 +66,12 @@ struct CubbieStreamRootView: View {
                 }
                     .tabItem { Label(tab.rawValue, systemImage: tab.icon) }.tag(tab)
             }
+        }
+        .collapsibleTabDock(
+            isPresented: model.selectedTab == .movies && moviesRootVisible,
+            canMinimize: moviesCanMinimize
+        ) {
+            MoviesModeSelector(mode: $moviesMode, usesAccessoryGlass: true)
         }
         .toolbarBackground(AppPalette.background, for: .tabBar)
         .overlay {
@@ -159,7 +168,10 @@ struct CubbieStreamRootView: View {
         switch tab {
         case .home: HomeView(model: model, path: $homePath)
         case .movies: MoviesTabView(runtime: model.unifiedLibrary,
-                                    onAddSource: { model.isPresentingSourcePicker = true })
+                                    onAddSource: { model.isPresentingSourcePicker = true },
+                                    mode: $moviesMode,
+                                    onDockVisibility: { moviesRootVisible = $0 },
+                                    onScrollRange: { moviesCanMinimize = $0.permitsMinimizing(previous: moviesCanMinimize) })
         case .shows: UnifiedMediaCatalogView(title: "TV Shows", kind: .series, runtime: model.unifiedLibrary,
                                               artworkService: model.libraryService)
         case .live: LiveTVView(service: iptv)

@@ -26,6 +26,9 @@ final class SiloNativeConnection {
     }
 
     func signIn(url: URL, username: String, password: String) async throws -> (SiloNativeCollectionsClient.Login, [SiloNativeCollectionsClient.Profile]) {
+        guard await SiloNativeAPIProbe.detect(serverURL: url) != nil else {
+            throw SiloNativeCollectionsError.incompatibleServer
+        }
         let client = try SiloNativeCollectionsClient(serverURL: url)
         let login = try await client.login(username: username, password: password)
         return (login, try await client.profiles(bearer: login.accessToken))
@@ -49,6 +52,20 @@ final class SiloNativeConnection {
     func validSession() async throws -> SiloNativeSession? {
         guard let current = session, let url = URL(string: current.serverURL) else { return nil }
         if current.expiresAt > Date().addingTimeInterval(60) { return current }
+        let login = try await SiloNativeCollectionsClient(serverURL: url).refresh(refreshToken: current.refreshToken)
+        guard login.accountID == current.accountID else { throw SiloNativeCollectionsError.unauthorized }
+        let renewed = SiloNativeSession(serverURL: current.serverURL, accountID: current.accountID,
+            profileID: current.profileID, profileName: current.profileName, profileToken: current.profileToken,
+            accessToken: login.accessToken, refreshToken: login.refreshToken,
+            expiresAt: Date().addingTimeInterval(TimeInterval(login.expiresIn)))
+        let data = try JSONEncoder().encode(renewed)
+        try storage.save(String(decoding: data, as: UTF8.self), account: Self.account)
+        session = renewed
+        return renewed
+    }
+
+    func refreshAfterRejection() async throws -> SiloNativeSession? {
+        guard let current = session, let url = URL(string: current.serverURL) else { return nil }
         let login = try await SiloNativeCollectionsClient(serverURL: url).refresh(refreshToken: current.refreshToken)
         guard login.accountID == current.accountID else { throw SiloNativeCollectionsError.unauthorized }
         let renewed = SiloNativeSession(serverURL: current.serverURL, accountID: current.accountID,

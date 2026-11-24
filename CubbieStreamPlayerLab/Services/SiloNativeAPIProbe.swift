@@ -1,16 +1,13 @@
 import Foundation
 
-/// A deliberately small native-Silo discriminator. Kyro X's Silo adapter currently implements
-/// the Jellyfin-compatible media protocol, not Silo's separate `/api/v2` contract. This probe
-/// recognizes the native listener so connection setup can direct the user to the compatible
-/// listener instead of presenting a native-API 404 as bad credentials.
+/// A deliberately small native-Silo discriminator used before native sign-in.
 enum SiloNativeAPIProbe {
     struct Server: Equatable {
         let version: String?
     }
 
     static let compatibilityMessage =
-        "This is Silo's native API address. Kyro X currently connects through Silo's Jellyfin-compatible listener; use that listener's URL (port 8096 by default)."
+        "This is Silo's native API address. Use Settings → Connect native Silo for this address; the Silo source card remains the compatibility connection."
 
     static func detect(serverURL: URL, session: URLSession = .shared) async -> Server? {
         guard let endpoint = endpointURL(serverURL) else { return nil }

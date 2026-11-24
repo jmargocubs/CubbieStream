@@ -54,6 +54,40 @@ struct SiloNativeCollectionsClientTests {
                                                       bearer: "bearer", identity: identity)
         precondition(nativeSeasons.map(\.number) == [1] && nativeEpisodes.map(\.id) == ["ep-1"])
         precondition(nativeEpisodes.first?.still?.path == "/still/1")
+        FixtureProtocol.handler = { request in
+            let path = request.url!.path
+            if path.hasSuffix("/items/movie-1") {
+                return (200, #"{"versions":[{"file_id":"42","resolution":"1080p","container":"mkv","codec_video":"h264","codec_audio":"aac"}],"poster_url":"/poster/1"}"#)
+            }
+            if path.hasSuffix("/playback/capabilities") {
+                return (200, #"{"installation_id":"install-1","allowed":true,"protocol_versions":[3],"features":["playback_plan_v3"]}"#)
+            }
+            if path.hasSuffix("/playback/start") {
+                precondition(request.httpMethod == "POST")
+                var bodyData = request.httpBody ?? Data()
+                if bodyData.isEmpty, let stream = request.httpBodyStream {
+                    stream.open()
+                    defer { stream.close() }
+                    var buffer = [UInt8](repeating: 0, count: 4096)
+                    while stream.hasBytesAvailable {
+                        let count = stream.read(&buffer, maxLength: buffer.count)
+                        if count <= 0 { break }
+                        bodyData.append(contentsOf: buffer.prefix(count))
+                    }
+                }
+                let body = try JSONSerialization.jsonObject(with: bodyData) as! [String: Any]
+                precondition(body["file_id"] as? String == "42")
+                precondition(body["profile_id"] as? String == "child")
+                precondition(body["installation_id"] as? String == "install-1")
+                return (201, #"{"outcome":"playable","session_id":"session-1","playback_plan":{"delivery":"original_http","stream":{"url":"/api/v2/stream/session-1","container":"mkv","headers":{"Authorization":"Bearer stream"}}}}"#)
+            }
+            preconditionFailure("Unexpected native playback path: \(path)")
+        }
+        let detail = try await client.detail(itemID: "movie-1", bearer: "bearer", identity: identity)
+        precondition(detail.versions.first?.fileID == "42" && detail.poster?.path == "/poster/1")
+        let plan = try await client.startPlayback(fileID: "42", profileID: "child", bearer: "bearer",
+                                                   identity: identity, startSeconds: nil)
+        precondition(plan.sessionID == "session-1" && plan.url.path == "/api/v2/stream/session-1")
         var paths: [String] = []
         FixtureProtocol.handler = { request in
             let url = request.url!

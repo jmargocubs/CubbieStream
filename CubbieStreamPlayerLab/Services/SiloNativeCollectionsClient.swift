@@ -5,6 +5,7 @@ import Foundation
 enum SiloNativeCollectionsError: LocalizedError, Equatable {
     case invalidEndpoint, unauthorized, httpStatus(Int), invalidResponse, incompletePage
     case profileRequired, incorrectPIN
+    case incompatibleServer
 
     var errorDescription: String? {
         switch self {
@@ -15,6 +16,7 @@ enum SiloNativeCollectionsError: LocalizedError, Equatable {
         case .incompletePage: "The catalog response was incomplete."
         case .profileRequired: "Select a profile and enter its PIN if required."
         case .incorrectPIN: "The profile PIN was incorrect."
+        case .incompatibleServer: "This address did not advertise a compatible Silo native API v2."
         }
     }
 }
@@ -68,6 +70,134 @@ struct SiloNativeCollectionsClient: Sendable {
         let episodeNumber: Int
         let overview: String?
         let still: URL?
+    }
+    struct NativeVersion: Sendable {
+        let fileID: String
+        let resolution: String
+        let container: String
+        let videoCodec: String
+        let audioCodec: String
+    }
+    struct NativeDetail: Sendable {
+        let versions: [NativeVersion]
+        let lastFileID: String?
+        let resumeSeconds: Double?
+        let poster: URL?
+        let backdrop: URL?
+        let thumb: URL?
+    }
+
+    func detail(itemID: String, bearer: String, identity: SiloNativeIdentity) async throws -> NativeDetail {
+        let data = try await request("/api/v2/catalog/items/\(try segment(itemID))",
+                                     bearer: bearer, identity: identity)
+        let item = try decode(ItemDetailRow.self, data)
+        let versions: [VersionRow]
+        if let embedded = item.versions { versions = embedded }
+        else {
+            let data = try await request("/api/v2/catalog/items/\(try segment(itemID))/versions",
+                                         bearer: bearer, identity: identity)
+            versions = try decode(VersionList.self, data).items
+        }
+        return NativeDetail(versions: versions.map {
+            NativeVersion(fileID: $0.fileId, resolution: $0.resolution ?? "—",
+                          container: $0.container ?? "—", videoCodec: $0.codecVideo ?? "—",
+                          audioCodec: $0.codecAudio ?? "—")
+        }, lastFileID: item.userData?.lastFileId, resumeSeconds: item.userData?.positionSeconds,
+            poster: artworkURL(item.posterUrl), backdrop: artworkURL(item.backdropUrl), thumb: artworkURL(item.thumbUrl))
+    }
+
+    struct PlaybackPlan: Sendable {
+        let sessionID: String
+        let installationID: String
+        let url: URL
+        let headers: [String: String]
+        let container: String
+        let delivery: String
+    }
+
+    func startPlayback(fileID: String, profileID: String, bearer: String,
+                       identity: SiloNativeIdentity, startSeconds: Double?) async throws -> PlaybackPlan {
+        let capabilities = try decode(PlaybackCapabilities.self,
+            await request("/api/v2/playback/capabilities", bearer: bearer, identity: identity))
+        guard capabilities.allowed, capabilities.protocolVersions.contains(3),
+              capabilities.features.contains("playback_plan_v3") else {
+            throw SiloNativeCollectionsError.invalidResponse
+        }
+        let subtitles: [String: Any] = ["embedded_text": true, "sidecar_text": true,
+            "ass_styling": true, "embedded_bitmap": true, "sidecar_bitmap": false,
+            "font_attachments": true]
+        let video = ["h264", "hevc", "mpeg4", "vp9", "av1"]
+        let audio = ["aac", "ac3", "eac3", "mp3", "flac", "opus", "dts", "truehd"]
+        let containers = ["mp4", "mkv", "mov", "m4v", "webm", "ts", "hls"]
+        let delivery: [String: Any] = ["enabled": true, "supported_on_device": true,
+            "containers": containers, "video_codecs": video, "audio_decode_codecs": audio,
+            "audio_passthrough_codecs": [], "subtitles": subtitles, "features": [],
+            "auth_header_refresh": true, "validated_claims": [], "transformations": []]
+        let context: [String: Any] = ["protocol_version": 3, "form_factor": "phone",
+            "app_version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0",
+            "device": ["platform": "ios", "manufacturer": "Apple"], "output": [:] as [String: String],
+            "deliveries": ["original_http": delivery, "server_remux_progressive": delivery,
+                           "server_remux_hls": delivery, "server_transcode_hls": delivery]]
+        var body: [String: Any] = ["installation_id": capabilities.installationId,
+            "protocol_version": 3, "client_features": ["playback_plan_v3", "neutral_playback_v3_contract_v1"],
+            "file_id": fileID, "profile_id": profileID,
+            "playback_attempt_id": UUID().uuidString.lowercased(), "quality_preference": "auto",
+            "subtitle_fidelity_preference": "compatible", "metered": false,
+            "client_capabilities": ["video_evidence": "declared", "audio_evidence": "declared",
+                "codecs_video": video, "codecs_video_hardware": video, "codecs_audio": audio,
+                "containers": containers, "hdr": false],
+            "client_playback_context": context]
+        if let startSeconds, startSeconds > 0 { body["start_position"] = startSeconds }
+        let payload = try JSONSerialization.data(withJSONObject: body)
+        let response = try decode(PlaybackDecision.self,
+            await request("/api/v2/playback/start", method: "POST", body: payload,
+                          bearer: bearer, identity: identity))
+        guard response.outcome == "playable", let plan = response.playbackPlan,
+              let sessionID = response.sessionId ?? plan.sessionId,
+              let url = URL(string: plan.stream.url, relativeTo: serverURL)?.absoluteURL,
+              ["https", "http"].contains(url.scheme?.lowercased() ?? "") else {
+            throw SiloNativeCollectionsError.invalidResponse
+        }
+        return PlaybackPlan(sessionID: sessionID, installationID: capabilities.installationId,
+            url: url, headers: plan.stream.headers, container: plan.stream.container ?? "—",
+            delivery: plan.delivery)
+    }
+
+    func progress(sessionID: String, installationID: String, sequence: Int,
+                  seconds: Double, paused: Bool, bearer: String, identity: SiloNativeIdentity) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["installation_id": installationID,
+            "sequence": sequence, "position": max(0, seconds), "is_paused": paused])
+        _ = try await request("/api/v2/playback/\(try segment(sessionID))/progress", method: "POST",
+                              body: body, bearer: bearer, identity: identity)
+    }
+
+    func stop(sessionID: String, installationID: String, sequence: Int,
+              seconds: Double?, bearer: String, identity: SiloNativeIdentity) async throws {
+        var payload: [String: Any] = ["installation_id": installationID, "stop_id": UUID().uuidString.lowercased()]
+        if let seconds { payload["sequence"] = sequence; payload["position"] = max(0, seconds); payload["is_paused"] = true }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        _ = try await request("/api/v2/playback/\(try segment(sessionID))", method: "DELETE",
+                              body: body, bearer: bearer, identity: identity)
+    }
+
+    func artworkData(at url: URL, bearer: String, identity: SiloNativeIdentity) async throws -> Data {
+        guard ["https", "http"].contains(url.scheme?.lowercased() ?? "") else {
+            throw SiloNativeCollectionsError.invalidEndpoint
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+        let sameOrigin = url.scheme == serverURL.scheme && url.host == serverURL.host && url.port == serverURL.port
+        if sameOrigin {
+            request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+            request.setValue(identity.profileID, forHTTPHeaderField: "X-Profile-Id")
+            if let proof = identity.profileToken { request.setValue(proof, forHTTPHeaderField: "X-Profile-Token") }
+        }
+        let (data, response) = try await session.data(for: request,
+            delegate: sameOrigin ? SameOriginRedirects(origin: serverURL) : nil)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw SiloNativeCollectionsError.invalidResponse
+        }
+        return data
     }
 
     func seasons(seriesID: String, bearer: String, identity: SiloNativeIdentity) async throws -> [NativeSeason] {
@@ -304,7 +434,7 @@ struct SiloNativeCollectionsClient: Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.httpBody = body
-        request.timeoutInterval = 20
+        request.timeoutInterval = path == "/api/v2/playback/start" ? 45 : 20
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
@@ -375,6 +505,29 @@ struct SiloNativeCollectionsClient: Sendable {
     private struct EpisodeRow: Decodable {
         let contentId: String; let title: String; let seasonNumber: Int; let episodeNumber: Int
         let overview: String?; let stillUrl: String?
+    }
+    private struct VersionRow: Decodable {
+        let fileId: String; let resolution: String?; let container: String?
+        let codecVideo: String?; let codecAudio: String?
+    }
+    private struct VersionList: Decodable { let items: [VersionRow] }
+    private struct ItemDetailRow: Decodable {
+        let versions: [VersionRow]?
+        let userData: UserDataRow?
+        let posterUrl: String?; let backdropUrl: String?; let thumbUrl: String?
+    }
+    private struct UserDataRow: Decodable { let positionSeconds: Double?; let lastFileId: String? }
+    private struct PlaybackCapabilities: Decodable {
+        let installationId: String; let allowed: Bool; let protocolVersions: [Int]; let features: [String]
+    }
+    private struct PlaybackDecision: Decodable {
+        let outcome: String?; let sessionId: String?; let playbackPlan: PlaybackPlanRow?
+    }
+    private struct PlaybackPlanRow: Decodable {
+        let sessionId: String?; let delivery: String; let stream: PlaybackStreamRow
+    }
+    private struct PlaybackStreamRow: Decodable {
+        let url: String; let container: String?; let headers: [String: String]
     }
     private struct MemberRow: Decodable {
         let contentId: String; let title: String; let type: String; let posterUrl: String?; let overview: String?

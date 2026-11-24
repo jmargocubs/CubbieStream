@@ -625,7 +625,7 @@ final class UnifiedLibraryRuntime {
                                                   profileToken: native.profileToken)
             let libraries = try await client.libraries(bearer: native.accessToken, identity: identity)
             var collections: [MediaCollection] = []
-            for library in libraries where library.type == "movie" || library.type == "show" || library.type == "series" {
+            for library in libraries where ["movies", "movie", "series", "show", "mixed"].contains(library.type) {
                 let rows = try await client.collections(libraryID: library.id, bearer: native.accessToken, identity: identity)
                 collections += rows.map { row in
                     let key = NativeCollectionKey(id: row.id, libraryID: library.id,

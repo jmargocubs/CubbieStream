@@ -1,9 +1,10 @@
 import SwiftUI
 
-// Provenance (Kyro X Live TV guide, Build 3 Worker C)
+// Provenance (Kyro X Live TV guide, original Kyro iOS Build 111 restoration)
 // The two-axis EPG grid (pinned time header, pinned channel column, windowed lazily built rows,
 // leading-edge title pinning, program cell states) and the category picker / program detail layouts
-// are adapted by hand from the Kyro-original Live TV donor jmargocubs/Kyro @ ae62d49f
+// were adapted from the Kyro-original donor; GuideRow and GuideProgramCell are now direct ports
+// from jmargocubs/Kyro @ 840a9406807043bf81a235b17f054ce6850efd02 (Build 111)
 // (Guide/LiveTVGuideView.swift, Guide/LiveTVCategoryBrowser.swift). Colors come from KyroTheme through
 // IPTVPalette; no Silo-derived (AGPL) code, colors, marks or branding is used. The grid reads
 // IPTVService and reports taps; playback stays in PlaybackCoordinator.startLive.
@@ -70,6 +71,7 @@ struct IPTVGuideView: View {
     let playingChannelID: String?
     let isGuideLoading: Bool
     var initialRow = 0
+    var metrics = IPTVGuideMetrics.regular
     let onTune: (IPTVChannel) -> Void
     @Environment(\.timeZone) private var timeZone
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -81,7 +83,6 @@ struct IPTVGuideView: View {
     @State private var detail: IPTVGuideDetail?
     @State private var pendingTune: IPTVChannel?
 
-    private let metrics = IPTVGuideMetrics.regular
 
     var body: some View {
         // `guideRevision` changes on every guide import, so a re-import that yields identical programme ids
@@ -278,6 +279,7 @@ private struct IPTVGuideRow: View, Equatable {
     let span: IPTVGuideVisibleSpan
     let now: Date
     let isFavorite: Bool
+    /// The watch screen's guide marks the channel its player is showing.
     let isPlaying: Bool
     let isGuideLoading: Bool
     let metrics: IPTVGuideMetrics
@@ -306,12 +308,15 @@ private struct IPTVGuideRow: View, Equatable {
                 } else {
                     ForEach(cells.filter(span.renders)) { cell in
                         IPTVGuideProgramCell(cell: cell, now: now, pinsTitle: span.pinsTitle(of: cell),
-                                             metrics: metrics) { onSelect(cell.program) }
-                            .frame(width: cell.width, height: metrics.rowHeight)
-                            .offset(x: cell.x)
+                                               metrics: metrics) {
+                            onSelect(cell.program)
+                        }
+                        .frame(width: cell.width, height: metrics.rowHeight)
+                        .offset(x: cell.x)
                     }
                 }
-                Rectangle().fill(IPTVPalette.highlight)
+                Rectangle()
+                    .fill(Build111LiveTVAccent.primaryText)
                     .frame(width: 2, height: metrics.rowHeight)
                     .offset(x: timeline.x(for: now) - 1)
                     .allowsHitTesting(false)
@@ -324,23 +329,30 @@ private struct IPTVGuideRow: View, Equatable {
                 .pinnedToScrollLeading()
                 .zIndex(1)
         }
-        .background { if isPlaying { IPTVPalette.accent.opacity(0.12) } }
+        // The playing channel's whole row carries a faint accent wash, so it reads as current at a
+        // glance even when its channel cell is scrolled past the programme the eye is on.
+        .background { if isPlaying { Build111LiveTVAccent.primary.opacity(0.12) } }
         .overlay(alignment: .bottom) { Divider().opacity(0.5) }
     }
 
     private var channelCell: some View {
         Button(action: onTuneChannel) {
             HStack(spacing: 8) {
-                IPTVChannelArtwork(channel: channel)
-                    .frame(width: metrics.logoSize.width, height: metrics.logoSize.height)
+                Build111LiveTVLogoMark(channel: channel, size: metrics.logoSize)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(channel.name)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(isPlaying ? IPTVPalette.highlight : IPTVPalette.textPrimary)
+                        .foregroundStyle(isPlaying ? Build111LiveTVAccent.primaryText : IPTVPalette.textPrimary)
                         .lineLimit(2)
                     HStack(spacing: 4) {
-                        if isPlaying { Image(systemName: "speaker.wave.2.fill").foregroundStyle(IPTVPalette.highlight) }
-                        if isFavorite { Image(systemName: "star.fill").foregroundStyle(IPTVPalette.highlight) }
+                        if isPlaying {
+                            Image(systemName: "speaker.wave.2.fill")
+                                .foregroundStyle(Build111LiveTVAccent.primaryText)
+                        }
+                        if isFavorite {
+                            Image(systemName: "star.fill")
+                                .foregroundStyle(Build111LiveTVAccent.ember)
+                        }
                     }
                     .font(.caption2)
                     .accessibilityHidden(true)
@@ -350,15 +362,16 @@ private struct IPTVGuideRow: View, Equatable {
             .padding(.horizontal, 8)
             .frame(width: metrics.channelColumnWidth, height: metrics.rowHeight)
             .background {
-                // Opaque: programmes scroll under this cell.
+                // The cell is opaque (programmes scroll under it), so the playing tint sits on top.
                 ZStack {
-                    IPTVPalette.background
-                    IPTVPalette.surface.opacity(0.6)
-                    if isPlaying { IPTVPalette.accent.opacity(0.3) }
+                    Build111LiveTVSurface.row
+                    if isPlaying { Build111LiveTVAccent.primary.opacity(0.22) }
                 }
             }
             .overlay(alignment: .leading) {
-                if isPlaying { Rectangle().fill(IPTVPalette.highlight).frame(width: 3) }
+                if isPlaying {
+                    Rectangle().fill(Build111LiveTVAccent.primaryText).frame(width: 3)
+                }
             }
             .overlay(alignment: .trailing) { Divider() }
             .contentShape(Rectangle())
@@ -369,8 +382,7 @@ private struct IPTVGuideRow: View, Equatable {
                 Label(isPlaying ? "Playing Now" : "Watch", systemImage: isPlaying ? "speaker.wave.2.fill" : "play.fill")
             }
             Button(action: onToggleFavorite) {
-                Label(isFavorite ? "Remove from Favorites" : "Add to Favorites",
-                      systemImage: isFavorite ? "star.slash" : "star")
+                Label(isFavorite ? "Remove from Favorites" : "Add to Favorites", systemImage: isFavorite ? "star.slash" : "star")
             }
         }
         .accessibilityLabel(isPlaying ? "\(channel.name), playing now" : "Watch \(channel.name)")
@@ -382,7 +394,8 @@ private struct IPTVGuideRow: View, Equatable {
 private struct IPTVGuideProgramCell: View {
     let cell: IPTVGuideCell
     let now: Date
-    /// Only a programme that can straddle the viewport's leading edge needs its title to slide.
+    /// Only a programme that can straddle the viewport's leading edge needs its title to slide;
+    /// every other cell skips the per-frame scroll-geometry effect.
     let pinsTitle: Bool
     let metrics: IPTVGuideMetrics
     let action: () -> Void
@@ -392,14 +405,19 @@ private struct IPTVGuideProgramCell: View {
     var body: some View {
         Button(action: action) {
             ZStack(alignment: .bottomLeading) {
-                RoundedRectangle(cornerRadius: 8).fill(background)
-                if state == .current { progress }
-                if cell.width >= 28 { titleBlock }
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(background)
+                if state == .current {
+                    progress
+                }
+                if cell.width >= 28 {
+                    titleBlock
+                }
             }
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay {
                 if state == .current {
-                    RoundedRectangle(cornerRadius: 8).strokeBorder(IPTVPalette.highlight.opacity(0.7), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 8).strokeBorder(Build111LiveTVAccent.primaryText.opacity(0.7), lineWidth: 1)
                 }
             }
             .padding(2)
@@ -410,7 +428,8 @@ private struct IPTVGuideProgramCell: View {
         .accessibilityHint(state == .current ? "Plays this channel" : "Shows program details")
     }
 
-    @ViewBuilder private var titleBlock: some View {
+    @ViewBuilder
+    private var titleBlock: some View {
         if pinsTitle {
             titleText.pinnedToScrollLeading(inset: metrics.channelColumnWidth, maximum: cell.width - 96)
         } else {
@@ -435,16 +454,19 @@ private struct IPTVGuideProgramCell: View {
 
     private var background: Color {
         switch state {
-        case .past: IPTVPalette.surface.opacity(0.35)
-        case .current: IPTVPalette.accent.opacity(0.45)
-        case .upcoming: IPTVPalette.surface.opacity(0.8)
+        case .past: Build111LiveTVSurface.pastProgram
+        case .current: Build111LiveTVAccent.primary.opacity(0.34)
+        case .upcoming: Build111LiveTVSurface.upcomingProgram
         }
     }
 
     private var progress: some View {
         GeometryReader { proxy in
-            Capsule().fill(IPTVPalette.highlight)
-                .frame(width: proxy.size.width * CGFloat(IPTVGuideProgramText.progress(cell.program, at: now)), height: 3)
+            let total = cell.program.endDate.timeIntervalSince(cell.program.startDate)
+            let elapsed = now.timeIntervalSince(cell.program.startDate)
+            Capsule()
+                .fill(Build111LiveTVAccent.primaryText)
+                .frame(width: proxy.size.width * CGFloat(min(max(elapsed / max(total, 1), 0), 1)), height: 3)
                 .frame(maxHeight: .infinity, alignment: .bottom)
         }
         .padding(.horizontal, 6)

@@ -28,9 +28,6 @@ struct CubbieStreamRootView: View {
     @State private var showsMode = MoviesMode.initial
     @State private var showsRootVisible = false
     @State private var showsCanMinimize = false
-    @State private var liveMode = LiveTVMode.home
-    @State private var liveRootVisible = false
-    @State private var liveCanMinimize = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -75,14 +72,10 @@ struct CubbieStreamRootView: View {
         }
         .collapsibleTabDock(
             isPresented: (model.selectedTab == .movies && moviesRootVisible)
-                || (model.selectedTab == .shows && showsRootVisible)
-                || (model.selectedTab == .live && liveRootVisible),
-            canMinimize: model.selectedTab == .live ? liveCanMinimize
-                : (model.selectedTab == .shows ? showsCanMinimize : moviesCanMinimize)
+                || (model.selectedTab == .shows && showsRootVisible),
+            canMinimize: model.selectedTab == .shows ? showsCanMinimize : moviesCanMinimize
         ) {
-            if model.selectedTab == .live {
-                LiveTVClassicDock(selection: $liveMode, usesAccessoryGlass: true)
-            } else if model.selectedTab == .shows {
+            if model.selectedTab == .shows {
                 MoviesModeSelector(mode: $showsMode, usesAccessoryGlass: true, libraryTitle: AppTab.shows.rawValue)
             } else {
                 MoviesModeSelector(mode: $moviesMode, usesAccessoryGlass: true)
@@ -193,9 +186,7 @@ struct CubbieStreamRootView: View {
                                     onDockVisibility: { showsRootVisible = $0 },
                                     onScrollRange: { showsCanMinimize = $0.permitsMinimizing(previous: showsCanMinimize) },
                                     isTelevision: true)
-        case .live: LiveTVView(service: iptv, mode: $liveMode,
-                               onDockVisibility: { liveRootVisible = $0 },
-                               onScrollRange: { liveCanMinimize = $0.permitsMinimizing(previous: liveCanMinimize) })
+        case .live: LiveTVView(service: iptv)
         case .discover: DiscoverView(model: model, path: $discoverPath)
         case .settings: SettingsView(model: model, iptv: iptv)
         }

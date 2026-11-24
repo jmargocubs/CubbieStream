@@ -1,7 +1,8 @@
 import SwiftUI
 
 // Adapted from Kyro-original LiveTVGuideListSupport.swift (jmargocubs/Kyro
-// @ ae62d49f): one minute/revision-scoped, 96-row LRU and point-based
+// @ 840a9406807043bf81a235b17f054ce6850efd02, original iOS Build 111):
+// one minute/revision-scoped, 96-row LRU and point-based
 // positioning instead of resolving offscreen row IDs.
 private final class IPTVGuideListEntryCache {
     private var revision: Int?
@@ -37,15 +38,12 @@ private final class IPTVGuideListEntryCache {
         return result
     }
 }
-
 struct IPTVGuideListView: View {
     let service: IPTVService
     let model: IPTVGuideModel
     let tracker: IPTVGuideScrollTracker
     @Binding var position: ScrollPosition
     let playingChannelID: String?
-    let nativeDock: Bool
-    let onScrollRange: (TabDockScrollRange) -> Void
     let onTune: (IPTVChannel) -> Void
     @State private var entries = IPTVGuideListEntryCache()
     @State private var detail: IPTVGuideDetail?
@@ -64,9 +62,7 @@ struct IPTVGuideListView: View {
                             .onAppear { model.rowAppeared(channel) }
                     }
                 }
-                .tabDockScrollContent(enabled: nativeDock)
             }
-            .reportsTabDockScrollRange(nativeDock ? onScrollRange : nil)
             .scrollPosition($position)
             .scrollIndicators(.hidden)
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
@@ -93,99 +89,19 @@ struct IPTVGuideListView: View {
     }
 
     private func row(_ channel: IPTVChannel, entry: IPTVGuideListEntryCache.Entry, now: Date) -> some View {
-        let favorite = model.favoriteIDs.contains(channel.id)
-        let playing = playingChannelID == channel.id
-        return HStack(spacing: 10) {
-            Button { onTune(channel) } label: {
-                IPTVChannelArtwork(channel: channel).frame(width: 54, height: 44)
-                    .overlay(alignment: .bottomTrailing) {
-                        if playing {
-                            Image(systemName: "speaker.wave.2.fill").font(.caption2)
-                                .padding(3).background(IPTVPalette.surface, in: Circle())
-                        }
-                    }
-                    .frame(minHeight: 44)
+        Build111LiveTVEmbeddedGuideListRow(
+            channel: channel,
+            entry: Build111LiveTVEmbeddedGuideListEntry(
+                currentTitle: entry.current?.title,
+                progress: entry.current.map { IPTVGuideProgramText.progress($0, at: now) },
+                upcomingTitle: entry.next?.title, upcomingStart: entry.next?.startDate),
+            isPlaying: playingChannelID == channel.id, isGuideLoading: service.isLoading,
+            onTune: { onTune(channel) })
+            .equatable()
+            .frame(minHeight: LiveTVGuideRowAnchor.listHeight)
+            .contextMenu {
+                Button(model.favoriteIDs.contains(channel.id) ? "Remove from Favorites" : "Add to Favorites",
+                       systemImage: "star") { model.toggleFavorite(channel, service: service) }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Watch \(channel.name)")
-            VStack(alignment: .leading, spacing: 3) {
-                Button { onTune(channel) } label: {
-                    Text(channel.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        .foregroundStyle(playing ? IPTVPalette.highlight : IPTVPalette.textPrimary)
-                }.buttonStyle(.plain)
-                if let current = entry.current {
-                    programButton(current, channel: channel, prefix: "Now")
-                    SiloProgressBar(value: IPTVGuideProgramText.progress(current, at: now)).frame(maxWidth: 145)
-                } else {
-                    Text("No program airing in guide").font(.caption).foregroundStyle(IPTVPalette.textSecondary)
-                        .lineLimit(1)
-                }
-                if let next = entry.next { programButton(next, channel: channel, prefix: "Next") }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button { model.toggleFavorite(channel, service: service) } label: {
-                Image(systemName: favorite ? "star.fill" : "star")
-                    .foregroundStyle(favorite ? IPTVPalette.highlight : IPTVPalette.textSecondary)
-                    .frame(width: 44, height: 44)
-            }.buttonStyle(.plain)
-                .accessibilityLabel(favorite ? "Remove \(channel.name) from Favorites" : "Add \(channel.name) to Favorites")
-        }
-        .padding(.horizontal, 16)
-        .frame(height: LiveTVGuideRowAnchor.listHeight)
-        .background(playing ? IPTVPalette.accent.opacity(0.12) : .clear)
-        .overlay(alignment: .bottom) { Divider().padding(.leading, 80) }
-    }
-
-    private func programButton(_ program: EPGProgram, channel: IPTVChannel, prefix: String) -> some View {
-        let start = program.startDate.formatted(date: .omitted, time: .shortened)
-        let end = program.endDate.formatted(date: .omitted, time: .shortened)
-        return Button {
-            detail = IPTVGuideDetail(channel: channel, program: program)
-        } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("\(prefix) · \(program.title)").font(.caption.weight(.medium)).lineLimit(1)
-                Text("\(start)–\(end)").font(.caption2).lineLimit(1)
-            }
-            .foregroundStyle(IPTVPalette.textSecondary)
-        }.buttonStyle(.plain)
-    }
-}
-
-// Layout adapted from Kyro-original LiveTVHomeContent.swift's
-// LiveTVContinueCard: logo stage, bottom gradient, live time and elapsed bar.
-struct LiveTVContinueCard: View {
-    let channel: IPTVChannel
-    let program: EPGProgram?
-    let now: Date
-
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            IPTVPalette.surface
-            IPTVChannelArtwork(channel: channel)
-                .frame(width: 96, height: 56)
-                .frame(maxHeight: .infinity, alignment: .top).padding(.top, 18)
-            LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(program?.title ?? channel.name).font(.headline).lineLimit(1)
-                        Text(program.map {
-                            "\(channel.name) · \($0.startDate.formatted(date: .omitted, time: .shortened))–\($0.endDate.formatted(date: .omitted, time: .shortened))"
-                        } ?? "Live · \(channel.category)")
-                            .font(.footnote).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "play.fill").font(.caption.weight(.bold)).foregroundStyle(.black)
-                        .frame(width: 32, height: 32).background(.white, in: Circle())
-                }
-                if let program { SiloProgressBar(value: IPTVGuideProgramText.progress(program, at: now)) }
-            }
-            .padding(14)
-        }
-        .foregroundStyle(.white)
-        .frame(width: 252, height: 142)
-        .clipShape(RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.08)))
-        .accessibilityElement(children: .combine)
     }
 }

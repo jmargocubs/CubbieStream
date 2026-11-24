@@ -192,6 +192,9 @@ struct IPTVGuideMetrics: Equatable, Sendable {
 
     static let regular = Self(channelColumnWidth: 116, rowHeight: 64, headerHeight: 36,
                               logoSize: CGSize(width: 36, height: 30))
+    // Original Kyro Build 111's embedded watch-screen timeline geometry.
+    static let compact = Self(channelColumnWidth: 100, rowHeight: 54, headerHeight: 28,
+                              logoSize: CGSize(width: 30, height: 24))
 }
 
 // MARK: - Category picker

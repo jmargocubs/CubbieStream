@@ -37,3 +37,24 @@ struct LiveTVProgramMatch: Identifiable, Sendable {
     let program: EPGProgram
     var id: String { channel.id }
 }
+
+// Original Kyro Build 111 LiveTVWatchScreen.swift: Details and Guide share the one
+// pinned portrait player. Selecting a tab is presentation-only, never a retune.
+enum Build111LiveTVWatchTab: String, CaseIterable, Identifiable {
+    case details, guide
+    var id: Self { self }
+    var title: String { rawValue.capitalized }
+}
+
+// X adapter: a guide tune can leave the original Favorites/Search route's channel list.
+// Preserve that list when possible, otherwise use the exact provider's available channels.
+enum LiveTVPlaybackContext {
+    static func channels(for selected: IPTVChannel, route: [IPTVChannel],
+                         providerChannels: @autoclosure () -> [IPTVChannel]) -> [IPTVChannel] {
+        if route.contains(where: { $0.id == selected.id && $0.providerID == selected.providerID }) { return route }
+        let available = providerChannels()
+        if available.contains(where: { $0.id == selected.id && $0.providerID == selected.providerID }) { return available }
+        // The catalog may refresh while a watch cover is open; never lose the selected stream.
+        return [selected]
+    }
+}

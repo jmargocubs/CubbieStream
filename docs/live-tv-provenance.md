@@ -1,5 +1,11 @@
 # Live TV migration provenance (Workstream B)
 
+> Historical foundation notes below describe the initial reimplementation. The current frontend
+> directly ports original Kyro iOS Build 111 components at
+> `840a9406807043bf81a235b17f054ce6850efd02`; see `live-tv-restoration.md` for the exact source
+> record, component mapping, intentional X adaptations and validation. Statements below about
+> not copying literal Home/watch UI apply only to the earlier foundation pass.
+
 Donor (read-only): `jmargocubs/Kyro`, branch `kyro/branding-asset-prep`, commit
 `ae62d49f8ecb7d4cd4f8ba7a76d98e15b46bf0ca`, path `iosApp/iosApp/LiveTV/`. The Live TV sources there
 were written in the Kyro repository (first commit "feat: IPTV implementation", 2026-10-25, by the

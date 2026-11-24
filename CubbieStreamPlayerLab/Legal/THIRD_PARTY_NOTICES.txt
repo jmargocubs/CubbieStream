@@ -15,6 +15,13 @@ https://github.com/superuser404notfound/LibDovi/tree/2.1.0
 https://github.com/superuser404notfound/LibTrueHD/tree/2.3.1
 https://github.com/superuser404notfound/LibDTSX/tree/2.0.0
 
+Original Kyro iOS Build 111 Live TV presentation: jmargocubs/Kyro,
+commit 840a9406807043bf81a235b17f054ce6850efd02, tag kyro-ios-v1.0.111-build111-rc1.
+Kyro-original LiveTV/Home, LiveTV/Guide and LiveTVWatch presentation components are ported
+with Kyro X data/action/theme adapters; donor networking, image cache and player are not imported.
+The donor repository license and corresponding-source obligations remain applicable;
+see Legal/Silo/ for the included license and source-availability notice.
+
 Silo Apple client (adapted Home and Movies / TV Shows screen structure): AGPL-3.0-or-later with
 the Silo App Store / DRM additional permission. Copyright (C) 2026 Silo Media L.L.C. and
 contributors. Licence text, additional permission and the list of adapted files are in

@@ -5,4 +5,6 @@
 // requests; scripts/build-ipa.sh refuses to build a Release IPA without a real value.
 TMDB_READ_ACCESS_TOKEN =
 
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) ARTWORK_DIAGNOSTICS
+
 #include? "Secrets.xcconfig"

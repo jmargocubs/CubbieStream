@@ -209,7 +209,7 @@ struct HomeView: View {
     @State private var nativeFeed = UnifiedHomeData()
     @State private var progressProviders: [UnifiedProviderID]?
     @State private var nativeFeedProviders: [UnifiedProviderID]?
-    @State private var indexedShelves: [UnifiedHomeShelf] = []
+    @State private var indexedShelves: [UnifiedDiscoveryShelf] = []
     @State private var indexedProviders: [UnifiedProviderID]?
     @State private var artwork: [String: MediaItem] = [:]
     @State private var selectedUnified: UnifiedLibraryItem?
@@ -294,6 +294,7 @@ struct HomeView: View {
             progressProviders = providers
         }
         .task(id: runtime.catalogGeneration) {
+            _ = await runtime.homeCatalog()
             let shelves = await runtime.indexedHomeShelves()
             guard !Task.isCancelled else { return }
             indexedShelves = shelves

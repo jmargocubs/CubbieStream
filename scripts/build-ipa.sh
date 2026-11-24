@@ -3,11 +3,25 @@ set -euo pipefail
 
 project_root="$(cd "$(dirname "$0")/.." && pwd)"
 derived_data="${CUBBIE_DERIVED_DATA:-/tmp/CubbieStreamDerivedData}"
-output_ipa="$HOME/Downloads/KyroX.ipa"
+version="${VERSION:-0.1.0}"
+build_number="${BUILD_NUMBER:-15}"
+output_name="KyroX-v${version}-b${build_number}-unsigned.ipa"
+output_ipa="${1:-$HOME/Downloads/$output_name}"
+project_ipa="$project_root/$output_name"
 staging_dir="$(mktemp -d)"
 trap 'rm -rf "$staging_dir"' EXIT
 
 cd "$project_root"
+
+# Check for competing Xcode builds
+if pgrep -fl xcodebuild >/dev/null 2>&1; then
+  echo "error: Another xcodebuild process is running" >&2
+  exit 1
+fi
+if pgrep -x swift-frontend >/dev/null 2>&1; then
+  echo "error: Another swift-frontend process is running" >&2
+  exit 1
+fi
 
 # TMDB trending needs a read-access token from the gitignored Config/Secrets.xcconfig.
 # Fail before building rather than ship an IPA whose trending rows silently never load.
@@ -29,6 +43,9 @@ xcodebuild -project CubbieStreamPlayerLab.xcodeproj \
   -scheme CubbieStreamPlayerLab -configuration Release \
   -destination 'generic/platform=iOS' \
   -derivedDataPath "$derived_data" \
+  -jobs 2 \
+  MARKETING_VERSION="$version" \
+  CURRENT_PROJECT_VERSION="$build_number" \
   CODE_SIGNING_ALLOWED=NO build 2>&1 | redact
 
 source_app="$derived_data/Build/Products/Release-iphoneos/CubbieStreamPlayerLab.app"
@@ -41,15 +58,18 @@ built_token="$(/usr/libexec/PlistBuddy -c 'Print :TMDBReadAccessToken' "$source_
 [[ "$built_token" == "$tmdb_token" ]] || fail "The built app does not contain the configured TMDB token. Check Config/Kyro.xcconfig is attached to the target."
 unset built_token
 mkdir -p "$staging_dir/Payload"
-ditto "$source_app" "$staging_dir/Payload/CubbieStream.app"
-test -f "$staging_dir/Payload/CubbieStream.app/Legal/THIRD_PARTY_NOTICES.txt"
-test -d "$staging_dir/Payload/CubbieStream.app/Frameworks"
-(cd "$staging_dir" && zip -qry KyroX.ipa Payload)
+ditto "$source_app" "$staging_dir/Payload/KyroX.app"
+test -f "$staging_dir/Payload/KyroX.app/Legal/THIRD_PARTY_NOTICES.txt"
+test -d "$staging_dir/Payload/KyroX.app/Frameworks"
+(cd "$staging_dir" && zip -qry "$output_name" Payload)
 mkdir -p "$HOME/Downloads"
-mv "$staging_dir/KyroX.ipa" "$output_ipa"
+cp "$staging_dir/$output_name" "$project_ipa"
+(cd "$project_root" && shasum -a 256 "$output_name" > "$output_name.sha256")
+mv "$staging_dir/$output_name" "$output_ipa"
 
 archive_contents="$(unzip -Z -1 "$output_ipa")"
-grep -Fq 'Payload/CubbieStream.app/Info.plist' <<< "$archive_contents"
-grep -Eq '^Payload/CubbieStream.app/Frameworks/[^/]+\.framework/' <<< "$archive_contents"
-grep -Fq 'Payload/CubbieStream.app/Legal/THIRD_PARTY_NOTICES.txt' <<< "$archive_contents"
+grep -Fq 'Payload/KyroX.app/Info.plist' <<< "$archive_contents"
+grep -Eq '^Payload/KyroX.app/Frameworks/[^/]+\.framework/' <<< "$archive_contents"
+grep -Fq 'Payload/KyroX.app/Legal/THIRD_PARTY_NOTICES.txt' <<< "$archive_contents"
+zip -T "$output_ipa"
 echo "Verified unsigned IPA: $output_ipa"

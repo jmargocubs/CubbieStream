@@ -82,10 +82,10 @@ struct UnifiedHomeData: Sendable {
     var movies: [UnifiedLibraryItem] = []
     var series: [UnifiedLibraryItem] = []
     var rows: [DiscoveryKind: [UnifiedLibraryItem]] = [:]
-    var discovery: [UnifiedHomeShelf] = []
+    var discovery: [UnifiedDiscoveryShelf] = []
 }
 
-struct UnifiedHomeShelf: Sendable {
+struct UnifiedDiscoveryShelf: Sendable {
     let id: String
     let title: String
     let items: [UnifiedLibraryItem]
@@ -830,7 +830,7 @@ final class UnifiedLibraryRuntime {
             switch row.kind.lowercased() {
             case "continue_watching", "in_progress": value.continueWatching += items
             case "next_up", "up_next": value.nextUp += items
-            default: value.discovery.append(UnifiedHomeShelf(id: "native-home:\(row.id)", title: row.title, items: items))
+            default: value.discovery.append(UnifiedDiscoveryShelf(id: "native-home:\(row.id)", title: row.title, items: items))
             }
         }
         return value
@@ -858,18 +858,18 @@ final class UnifiedLibraryRuntime {
         return value
     }
 
-    func indexedHomeShelves() async -> [UnifiedHomeShelf] {
+    func indexedHomeShelves() async -> [UnifiedDiscoveryShelf] {
         // Xtream has no Home API, but its catalog includes addition timestamps.
         // Use real dated entries instead of the first alphabetical index page.
         guard providers.contains(where: { $0.id.rawValue.hasPrefix("xtream:") }) else { return [] }
         let query = MoviesBrowseQuery(sort: .dateAdded, shelf: .added)
         let entries = [(UnifiedMediaKind.movie, "Recently Added Movies"), (.series, "Recently Added TV Shows")]
-        var shelves: [UnifiedHomeShelf] = []
+        var shelves: [UnifiedDiscoveryShelf] = []
         for (kind, title) in entries {
             let all = try? await (kind == .movie ? index.movies(query, offset: 0, limit: 100)
                                                 : index.series(query, offset: 0, limit: 100))
             let items = Array((all?.items ?? []).filter { $0.availability.contains { $0.providerID.rawValue.hasPrefix("xtream:") } }.prefix(24))
-            if !items.isEmpty { shelves.append(UnifiedHomeShelf(id: "indexed-home:\(kind.rawValue)", title: title, items: items)) }
+            if !items.isEmpty { shelves.append(UnifiedDiscoveryShelf(id: "indexed-home:\(kind.rawValue)", title: title, items: items)) }
         }
         return shelves
     }

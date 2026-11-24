@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 // Kyro X Xtream VOD catalog (Workstream A, Build 3). Original Kyro X code.
 // Before Build 3 the Movies/Series stages only downloaded `get_vod_streams` / `get_series` and
@@ -24,8 +25,9 @@ struct IPTVVODRecord: Codable, Hashable, Sendable {
     let ext: String?
     let plot: String?
     let genre: String?
-    let tmdbID: Int?
-    let imdbID: String?
+    var tmdbID: Int?
+    var imdbID: String?
+    var runtimeMinutes: Int? = nil
 }
 
 enum IPTVVODItemID {
@@ -46,6 +48,20 @@ enum IPTVVODItemID {
 }
 
 enum IPTVVODRecordParser {
+    static func externalIDs(_ object: [String: Any]) -> (tmdb: Int?, imdb: String?) {
+        let tmdb = ["tmdb_id", "tmdb", "tmdbId", "tmdbID"].compactMap { key -> Int? in
+            if let number = object[key] as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
+            guard let raw = string(object[key]), let value = Int(raw), value > 0 else { return nil }
+            return value
+        }.first
+        let imdb = ["imdb_id", "imdb", "imdbId", "imdbID"].compactMap { key -> String? in
+            guard let value = string(object[key])?.lowercased(),
+                  value.range(of: "^tt[0-9]+$", options: .regularExpression) != nil else { return nil }
+            return value
+        }.first
+        return (tmdb, imdb)
+    }
+
     static func record(from data: Data, kind: IPTVVODKind) -> IPTVVODRecord? {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         let idKey = kind == .movie ? "stream_id" : "series_id"
@@ -62,11 +78,7 @@ enum IPTVVODRecordParser {
             ext: kind == .movie ? string(object["container_extension"]) : nil,
             plot: string(object["plot"]).map { String($0.prefix(400)) },
             genre: string(object["genre"]),
-            tmdbID: (int(object["tmdb_id"]) ?? int(object["tmdb"])).flatMap { $0 > 0 ? $0 : nil },
-            imdbID: (string(object["imdb_id"]) ?? string(object["imdb"])).flatMap { value in
-                let id = value.lowercased()
-                return id.range(of: "^tt[0-9]+$", options: .regularExpression) != nil ? id : nil
-            })
+            tmdbID: externalIDs(object).tmdb, imdbID: externalIDs(object).imdb)
     }
 
     private static func yearPrefix(_ value: String) -> Int? {
@@ -107,6 +119,9 @@ enum IPTVVODRecordParser {
 }
 
 struct IPTVVODBuildSummary: Codable, Equatable, Sendable {
+    var metadataRevision: Int? = nil
+    var tmdbCount: Int? = nil
+    var imdbCount: Int? = nil
     var entries = 0
     var skippedInvalid = 0
     var duplicatesDropped = 0
@@ -125,6 +140,38 @@ final class IPTVVODStore: @unchecked Sendable {
     private let lock = NSLock()
     private var offsets: [UInt64]?
     private var categoryCache: [String: String]?
+    private struct IDs: Codable { var tmdb: Int?; var imdb: String?; var runtime: Int? = nil }
+    private var metadataURL: URL { fileURL.appendingPathExtension("metadata.json") }
+
+    var needsMetadataMigration: Bool { !exists || summary()?.metadataRevision != 1 }
+
+    /// Small on-demand overlay, independent of the immutable catalog snapshot.
+    @discardableResult
+    func saveMetadata(id: Int, data: Data) throws -> Bool {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        let info = root["info"] as? [String: Any] ?? root
+        let ids = IPTVVODRecordParser.externalIDs(info)
+        let runtime = IPTVVODRecordParser.int(info["duration_secs"]).flatMap { (60...86400).contains($0) ? $0 / 60 : nil }
+        guard ids.tmdb != nil || ids.imdb != nil || runtime != nil else { return false }
+        lock.lock(); defer { lock.unlock() }
+        var values = metadata()
+        let old = values[String(id)]
+        values[String(id)] = IDs(tmdb: ids.tmdb ?? old?.tmdb, imdb: ids.imdb ?? old?.imdb, runtime: runtime ?? old?.runtime)
+        try JSONEncoder().encode(values).write(to: metadataURL, options: .atomic)
+        return true
+    }
+
+    private func metadata() -> [String: IDs] {
+        (try? Data(contentsOf: metadataURL)).flatMap { try? JSONDecoder().decode([String: IDs].self, from: $0) } ?? [:]
+    }
+
+    private func enriched(_ record: IPTVVODRecord, with values: [String: IDs]) -> IPTVVODRecord {
+        var result = record
+        result.tmdbID = result.tmdbID ?? values[String(record.id)]?.tmdb
+        result.imdbID = result.imdbID ?? values[String(record.id)]?.imdb
+        result.runtimeMinutes = result.runtimeMinutes ?? values[String(record.id)]?.runtime
+        return result
+    }
 
     init(directory: URL, providerID: UUID, kind: IPTVVODKind) {
         fileURL = directory.appendingPathComponent("vod-\(providerID.uuidString)-\(kind.rawValue).jsonl")
@@ -138,6 +185,7 @@ final class IPTVVODStore: @unchecked Sendable {
         try? FileManager.default.removeItem(at: fileURL)
         try? FileManager.default.removeItem(at: categoriesURL)
         try? FileManager.default.removeItem(at: summaryURL)
+        try? FileManager.default.removeItem(at: metadataURL)
         invalidate()
     }
 
@@ -152,10 +200,23 @@ final class IPTVVODStore: @unchecked Sendable {
     func build(from source: URL, kind: IPTVVODKind, limit: Int = IPTVCatalogLimits.maximumVODEntries) throws -> IPTVVODBuildSummary {
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let temp = fileURL.appendingPathExtension("tmp")
+        defer { try? FileManager.default.removeItem(at: temp) }
         FileManager.default.createFile(atPath: temp.path, contents: nil)
         let out = try FileHandle(forWritingTo: temp)
         defer { try? out.close() }
         var summary = IPTVVODBuildSummary()
+        summary.metadataRevision = 1
+        summary.tmdbCount = 0; summary.imdbCount = 0
+        var retained = metadata()
+        if exists {
+            try forEachRecord { record in
+                if record.tmdbID != nil || record.imdbID != nil {
+                    let overlay = retained[String(record.id)]
+                    retained[String(record.id)] = IDs(tmdb: record.tmdbID ?? overlay?.tmdb,
+                        imdb: record.imdbID ?? overlay?.imdb, runtime: record.runtimeMinutes ?? overlay?.runtime)
+                }
+            }
+        }
         var seen = Set<Int>()
         var buffer = Data()
         let encoder = JSONEncoder()
@@ -163,16 +224,19 @@ final class IPTVVODStore: @unchecked Sendable {
         do {
             let scan = try IPTVJSONArrayScanner.scan(fileURL: source) { element in
                 guard !summary.hitEntryLimit else { return }
-                guard let record = IPTVVODRecordParser.record(from: element, kind: kind) else {
+                guard let parsed = IPTVVODRecordParser.record(from: element, kind: kind) else {
                     summary.skippedInvalid += 1
                     return
                 }
+                let record = enriched(parsed, with: retained)
                 guard seen.insert(record.id).inserted else { summary.duplicatesDropped += 1; return }
                 if summary.entries >= limit { summary.hitEntryLimit = true; return }
                 if let line = try? encoder.encode(record) {
                     buffer.append(line)
                     buffer.append(0x0A)
                     summary.entries += 1
+                    if record.tmdbID != nil { summary.tmdbCount? += 1 }
+                    if record.imdbID != nil { summary.imdbCount? += 1 }
                     if buffer.count >= 1 << 20 { try out.write(contentsOf: buffer); buffer.removeAll(keepingCapacity: true) }
                 }
             }
@@ -183,11 +247,15 @@ final class IPTVVODStore: @unchecked Sendable {
             try? FileManager.default.removeItem(at: temp)
             throw error
         }
-        guard summary.entries > 0 || summary.skippedInvalid == 0 else {
+        guard summary.sourceComplete, !summary.hitEntryLimit,
+              summary.entries > 0 || (!exists && summary.skippedInvalid == 0) else {
             try? FileManager.default.removeItem(at: temp)
             throw IPTVError.unsupportedResponse
         }
-        _ = try FileManager.default.replaceItemAt(fileURL, withItemAt: temp)
+        try Task.checkCancellation()
+        try out.synchronize()
+        if exists { _ = try FileManager.default.replaceItemAt(fileURL, withItemAt: temp) }
+        else { try FileManager.default.moveItem(at: temp, to: fileURL) }
         invalidate()
         return summary
     }
@@ -275,7 +343,8 @@ final class IPTVVODStore: @unchecked Sendable {
             try handle.seek(toOffset: offsets[startIndex])
             let data = try handle.read(upToCount: Int(offsets[end] - offsets[startIndex])) ?? Data()
             let records = data.split(separator: 0x0A).compactMap { try? decoder.decode(IPTVVODRecord.self, from: Data($0)) }
-            return (records, total)
+            let overlay = metadata()
+            return (records.map { enriched($0, with: overlay) }, total)
         }
         var matches: [IPTVVODRecord] = []
         var total = 0
@@ -286,7 +355,8 @@ final class IPTVVODStore: @unchecked Sendable {
             if total >= startIndex, matches.count < limit { matches.append(record) }
             total += 1
         }
-        return (matches, total)
+        let overlay = metadata()
+        return (matches.map { enriched($0, with: overlay) }, total)
     }
 
     func record(id: Int) throws -> IPTVVODRecord? {
@@ -299,7 +369,7 @@ final class IPTVVODStore: @unchecked Sendable {
                   let record = try? decoder.decode(IPTVVODRecord.self, from: line), record.id == id else { return }
             found = record
         }
-        return found
+        return found.map { enriched($0, with: metadata()) }
     }
 
     private func forEachRecord(_ body: (IPTVVODRecord) -> Void) throws {
@@ -334,7 +404,7 @@ enum IPTVVODMapper {
             title: record.name, subtitle: categoryName ?? "", kind: kind.mediaKind, imageURL: art, accent: "orange",
             overview: record.plot, year: record.year,
             genres: [record.genre, categoryName].compactMap { $0 }.prefix(1).map { $0 },
-            dateCreated: date, rating: record.rating, tmdbID: record.tmdbID, imdbID: record.imdbID)
+            runtimeMinutes: record.runtimeMinutes, dateCreated: date, rating: record.rating, tmdbID: record.tmdbID, imdbID: record.imdbID)
     }
 
     /// Parses an Xtream `get_series_info` reply into episode items ordered by season then episode.

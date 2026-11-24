@@ -537,11 +537,11 @@ struct SiloNativeCollectionsClient: Sendable {
     /// returned on an HTTP failure, malformed continuation, duplicate cursor, or page limit.
     func members(of collection: SiloNativeCollection, bearer: String,
                  identity: SiloNativeIdentity, mediaType: String? = nil,
-                 includeOwningLibrary: Bool? = nil) async throws -> [SiloNativeMember] {
+                 includeOwningLibrary: Bool? = nil, firstPageOnly: Bool = false) async throws -> [SiloNativeMember] {
         guard !collection.id.isEmpty else { throw SiloNativeCollectionsError.invalidResponse }
         var query = Self.cardArtwork
         query.merge(["source": collection.kind == .personal ? "user_collection" : "library_collection",
-                     "collection_id": collection.id, "limit": "60", "match": "all"]) { _, new in new }
+                     "collection_id": collection.id, "limit": firstPageOnly ? "1" : "60", "match": "all"]) { _, new in new }
         // Scope curated collections to their owning library and requested medium. A bare
         // collection ID is not a sufficient catalog identity across libraries.
         if includeOwningLibrary ?? (mediaType != nil),
@@ -557,6 +557,7 @@ struct SiloNativeCollectionsClient: Sendable {
             let page = try decode(MemberPage.self, data)
             ArtworkDiagnostics.record(.collections, "membership-page scoped=\(query["library_id"] != nil) page=\(seen.count + 1) returned=\(page.items.count) more=\(page.page.hasMore)")
             result += page.items.map(member)
+            if firstPageOnly { return result }
             if !page.page.hasMore {
                 guard page.page.nextCursor == nil else { throw SiloNativeCollectionsError.incompletePage }
                 return result

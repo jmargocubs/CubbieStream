@@ -180,6 +180,13 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
             .map { mediaItem(from: $0, client: client) }
     }
 
+    func collectionHasItems(session: MediaServerSession, collectionID: String, kind: MediaKind) async throws -> Bool {
+        let type = kind == .movie ? "Movie" : "Series"
+        let page = try await client(for: session).itemPage(userID: session.userID, types: type,
+            startIndex: 0, limit: 1, parentID: collectionID)
+        return page.items.contains { $0.type == type }
+    }
+
     func movieCollectionItemIDs(session: MediaServerSession, collectionID: String) async throws -> Set<String> {
         Set(try await collectionItems(session: session, collectionID: collectionID)
             .filter { $0.kind == .movie }.map(\.id))

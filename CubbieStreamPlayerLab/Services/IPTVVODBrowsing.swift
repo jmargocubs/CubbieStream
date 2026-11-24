@@ -144,7 +144,8 @@ final class IPTVVODBrowsing: LibraryBrowseDataSource {
             return
         }
         do {
-            guard let fresh = await service.vodItem(id: item.id) else {
+            let selected = id.part == .movie ? await service.movieMetadata(itemID: item.id) : await service.vodItem(id: item.id)
+            guard let fresh = selected else {
                 throw IPTVError.invalidSource
             }
             guard request == generation else { return }

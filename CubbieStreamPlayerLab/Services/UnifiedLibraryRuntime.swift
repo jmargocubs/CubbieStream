@@ -231,6 +231,7 @@ private final class UnifiedMediaServerSource: UnifiedLibraryProviderSource {
 @MainActor
 private final class UnifiedXtreamSource: UnifiedLibraryProviderSource {
     let providerID: UnifiedProviderID
+    nonisolated var catalogRevision: Int { 1 }
     private let uuid: UUID
     private let service: IPTVService
 
@@ -244,6 +245,9 @@ private final class UnifiedXtreamSource: UnifiedLibraryProviderSource {
             return UnifiedLibraryPage(items: [], totalCount: 0, nextOffset: nil)
         }
         let catalogKind: IPTVVODKind = kind == .movie ? .movie : .series
+        guard !service.needsVODMetadataMigration(providerID: uuid, kind: catalogKind) else {
+            throw IPTVError.unsupportedResponse
+        }
         let page = try await service.vodPage(providerID: uuid, kind: catalogKind,
                                              startIndex: offset, limit: limit)
         let items = page.items.compactMap { UnifiedProviderMapping.item($0, providerID: providerID) }
@@ -258,6 +262,13 @@ private final class UnifiedXtreamSource: UnifiedLibraryProviderSource {
 @MainActor
 @Observable
 final class UnifiedLibraryRuntime {
+    @ObservationIgnored private var collectionScopeCache: [String: (Date, Bool)] = [:]
+    @ObservationIgnored private var collectionContentCache: [String: (Date, UnifiedCollectionContents)] = [:]
+    private struct CollectionRead {
+        let task: Task<UnifiedCollectionContents, Error>
+        var waiters: Set<UUID>
+    }
+    @ObservationIgnored private var collectionReads: [String: CollectionRead] = [:]
     private(set) var isPreparing = false
     private(set) var homeSourcesReady = false
     private(set) var preparationError: String?
@@ -271,10 +282,10 @@ final class UnifiedLibraryRuntime {
     @ObservationIgnored private let homeActivityReads = ScopedReadCache<HomeActivityReadKey, HomeActivityRead>(limit: 8)
     private var serverSessions: [UnifiedProviderID: (any MediaServerAdapter, MediaServerSession)] = [:]
     private var nativeSilo: SiloNativeSession?
+    @ObservationIgnored private let nativeSessionReader: @MainActor () async throws -> SiloNativeSession?
     private func activeNativeSession(for providerID: UnifiedProviderID) async throws -> SiloNativeSession? {
         guard let nativeSilo, nativeSiloProviderID(nativeSilo) == providerID else { return nil }
-        let connection = SiloNativeConnection()
-        guard let renewed = try await connection.validSession(),
+        guard let renewed = try await nativeSessionReader(),
               nativeSiloProviderID(renewed) == providerID,
               self.nativeSilo.map(nativeSiloProviderID) == providerID else { throw MediaServerError.unauthorized }
         self.nativeSilo = renewed
@@ -283,8 +294,12 @@ final class UnifiedLibraryRuntime {
     @ObservationIgnored private var iptvService: IPTVService?
     private var needsPrepareAgain = false
 
-    init(connectionStore: ConnectionStore?, directory: URL? = nil) {
+    init(connectionStore: ConnectionStore?, directory: URL? = nil,
+         nativeSessionReader: @escaping @MainActor () async throws -> SiloNativeSession? = {
+             try await SiloNativeConnection().validSession()
+         }) {
         self.connectionStore = connectionStore
+        self.nativeSessionReader = nativeSessionReader
         let root = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         let storage = directory ?? root.appendingPathComponent("KyroUnifiedLibrary", isDirectory: true)
@@ -501,11 +516,11 @@ final class UnifiedLibraryRuntime {
         catalogGeneration &+= 1
         homeSourcesReady = true
         for provider in iptv.providers where provider.kind == .xtream {
-            if case .notImported = iptv.vodCatalogState(providerID: provider.id, kind: .movie) {
+            if iptv.needsVODMetadataMigration(providerID: provider.id, kind: .movie) {
                 do { try await iptv.refreshVODCatalog(providerID: provider.id, kind: .movie) }
                 catch { preparationError = "One or more IPTV movie catalogs could not be refreshed." }
             }
-            if case .notImported = iptv.vodCatalogState(providerID: provider.id, kind: .series) {
+            if iptv.needsVODMetadataMigration(providerID: provider.id, kind: .series) {
                 do { try await iptv.refreshVODCatalog(providerID: provider.id, kind: .series) }
                 catch { preparationError = "One or more IPTV series catalogs could not be refreshed." }
             }
@@ -741,7 +756,7 @@ final class UnifiedLibraryRuntime {
             .union(nativeSilo.map { [nativeSiloProviderID($0)] } ?? [])
     }
 
-    func movieCollections(providerID: UnifiedProviderID, offset: Int) async throws -> MediaServerCollectionPage {
+    func movieCollections(providerID: UnifiedProviderID, offset: Int, kind: MediaKind = .movie) async throws -> MediaServerCollectionPage {
         if let native = try await activeNativeSession(for: providerID),
            let url = URL(string: native.serverURL) {
             let client = try SiloNativeCollectionsClient(serverURL: url)
@@ -750,17 +765,25 @@ final class UnifiedLibraryRuntime {
             let libraries = try await client.libraries(bearer: native.accessToken, identity: identity)
             var collections: [MediaCollection] = []
             for library in libraries where ["movies", "movie", "series", "show", "shows", "tv", "tvshow", "tvshows", "television", "mixed", "video"].contains(library.type.lowercased()) {
+                let type = library.type.lowercased()
+                if kind == .movie, ["series", "show", "shows", "tv", "tvshow", "tvshows", "television"].contains(type) { continue }
+                if kind == .series, ["movie", "movies"].contains(type) { continue }
+                try Task.checkCancellation()
                 let rows = try await client.collections(libraryID: library.id, bearer: native.accessToken, identity: identity)
-                collections += rows.map { row in
+                for row in rows {
+                    guard try await collectionHasMembers(row, kind: kind, provider: providerID, client: client,
+                                                         native: native, identity: identity) else { continue }
                     let key = NativeCollectionKey(id: row.id, libraryID: row.kind == .personal ? nil : library.id,
                         personal: row.kind == .personal)
-                    return MediaCollection(id: key.encoded, title: row.title, imageURL: row.artwork)
+                    collections.append(MediaCollection(id: key.encoded, title: row.title, imageURL: row.artwork))
                 }
             }
             let personal = try await client.personalCollections(bearer: native.accessToken, identity: identity)
-            collections += personal.map { row in
-                MediaCollection(id: NativeCollectionKey(id: row.id, libraryID: nil, personal: true).encoded,
-                                title: row.title, imageURL: row.artwork)
+            for row in personal {
+                guard try await collectionHasMembers(row, kind: kind, provider: providerID, client: client,
+                                                     native: native, identity: identity) else { continue }
+                collections.append(MediaCollection(id: NativeCollectionKey(id: row.id, libraryID: nil, personal: true).encoded,
+                                title: row.title, imageURL: row.artwork))
             }
             let unique = Dictionary(grouping: collections, by: \.id).compactMap { $0.value.first }
                 .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
@@ -771,7 +794,44 @@ final class UnifiedLibraryRuntime {
         guard let (adapter, session) = serverSessions[providerID], adapter.supportsCollections else {
             throw MediaServerError.unsupportedOperation
         }
-        return try await adapter.collectionPage(session: session, startIndex: offset)
+        let page = try await adapter.collectionPage(session: session, startIndex: offset)
+        var scoped: [MediaCollection] = []
+        for row in page.items {
+            try Task.checkCancellation()
+            let key = "\(providerID.rawValue)|\(row.id)|\(kind.rawValue)"
+            let present: Bool
+            if let cached = collectionScopeCache[key], cached.0 > Date() { present = cached.1 }
+            else {
+                present = try await adapter.collectionHasItems(session: session, collectionID: row.id, kind: kind)
+                if collectionScopeCache.count >= 1000 { collectionScopeCache.removeAll() }
+                collectionScopeCache[key] = (Date().addingTimeInterval(300), present)
+            }
+            if present { scoped.append(row) }
+        }
+        return MediaServerCollectionPage(sourceCount: page.items.count, items: scoped, totalCount: page.totalCount)
+    }
+
+    private func collectionHasMembers(_ row: SiloNativeCollection, kind: MediaKind, provider: UnifiedProviderID,
+                                      client: SiloNativeCollectionsClient, native: SiloNativeSession,
+                                      identity: SiloNativeIdentity) async throws -> Bool {
+        let key = "\(provider.rawValue)|\(row.kind)|\(row.id)|\(kind.rawValue)"
+        if let cached = collectionScopeCache[key], cached.0 > Date() {
+            ArtworkDiagnostics.record(.collections, "classification cache=hit medium=\(kind.rawValue)")
+            return cached.1
+        }
+        var found = false
+        for type in kind == .movie ? ["movie"] : ["series", "episode"] {
+            try Task.checkCancellation()
+            let rows = try await client.members(of: row, bearer: native.accessToken, identity: identity,
+                mediaType: type, includeOwningLibrary: true, firstPageOnly: true)
+            if rows.contains(where: { $0.videoType == type }) { found = true; break }
+            guard rows.isEmpty else { throw SiloNativeCollectionsError.invalidResponse }
+        }
+        if collectionScopeCache.count >= 1000 { collectionScopeCache = collectionScopeCache.filter { $0.value.0 > Date() } }
+        if collectionScopeCache.count >= 1000 { collectionScopeCache.removeValue(forKey: collectionScopeCache.keys.sorted().first!) }
+        collectionScopeCache[key] = (Date().addingTimeInterval(300), found)
+        ArtworkDiagnostics.record(.collections, "classification identity=\(ArtworkDiagnostics.token(key)) medium=\(kind.rawValue) present=\(found) bounded=true")
+        return found
     }
 
     func movieCollectionMembers(providerID: UnifiedProviderID, collectionID: String) async throws -> Set<String> {
@@ -780,12 +840,43 @@ final class UnifiedLibraryRuntime {
 
     func collectionContents(providerID: UnifiedProviderID, collectionID: String,
                             kind: MediaKind) async throws -> UnifiedCollectionContents {
+        try Task.checkCancellation()
+        guard providers.contains(where: { $0.id == providerID }) else { throw MediaServerError.unauthorized }
+        let key = "\(providerID.rawValue)|\(collectionID)|\(kind.rawValue)"
+        if let cached = collectionContentCache[key], cached.0 > Date() {
+            try Task.checkCancellation()
+            ArtworkDiagnostics.record(.collections, "membership cache=hit identity=\(ArtworkDiagnostics.token(key)) medium=\(kind.rawValue)")
+            return cached.1
+        }
         do {
-            return try await readCollectionContents(providerID: providerID, collectionID: collectionID, kind: kind)
+            let waiter = UUID()
+            if collectionReads[key] == nil {
+                collectionReads[key] = CollectionRead(task: Task {
+                    try await self.readCollectionContents(providerID: providerID, collectionID: collectionID, kind: kind)
+                }, waiters: [])
+            }
+            collectionReads[key]?.waiters.insert(waiter)
+            let task = collectionReads[key]!.task
+            defer { releaseCollectionRead(key, waiter: waiter) }
+            let result = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                Task { @MainActor in self.releaseCollectionRead(key, waiter: waiter) }
+            }
+            try Task.checkCancellation()
+            if collectionContentCache.count >= 64 { collectionContentCache.removeAll() }
+            collectionContentCache[key] = (Date().addingTimeInterval(300), result)
+            return result
         } catch {
             ArtworkDiagnostics.record(.collections, "membership outcome=\(Task.isCancelled ? "cancelled" : "failed") medium=\(kind.rawValue)")
             throw error
         }
+    }
+
+    private func releaseCollectionRead(_ key: String, waiter: UUID) {
+        guard var read = collectionReads[key], read.waiters.remove(waiter) != nil else { return }
+        if read.waiters.isEmpty { read.task.cancel(); collectionReads[key] = nil }
+        else { collectionReads[key] = read }
     }
 
     private func readCollectionContents(providerID: UnifiedProviderID, collectionID: String,
@@ -797,27 +888,29 @@ final class UnifiedLibraryRuntime {
                                                   profileToken: native.profileToken)
             let collection = SiloNativeCollection(id: key.id, title: "", artwork: nil, itemCount: nil,
                 kind: key.personal ? .personal : .curated(libraryID: key.libraryID ?? ""))
-            // A unified tab has no owning library selection. Read the collection's
-            // membership before applying medium scope, like Build 111's unscoped detail.
-            // In particular, type=series excludes episode members on the wire.
-            var members = try await client.members(of: collection, bearer: native.accessToken, identity: identity)
-            if members.isEmpty, key.libraryID != nil {
-                members = try await client.members(of: collection, bearer: native.accessToken,
-                                                   identity: identity, includeOwningLibrary: true)
+            // Retain the owning library and medium like Build 111's scoped query.
+            // TV also reads episode membership explicitly; series scope excludes it.
+            var members: [SiloNativeMember] = []
+            for type in kind == .movie ? ["movie"] : ["series", "episode"] {
+                members += try await client.members(of: collection, bearer: native.accessToken, identity: identity,
+                                                    mediaType: type, includeOwningLibrary: true)
             }
             var seen = Set<String>()
+            var wrongKind = 0, duplicate = 0, unmapped = 0
             let records = members.compactMap { row -> UnifiedLibraryItem? in
                 let mediaKind: MediaKind
                 switch (kind, row.videoType) {
                 case (.movie, "movie"): mediaKind = .movie
                 case (.series, "series"): mediaKind = .series
                 case (.series, "episode"): mediaKind = .episode
-                default: return nil
+                default: wrongKind += 1; return nil
                 }
-                guard seen.insert(row.contentID).inserted else { return nil }
-                return mapNative(row, kind: mediaKind, providerID: providerID)
+                guard seen.insert(row.contentID).inserted else { duplicate += 1; return nil }
+                let record = mapNative(row, kind: mediaKind, providerID: providerID)
+                if record == nil { unmapped += 1 }
+                return record
             }
-            ArtworkDiagnostics.record(.collections, "membership provider=native-silo outcome=ok medium=\(kind.rawValue) received=\(members.count) filtered=\(members.count - records.count) mapped=\(records.count)")
+            ArtworkDiagnostics.record(.collections, "membership provider=native-silo identity=\(ArtworkDiagnostics.token(collectionID)) outcome=ok medium=\(kind.rawValue) received=\(members.count) filtered=\(members.count - records.count) mapped=\(records.count) wrongKind=\(wrongKind) duplicate=\(duplicate) unmapped=\(unmapped) movies=\(members.filter { $0.videoType == "movie" }.count) series=\(members.filter { $0.videoType == "series" }.count) episodes=\(members.filter { $0.videoType == "episode" }.count)")
             return UnifiedCollectionContents(members: Set(records.flatMap { $0.availability.map(\.id) }), records: records)
         }
         guard let (adapter, session) = serverSessions[providerID], adapter.supportsCollections else {
@@ -843,7 +936,13 @@ final class UnifiedLibraryRuntime {
         }
         guard let parsed = IPTVVODItemID.parse(availability.providerItemID),
               UnifiedProviderMapping.iptvID(providerID: parsed.providerID) == availability.providerID else { return nil }
-        return await iptvService?.vodItem(id: availability.providerItemID)
+        let previous = await iptvService?.vodItem(id: availability.providerItemID)
+        let result = await iptvService?.movieMetadata(itemID: availability.providerItemID)
+        if result?.tmdbID != previous?.tmdbID || result?.imdbID != previous?.imdbID {
+            _ = try? await index.refresh(providerID: availability.providerID, kind: .movie, force: true)
+            catalogGeneration &+= 1
+        }
+        return result
     }
 
     func homeActivity(for key: HomeActivityReadKey,
@@ -873,6 +972,27 @@ final class UnifiedLibraryRuntime {
             for (provider, (adapter, session)) in serverSessions {
                 group.addTask {
                     (provider.rawValue, await self.homeSignals(provider, adapter: adapter, session: session))
+                }
+            }
+            if let iptvService {
+                group.addTask { @MainActor in
+                    var local = UniversalHomeSignals()
+                    let progress = iptvService.vodProgressItems()
+                    for item in progress where !item.isPlayed && item.resumePositionTicks > 0 {
+                        guard let parsed = IPTVVODItemID.parse(item.id) else { continue }
+                        local.resumes += self.mapHomeItems([item], providerID: UnifiedProviderMapping.iptvID(providerID: parsed.providerID))
+                    }
+                    var series = Set<String>()
+                    for item in progress where item.isPlayed && series.count < 5 {
+                        guard let parent = item.seriesID, series.insert(parent).inserted,
+                              let parsed = IPTVVODItemID.parse(item.id),
+                              let episodes = try? await iptvService.seriesEpisodes(itemID: parent),
+                              let index = episodes.firstIndex(where: { $0.id == item.id }),
+                              index + 1 < episodes.count, !episodes[index + 1].isPlayed else { continue }
+                        local.upNext += self.mapHomeItems([episodes[index + 1]],
+                            providerID: UnifiedProviderMapping.iptvID(providerID: parsed.providerID))
+                    }
+                    return ("xtream-local-progress", local)
                 }
             }
             var values: [(String, UniversalHomeSignals)] = []

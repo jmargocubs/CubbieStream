@@ -187,7 +187,7 @@ private final class MockTestMediaServerAdapter: MediaServerAdapter, @unchecked S
                    "Home shelves must use the same indexed movies and shows as catalog tabs")
         try expect(home[.continueWatching]?.first?.availability.first?.providerItemID == "resume-9"
                    && home[.nextUp]?.first?.availability.first?.providerItemID == "episode-9"
-                   && signals.failures > 0,
+                   && signals.unavailable[.continueWatching] == "provider-request-failed",
                    "A healthy Jellyfin source supplies progress and Next Up without Silo or a second working server")
         adapter1.shouldFailHome = false
         adapter1.resumeItems = [MediaItem(id: "opaque/episode:1", title: "Other sender", subtitle: "", kind: .episode,

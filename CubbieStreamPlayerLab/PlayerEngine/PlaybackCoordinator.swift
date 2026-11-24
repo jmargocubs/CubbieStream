@@ -120,6 +120,7 @@ final class PlaybackCoordinator {
     private func startSession(source: PlaybackSource, itemID: String, title: String,
                               item: MediaItem?, presentation: PlaybackPresentation,
                               onStartupFailed: (@MainActor (String) -> Void)? = nil) {
+        ArtworkDecoding.setPlaybackActive(true)
         if isCurrent(itemID: itemID) {
             if presentation == .inline { state.restoreInlineIfMinimized() } else { expand() }
             return
@@ -234,6 +235,7 @@ final class PlaybackCoordinator {
     }
 
     func close() {
+        ArtworkDecoding.setPlaybackActive(false)
         preparingItem = nil
         pictureInPictureManager.reset()
         pictureInPictureMessage = nil

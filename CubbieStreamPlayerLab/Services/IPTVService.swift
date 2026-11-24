@@ -35,6 +35,65 @@ final class IPTVService {
     private let cacheDirectory: URL
     private let retryDelays: [Duration]
     @ObservationIgnored private var vodStores: [String: IPTVVODStore] = [:]
+    @ObservationIgnored private var episodeItems: [String: MediaItem] = [:]
+    @ObservationIgnored private var movieMetadataReads: [String: Date] = [:]
+
+    struct VODProgress: Codable {
+        let id: String
+        let title: String
+        let seriesID: String?
+        let seriesName: String?
+        let season: Int?
+        let episode: Int?
+        let runtime: Int?
+        var ticks: Int64
+        var updated: Date
+
+        var item: MediaItem {
+            let completed = runtime.map { ticks >= Int64(Double($0) * 60 * 0.95 * 10_000_000) } ?? false
+            return MediaItem(id: id, title: title, subtitle: seriesName ?? "", kind: seriesID == nil ? .movie : .episode,
+                imageURL: nil, accent: "orange", runtimeMinutes: runtime, isPlayed: completed,
+                resumePositionTicks: completed ? 0 : ticks, seriesName: seriesName, seriesID: seriesID,
+                seasonNumber: season, episodeNumber: episode)
+        }
+    }
+
+    func vodProgressItems() -> [MediaItem] {
+        providers.flatMap { provider in progressRecords(provider.id).values.sorted { $0.updated > $1.updated }.map(\.item) }
+    }
+
+    private func progressRecords(_ provider: UUID) -> [String: VODProgress] {
+        defaults.data(forKey: "vod-progress-\(provider.uuidString)").flatMap {
+            try? JSONDecoder().decode([String: VODProgress].self, from: $0)
+        } ?? [:]
+    }
+
+    fileprivate func recordVODProgress(_ event: PlaybackReportEvent, item: MediaItem) {
+        guard let parsed = IPTVVODItemID.parse(item.id), providers.contains(where: { $0.id == parsed.providerID }) else { return }
+        let ticks: Int64?
+        switch event {
+        case .start(let position, _): ticks = position
+        case .progress(let position, _): ticks = position
+        case .stop(let position): ticks = position
+        }
+        guard let ticks, ticks > 0 else { return }
+        var records = progressRecords(parsed.providerID)
+        records[item.id] = VODProgress(id: item.id, title: item.title, seriesID: item.seriesID,
+            seriesName: item.seriesName, season: item.seasonNumber, episode: item.episodeNumber,
+            runtime: item.runtimeMinutes, ticks: ticks, updated: Date())
+        if let data = try? JSONEncoder().encode(records) {
+            defaults.set(data, forKey: "vod-progress-\(parsed.providerID.uuidString)")
+            homeActivityRevision &+= 1
+        }
+    }
+
+    private func applyingProgress(_ item: MediaItem, provider: UUID) -> MediaItem {
+        guard let progress = progressRecords(provider)[item.id] else { return item }
+        var result = item
+        result.resumePositionTicks = progress.item.resumePositionTicks
+        result.isPlayed = progress.item.isPlayed
+        return result
+    }
     private struct ProbeListKey: Hashable {
         let kind: IPTVVODKind
         let category: String
@@ -540,6 +599,7 @@ final class IPTVService {
         let store = vodStore(providerID: providerID, kind: kind)
         let stateKey = vodKey(providerID: providerID, kind: kind)
         vodCatalogStates[stateKey] = .importing
+        ArtworkDiagnostics.record(.providers, "xtream-migration medium=\(kind.rawValue) state=started retained=\(store.exists) savedTotal=\(store.summary()?.entries ?? 0)")
         do {
             let file = try await downloadFile(from: listURL, maxBytes: IPTVCatalogLimits.maximumCatalogListBytes, what: label)
             defer { try? FileManager.default.removeItem(at: file) }
@@ -550,6 +610,7 @@ final class IPTVService {
             let summary = try await Self.runDetached { try store.build(from: file, kind: kind) }
             guard providers.contains(where: { $0.id == providerID }) else { throw CancellationError() }
             store.saveSummary(summary)
+            ArtworkDiagnostics.record(.providers, "xtream-migration medium=\(kind.rawValue) revision=1 persisted=true total=\(summary.entries) tmdb=\(summary.tmdbCount ?? 0) imdb=\(summary.imdbCount ?? 0) unmatched=\(summary.entries - (summary.tmdbCount ?? 0))")
             var note: String?
             if summary.hitEntryLimit { note = "Showing the first \(IPTVCatalogLimits.maximumVODEntries.formatted()) entries." }
             else if !summary.sourceComplete { note = "The provider response was cut off; showing what was received." }
@@ -557,9 +618,11 @@ final class IPTVService {
             vodCatalogStates[stateKey] = Self.vodState(for: summary)
             markStage(providerID, key: key, state: .ready, count: summary.entries, message: warning)
         } catch is CancellationError {
+            ArtworkDiagnostics.record(.providers, "xtream-migration medium=\(kind.rawValue) state=cancelled retained=\(store.exists)")
             vodCatalogStates[stateKey] = store.exists ? .partial("Refresh was cancelled; showing the saved catalog.") : .notImported
             return
         } catch {
+            ArtworkDiagnostics.record(.providers, "xtream-migration medium=\(kind.rawValue) state=failed retained=\(store.exists)")
             vodCatalogStates[stateKey] = .failed(error.localizedDescription)
             markStage(providerID, key: key, state: .failed, count: nil, message: error.localizedDescription)
         }
@@ -610,6 +673,35 @@ final class IPTVService {
 
     func vodCount(providerID: UUID, kind: IPTVVODKind) -> Int {
         (try? vodStore(providerID: providerID, kind: kind).count()) ?? 0
+    }
+
+    func needsVODMetadataMigration(providerID: UUID, kind: IPTVVODKind) -> Bool {
+        vodStore(providerID: providerID, kind: kind).needsMetadataMigration
+    }
+
+    /// Only a selected detail requests get_vod_info; never used by poster grids/imports.
+    func movieMetadata(itemID: String) async -> MediaItem? {
+        if let expires = movieMetadataReads[itemID], expires > Date() { return await vodItem(id: itemID) }
+        guard let parsed = IPTVVODItemID.parse(itemID), parsed.part == .movie,
+              let numeric = Int(parsed.key), let secret = readSecret(providerID: parsed.providerID),
+              let server = secret.serverURL, let username = secret.username, let password = secret.password,
+              var parts = IPTVXtream.apiURL(server: server, username: username, password: password,
+                  action: "get_vod_info").flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) else {
+            return await vodItem(id: itemID)
+        }
+        parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "vod_id", value: String(numeric))]
+        if let url = parts.url,
+           let data = try? await boundedData(from: url, maxBytes: 2 * 1024 * 1024, what: "movie metadata"),
+           providers.contains(where: { $0.id == parsed.providerID }), !Task.isCancelled {
+            let store = vodStore(providerID: parsed.providerID, kind: .movie)
+            do {
+                let persisted = try await Self.runDetached { try store.saveMetadata(id: numeric, data: data) }
+                if movieMetadataReads.count >= 1000 { movieMetadataReads.removeAll() }
+                movieMetadataReads[itemID] = Date().addingTimeInterval(300)
+                ArtworkDiagnostics.record(.providers, "xtream-detail metadata-persisted=\(persisted)")
+            } catch { ArtworkDiagnostics.record(.providers, "xtream-detail metadata-persisted=false") }
+        }
+        return await vodItem(id: itemID)
     }
 
     /// Manual, read-only diagnostics. The normal import caches slim records, not raw list
@@ -728,8 +820,8 @@ final class IPTVService {
         let kind: IPTVVODKind = parsed.part == .movie ? .movie : .series
         let store = vodStore(providerID: parsed.providerID, kind: kind)
         guard let record = try? await Self.runDetached({ try store.record(id: numeric) }) else { return nil }
-        return IPTVVODMapper.mediaItem(record, providerID: parsed.providerID, kind: kind,
-                                       categoryName: record.categoryID.flatMap { store.categories()[$0] })
+        return applyingProgress(IPTVVODMapper.mediaItem(record, providerID: parsed.providerID, kind: kind,
+                                       categoryName: record.categoryID.flatMap { store.categories()[$0] }), provider: parsed.providerID)
     }
 
     /// Episodes of a series item (`get_series_info`, bounded to 8 MiB), ordered by season/episode.
@@ -745,9 +837,12 @@ final class IPTVService {
         let data = try await boundedData(from: url, maxBytes: 8 * 1024 * 1024, what: "series details")
         let name = (await vodItem(id: itemID))?.title ?? "Series"
         let providerID = parsed.providerID
-        return try await Self.runDetached {
+        let items = try await Self.runDetached {
             try IPTVVODMapper.episodes(from: data, providerID: providerID, seriesItemID: itemID, seriesName: name)
         }
+        if episodeItems.count > 2000 { episodeItems.removeAll() }
+        for item in items { episodeItems[item.id] = item }
+        return items.map { applyingProgress($0, provider: providerID) }
     }
 
     /// Resolves a movie or episode item to a source for the shared `PlaybackCoordinator.start(source:...)`.
@@ -766,8 +861,11 @@ final class IPTVService {
         guard let url = IPTVXtream.vodURL(server: server, username: username, password: password,
                                           part: parsed.part, key: key) else { throw IPTVError.invalidSource }
         let ext = url.pathExtension.lowercased()
+        let item = parsed.part == .movie ? await vodItem(id: itemID) :
+            (episodeItems[itemID] ?? progressRecords(parsed.providerID)[itemID]?.item)
         return PlaybackSource(url: url, httpHeaders: [:], mode: .directPlay, container: ext.isEmpty ? "VOD" : ext,
-                              videoCodec: "—", audioCodec: "—", resolution: "—", isLive: false)
+                              videoCodec: "—", audioCodec: "—", resolution: "—", isLive: false,
+                              reporting: item.map { IPTVVODProgressReporter(service: self, item: $0) })
     }
 
     /// Re-runs one optional stage after a failure (the setup card's Retry).
@@ -1205,6 +1303,14 @@ final class IPTVService {
     private func guideCacheURL(_ id: UUID) -> URL {
         cacheDirectory.appendingPathComponent("guide-\(id.uuidString).json")
     }
+}
+
+@MainActor
+private final class IPTVVODProgressReporter: PlaybackReportTransport {
+    private weak var service: IPTVService?
+    private let item: MediaItem
+    init(service: IPTVService, item: MediaItem) { self.service = service; self.item = item }
+    func send(_ event: PlaybackReportEvent) async throws { service?.recordVODProgress(event, item: item) }
 }
 
 /// Single-pass M3U parser. Behavior carried over from the donor's streaming scanner:

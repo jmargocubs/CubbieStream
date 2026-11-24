@@ -73,6 +73,10 @@ struct ArtworkPipelineTests {
         precondition(bitmap.width == 320 && bitmap.height == 480)
         let decodedKey = key(9_000)
         let rendered = await ArtworkDecoding.image(for: decodedKey, fetch: fetch)
+        let callsBeforeReuse = calls
+        let compatible = await ArtworkDecoding.image(for: key(9_000, width: 256), fetch: fetch)
+        precondition(compatible === rendered && calls == callsBeforeReuse, "A sufficient decoded image must not be fetched/decoded again")
+        precondition(ArtworkDecoding.pixelWidth(406) == ArtworkDecoding.pixelWidth(512), "Nearby poster sizes share one decode bucket")
         let warmStart = ProcessInfo.processInfo.systemUptime
         for _ in 0..<100 {
             precondition(ArtworkDecoding.cachedImage(for: decodedKey) === rendered)

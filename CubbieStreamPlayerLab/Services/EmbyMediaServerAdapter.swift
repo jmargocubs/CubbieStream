@@ -141,6 +141,13 @@ struct EmbyMediaServerAdapter: MediaServerAdapter {
             .map { mediaItem(from: $0, client: cl) }
     }
 
+    func collectionHasItems(session: MediaServerSession, collectionID: String, kind: MediaKind) async throws -> Bool {
+        let type = kind == .movie ? "Movie" : "Series"
+        let page = try await client(for: session).collectionItems(userID: session.userID, collectionID: collectionID,
+            limit: 1, types: type)
+        return page.items.contains { $0.type == type }
+    }
+
     func movieCollectionItemIDs(session: MediaServerSession, collectionID: String) async throws -> Set<String> {
         Set(try await collectionItems(session: session, collectionID: collectionID)
             .filter { $0.kind == .movie }.map(\.id))

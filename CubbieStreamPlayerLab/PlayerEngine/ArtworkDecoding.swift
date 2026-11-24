@@ -2,21 +2,56 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import UIKit
+import os
 
 /// Size-bounded derivatives for artwork surfaces. Download sharing belongs to
 /// LibraryService; this layer also shares the off-main decode among callers.
 @MainActor
 enum ArtworkDecoding {
     nonisolated static let decodedCostLimit = 64 * 1024 * 1024
+    private static var currentCostLimit = decodedCostLimit
     /// NSCache discards every object when iOS backgrounds the app, even under
     /// its cost limit. This store evicts only for the cost limit and for an
     /// explicit memory warning.
     private static let cache = DecodedArtworkCache(limit: decodedCostLimit)
     private static let decodeGate = ArtworkDownloadGate(limit: 3)
     private static var memoryWarningObserver: NSObjectProtocol?
+    private static var backgroundObserver: NSObjectProtocol?
+    private static var playbackActive = false
+    private static var pressured = false
+    private static var hits = 0, compatibleHits = 0, misses = 0, decodes = 0, evictions = 0
+
+    private static func recordAggregate() {
+        let requests = hits + compatibleHits + misses
+        guard requests > 0, requests % 40 == 0 else { return }
+        ArtworkDiagnostics.record(.artwork, "decoded-totals hits=\(hits) compatible=\(compatibleHits) misses=\(misses) decodes=\(decodes) evictions=\(evictions) budgetMiB=\(currentCostLimit / (1024 * 1024))")
+    }
+
+    static func setPlaybackActive(_ active: Bool) {
+        playbackActive = active
+        updateBudget()
+    }
+
+    private static func updateBudget() {
+        let available = os_proc_available_memory()
+        let mib = 1024 * 1024
+        let budget = !pressured && !playbackActive && UIApplication.shared.applicationState == .active
+            ? (available >= 1024 * mib && ProcessInfo.processInfo.physicalMemory >= 6 * 1024 * 1024 * 1024 ? 192 :
+                available >= 768 * mib && ProcessInfo.processInfo.physicalMemory >= 4 * 1024 * 1024 * 1024 ? 128 : 64) : 64
+        let limit = budget * mib
+        guard limit != currentCostLimit else { return }
+        currentCostLimit = limit
+        cache.resize(limit: limit)
+        ArtworkDiagnostics.record(.artwork, "decoded-budget mib=\(budget) availableMiB=\(available / mib) playback=\(playbackActive) pressure=\(pressured)")
+    }
+
+    static func retainVisible(_ key: ArtworkRequestKey) { cache.retainVisible(key) }
+    static func releaseVisible(_ key: ArtworkRequestKey) { cache.releaseVisible(key) }
 
     private static func installMemoryWarningHandler() {
         guard memoryWarningObserver == nil else { return }
+        backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+            object: nil, queue: .main) { _ in Task { @MainActor in updateBudget() } }
         memoryWarningObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
@@ -48,7 +83,7 @@ enum ArtworkDecoding {
 
     static func pixelWidth(_ width: CGFloat) -> Int {
         guard width.isFinite else { return 480 }
-        return Int((min(1600, max(120, width)) / 32).rounded(.up)) * 32
+        return [128, 192, 256, 384, 512, 768, 1024, 1280, 1600].first { CGFloat($0) >= width } ?? 1600
     }
 
     // Separate from the authenticated transport: no cookies, server auth headers,
@@ -96,8 +131,7 @@ enum ArtworkDecoding {
     // pipeline (our ImageIO thumbnail decoder accounts for source aspect).
     private static let cardWidths = (0...12).map { Int((128 * pow(2.0, Double($0) / 3)).rounded()) }
     static func cardPixelWidth(_ width: CGFloat) -> Int {
-        let pixels = pixelWidth(width)
-        return cardWidths.first { $0 >= pixels } ?? pixels
+        pixelWidth(width)
     }
 
 #if DEBUG || ARTWORK_DIAGNOSTICS
@@ -129,6 +163,8 @@ enum ArtworkDecoding {
     /// downloads are left running so a visible card can store its result again.
     static func purgeForMemoryWarning() {
         installMemoryWarningHandler()
+        pressured = true
+        updateBudget()
 #if DEBUG || ARTWORK_DIAGNOSTICS
         ArtworkCacheMonitor.noteMemoryWarning()
 #endif
@@ -157,12 +193,20 @@ enum ArtworkDecoding {
                       fetch: @escaping @MainActor (URL) async -> Data?) async -> UIImage? {
         installMemoryWarningHandler()
         guard !Task.isCancelled else { return nil }
+        updateBudget()
         if let cached = cache.image(for: key) {
+            hits += 1; recordAggregate()
 #if DEBUG || ARTWORK_DIAGNOSTICS
             ArtworkDiagnostics.record("decoded-hit asset=\(ArtworkDiagnostics.asset(key.url)) width=\(key.pixelWidth)")
 #endif
             return cached
         }
+        if let variant = cache.variant(for: key), variant.1 {
+            compatibleHits += 1; recordAggregate()
+            ArtworkDiagnostics.record(.artwork, "decoded-compatible-hit width=\(key.pixelWidth)")
+            return variant.0
+        }
+        misses += 1; recordAggregate()
         let waiterID = UUID()
         let decodeKey = DecodeKey(artwork: key, cacheOnly: ArtworkRequestKey.cachedSiloAsset(key.url) != nil)
         let work: DecodeWork
@@ -196,6 +240,7 @@ enum ArtworkDecoding {
                 let decoded = await Task.detached(priority: sharedLane.isVisible ? .userInitiated : .utility) {
                     decode(data: data, targetPixelWidth: key.pixelWidth, longestEdge: longestEdge)
                 }.value
+                decodes += 1
                 await decodeGate.release()
 #if DEBUG || ARTWORK_DIAGNOSTICS
                 ArtworkDiagnostics.record("decode asset=\(ArtworkDiagnostics.asset(key.url)) width=\(key.pixelWidth) bytes=\(data.count) ms=\(ArtworkDiagnostics.milliseconds(since: decodeStartedAt)) success=\(decoded != nil)")
@@ -209,6 +254,7 @@ enum ArtworkDecoding {
                 let cost = decoded.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
                 let storedCost = max(1, cost)
                 let evicted = cache.store(decoded, for: key, cost: storedCost)
+                evictions += evicted.count
 #if DEBUG || ARTWORK_DIAGNOSTICS
                 if cache.image(for: key) != nil {
                     ArtworkCacheMonitor.willStore(image: decoded, key: key, cost: storedCost)
@@ -281,6 +327,24 @@ private final class DecodedArtworkCache {
     private var budget: ArtworkMemoryBudget<ArtworkRequestKey>
     private var images: [ArtworkRequestKey: UIImage] = [:]
     private var sizes: [String: Set<ArtworkRequestKey>] = [:]
+    private var visible: [String: Int] = [:]
+
+    func retainVisible(_ key: ArtworkRequestKey) { visible[key.sourceID, default: 0] += 1 }
+    func releaseVisible(_ key: ArtworkRequestKey) {
+        let count = max(0, (visible[key.sourceID] ?? 0) - 1)
+        visible[key.sourceID] = count == 0 ? nil : count
+    }
+    func resize(limit: Int) {
+        budget.protectedKeys = Set(images.keys.filter { visible[$0.sourceID] != nil })
+        for eviction in budget.resize(limit: limit) {
+            sizes[eviction.key.sourceID]?.remove(eviction.key)
+            if let image = images.removeValue(forKey: eviction.key) {
+#if DEBUG || ARTWORK_DIAGNOSTICS
+                ArtworkCacheMonitor.didEvict(image: image)
+#endif
+            }
+        }
+    }
 
     init(limit: Int) {
         budget = ArtworkMemoryBudget(limit: limit, countLimit: 256)
@@ -303,8 +367,15 @@ private final class DecodedArtworkCache {
     }
 
     func store(_ image: UIImage, for key: ArtworkRequestKey, cost: Int) -> [UIImage] {
-        let removedKeys = budget.store(key: key, cost: cost)
+        budget.protectedKeys = Set(images.keys.filter { visible[$0.sourceID] != nil })
+        // A sufficient replacement supersedes smaller derivatives of this exact scoped asset.
         var removed: [UIImage] = []
+        for old in sizes[key.sourceID] ?? [] where old != key && old.pixelWidth <= key.pixelWidth {
+            budget.remove(old)
+            sizes[key.sourceID]?.remove(old)
+            if let previous = images.removeValue(forKey: old) { removed.append(previous) }
+        }
+        let removedKeys = budget.store(key: key, cost: cost)
         for eviction in removedKeys {
             let sourceID = eviction.key.sourceID
             sizes[sourceID]?.remove(eviction.key)

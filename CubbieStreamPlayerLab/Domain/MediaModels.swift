@@ -65,9 +65,9 @@ struct MediaItem: Identifiable, Hashable {
     let runtimeMinutes: Int?
     let dateCreated: String?
     let rating: Double?
-    let isPlayed: Bool
+    var isPlayed: Bool
     let isFavorite: Bool
-    let resumePositionTicks: Int64
+    var resumePositionTicks: Int64
     let seriesName: String?
     let seriesID: String?
     let seasonNumber: Int?

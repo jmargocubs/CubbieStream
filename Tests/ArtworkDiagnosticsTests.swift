@@ -17,8 +17,8 @@ struct ArtworkDiagnosticsTests {
 
         let url = URL(string: "https://fixture.invalid/Items/abc/Images/Backdrop/0?tag=t")!
         precondition(ArtworkDiagnostics.kind(url) == "backdrop")
-        precondition(ArtworkDiagnostics.media("02c10305-b6e1-0400-0000-000000000000") == "02c10305")
-        precondition(ArtworkDiagnostics.media("short") == "short")
+        precondition(ArtworkDiagnostics.media("02c10305-b6e1-0400-0000-000000000000") == ArtworkDiagnostics.token("02c10305-b6e1-0400-0000-000000000000"))
+        precondition(ArtworkDiagnostics.media("short") == ArtworkDiagnostics.token("short"))
         precondition(ArtworkDiagnostics.availableArt(primary: true, thumb: false, backdrop: true) == "primary,backdrop")
         precondition(ArtworkDiagnostics.availableArt(primary: false, thumb: false, backdrop: false) == "none")
 

@@ -21,13 +21,19 @@ struct ArtworkMemoryBudgetTests {
         precondition(replaced.isEmpty)
         precondition(budget.residentCost == 90)
 
+        budget.protectedKeys = ["c"]
+        let protectedEviction = budget.store(key: "d", cost: 40)
+        precondition(protectedEviction.map(\.key) == ["a"], "Visible keys are preferred over unprotected newer entries")
+        let pressure = budget.resize(limit: 50)
+        precondition(pressure.map(\.key) == ["d"] && budget.contains("c"))
+
         precondition(budget.store(key: "huge", cost: 500).isEmpty)
         precondition(!budget.contains("huge"), "One entry larger than the budget is not retained")
-        precondition(budget.contains("a"))
-        precondition(budget.residentCost == 90)
+        precondition(budget.contains("c"))
+        precondition(budget.residentCost == 40)
 
         let cleared = budget.removeAll()
-        precondition(cleared.count == 2)
+        precondition(cleared.count == 1)
         precondition(budget.residentCount == 0)
         precondition(budget.residentCost == 0)
         print("Artwork memory budget tests passed")

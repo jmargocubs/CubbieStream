@@ -370,30 +370,23 @@ struct MoviesTabView: View {
                 var seen = Set<String>()
                 var offset = 0
                 while !Task.isCancelled {
-                    let page = try await runtime.movieCollections(providerID: provider, offset: offset)
+                    let page = try await runtime.movieCollections(providerID: provider, offset: offset,
+                                                                  kind: isTelevision ? .series : .movie)
                     let fresh = page.items.filter { seen.insert($0.id).inserted }
                     for collection in fresh {
-                        if isTelevision {
-                            do {
-                                let content = try await runtime.collectionContents(providerID: provider, collectionID: collection.id, kind: .series)
-                                if !content.members.isEmpty {
-                                    results.append(MovieCollectionRoute(providerID: provider, collection: collection, seriesContent: content))
-                                }
-                            } catch { failed = true }
-                        } else {
-                            results.append(MovieCollectionRoute(providerID: provider, collection: collection))
-                        }
+                        results.append(MovieCollectionRoute(providerID: provider, collection: collection))
                     }
                     if isTelevision, !results.isEmpty, !Task.isCancelled, key == collectionsKey {
                         collections = sortedCollections(results)
                         collectionLoadID = key
                     }
                     if fresh.count != page.items.count { throw CollectionPageError.incomplete }
-                    offset += page.items.count
+                    let consumed = page.sourceCount ?? page.items.count
+                    offset += consumed
                     if let total = page.totalCount {
                         if offset >= total { break }
-                        if page.items.isEmpty { throw CollectionPageError.incomplete }
-                    } else if page.items.count < 100 { break }
+                        if consumed == 0 { throw CollectionPageError.incomplete }
+                    } else if consumed < 100 { break }
                 }
             } catch { failed = true }
         }

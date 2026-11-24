@@ -211,9 +211,9 @@ struct EmbyAPIClient: Sendable {
                              reportedTotalCount: response.totalRecordCount)
     }
 
-    func collectionItems(userID: String, collectionID: String, startIndex: Int = 0, limit: Int = 100) async throws -> EmbyItemsPage {
+    func collectionItems(userID: String, collectionID: String, startIndex: Int = 0, limit: Int = 100, types: String = "Movie,Series") async throws -> EmbyItemsPage {
         let response: EmbyItemsResponse = try await request(
-            path: "Users/\(userID)/Items?ParentId=\(collectionID)&IncludeItemTypes=Movie,Series&StartIndex=\(startIndex)&Limit=\(limit)&Recursive=true&Fields=Overview,Genres,People,ProviderIds,Chapters&EnableUserData=true")
+            path: "Users/\(userID)/Items?ParentId=\(collectionID)&IncludeItemTypes=\(types)&StartIndex=\(startIndex)&Limit=\(limit)&Recursive=true&Fields=Overview,Genres,People,ProviderIds,Chapters&EnableUserData=true")
         return EmbyItemsPage(items: response.items, totalCount: response.totalRecordCount ?? startIndex + response.items.count,
                              reportedTotalCount: response.totalRecordCount)
     }

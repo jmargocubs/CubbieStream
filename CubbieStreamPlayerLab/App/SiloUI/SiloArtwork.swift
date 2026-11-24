@@ -144,6 +144,8 @@ struct SiloURLArtwork: View {
     @State private var decodedKey: ArtworkRequestKey?
     @State private var loadedMedia: String?
     @State private var settledKeys: [ArtworkRequestKey]?
+    @State private var visibleKey: ArtworkRequestKey?
+    @State private var isVisible = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // Remember which decoded asset was painted, not the bitmap itself. Recreated
@@ -182,7 +184,21 @@ struct SiloURLArtwork: View {
             }
         }
         .clipped()
+        .onAppear {
+            isVisible = true
+            if let key = shown?.0 { ArtworkDecoding.retainVisible(key); visibleKey = key }
+        }
+        .onDisappear {
+            isVisible = false
+            if let key = visibleKey { ArtworkDecoding.releaseVisible(key) }
+            visibleKey = nil
+        }
         .onChange(of: shown?.0, initial: true) { _, presented in
+            if isVisible, visibleKey != presented {
+                if let key = visibleKey { ArtworkDecoding.releaseVisible(key) }
+                if let presented { ArtworkDecoding.retainVisible(presented) }
+                visibleKey = presented
+            }
             if let retentionID, let presented {
                 Self.presentations.setObject(PresentedKey(presented), forKey: retentionID as NSString)
             }

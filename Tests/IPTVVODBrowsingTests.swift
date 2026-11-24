@@ -102,6 +102,15 @@ private final class VODStub: URLProtocol, @unchecked Sendable {
         precondition(browse.detail?.title == "Series Seven" && browse.episodes.count == 1)
         let episodeSource = try await browse.playbackSource(for: browse.episodes[0])
         precondition(episodeSource.url.path == "/series/a/p/71.mp4")
+        precondition(episodeSource.reporting != nil, "IPTV episodes must use local progress reporting")
+        try await episodeSource.reporting?.send(.progress(positionTicks: 900_000_000, isPaused: false))
+        let resumedEpisodes = try await service.seriesEpisodes(itemID: browse.detail!.id)
+        precondition(resumedEpisodes[0].resumePositionTicks == 900_000_000)
+        try await source.reporting?.send(.stop(positionTicks: 600_000_000))
+        let restartedProgress = IPTVService(keychain: keychain, session: session, defaults: defaults,
+            cacheDirectory: cache, retryDelays: [])
+        precondition(restartedProgress.vodProgressItems().contains { $0.resumePositionTicks == 900_000_000 })
+        precondition(restartedProgress.vodProgressItems().contains { $0.resumePositionTicks == 600_000_000 })
         await browse.select(providerID: second, kind: .series)
         do { _ = try await browse.playbackSource(for: browse.episodes.first ??
             MediaItem(id: IPTVVODItemID.make(providerID: first, part: .episode, key: "71.mp4"),
@@ -126,6 +135,13 @@ private final class VODStub: URLProtocol, @unchecked Sendable {
         VODStub.routes[a + "&action=get_vod_streams&category_id=2"] = (503, Data())
         let repeated = await service.probeVODMetadata().joined(separator: "\n")
         precondition(repeated.contains("get_vod_streams: cached category response evidence"))
+        let selectedMovieID = IPTVVODItemID.make(providerID: first, part: .movie, key: "1")
+        let enrichedMovie = await service.movieMetadata(itemID: selectedMovieID)
+        precondition(enrichedMovie?.tmdbID == 42 && enrichedMovie?.imdbID == "tt1234")
+        let restartedMetadata = IPTVService(keychain: keychain, session: session, defaults: defaults,
+            cacheDirectory: cache, retryDelays: [])
+        let persistedMovie = await restartedMetadata.vodItem(id: selectedMovieID)
+        precondition(persistedMovie?.tmdbID == 42 && persistedMovie?.imdbID == "tt1234")
         let episodeOnly = try XtreamVODMetadataProbe.detail(Data(#"{"episodes":{"1":[{"info":{"tmdb_id":123,"imdb_id":"tt1234"}}]}}"#.utf8),
                                                             kind: .series, redactor: .init(secrets: []))
         precondition(!episodeOnly.tmdb && !episodeOnly.imdb && episodeOnly.fields.contains { $0.contains("episodes.<season>[].info.tmdb_id") })
@@ -147,12 +163,12 @@ private final class VODStub: URLProtocol, @unchecked Sendable {
         // A cut-off list is explicitly partial, never silently presented as complete.
         VODStub.routes[a + "&action=get_vod_streams"] = (200, Data(#"[{"stream_id":999,"name":"Refreshed"},"#.utf8))
         await browse.refresh()
-        if case .partial = browse.catalogState {} else { fatalError("Partial import state missing") }
+        if case .failed = browse.catalogState {} else { fatalError("Incomplete replacement must fail without replacing saved data") }
         precondition(browse.items.map(\.title) == ["Refreshed"])
         let restored = IPTVService(keychain: keychain, session: session, defaults: defaults,
                                    cacheDirectory: cache, retryDelays: [])
-        if case .partial = restored.vodCatalogState(providerID: first, kind: .movie) {}
-        else { fatalError("Partial import state must survive app restart") }
+        if case .ready = restored.vodCatalogState(providerID: first, kind: .movie) {}
+        else { fatalError("Last validated catalog must survive app restart") }
         print("IPTV VOD browsing tests passed")
     }
 }

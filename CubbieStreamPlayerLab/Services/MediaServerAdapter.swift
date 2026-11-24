@@ -26,6 +26,7 @@ struct MediaServerPage {
 }
 
 struct MediaServerCollectionPage {
+    var sourceCount: Int? = nil
     let items: [MediaCollection]
     /// nil only for providers without a reported count.
     let totalCount: Int?
@@ -103,6 +104,7 @@ protocol MediaServerAdapter: MediaSegmentProvider, Sendable {
     func collectionPage(session: MediaServerSession, startIndex: Int) async throws -> MediaServerCollectionPage
     /// The movies and series inside one collection. Optional.
     func collectionItems(session: MediaServerSession, collectionID: String) async throws -> [MediaItem]
+    func collectionHasItems(session: MediaServerSession, collectionID: String, kind: MediaKind) async throws -> Bool
     func movieCollectionItemIDs(session: MediaServerSession, collectionID: String) async throws -> Set<String>
     func seriesCollectionItemIDs(session: MediaServerSession, collectionID: String) async throws -> Set<String>
     func movieCatalogPage(session: MediaServerSession, startIndex: Int) async throws -> MediaServerPage
@@ -114,6 +116,9 @@ extension MediaSegmentProvider {
 }
 
 extension MediaServerAdapter {
+    func collectionHasItems(session: MediaServerSession, collectionID: String, kind: MediaKind) async throws -> Bool {
+        throw MediaServerError.unsupportedOperation
+    }
     func collectionPage(session: MediaServerSession, startIndex: Int) async throws -> MediaServerCollectionPage {
         MediaServerCollectionPage(items: try await collections(session: session, startIndex: startIndex), totalCount: nil)
     }

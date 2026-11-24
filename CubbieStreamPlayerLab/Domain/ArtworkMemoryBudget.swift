@@ -17,7 +17,8 @@ struct ArtworkMemoryBudget<Key: Hashable> {
     private var entries: [Key: Entry] = [:]
     private var stamp: UInt64 = 0
     private(set) var residentCost = 0
-    let limit: Int
+    private(set) var limit: Int
+    var protectedKeys: Set<Key> = []
     let countLimit: Int
 
     init(limit: Int, countLimit: Int = .max) {
@@ -26,6 +27,11 @@ struct ArtworkMemoryBudget<Key: Hashable> {
     }
 
     var residentCount: Int { entries.count }
+
+    mutating func resize(limit: Int) -> [Eviction] {
+        self.limit = max(1, limit)
+        return evictOverflow()
+    }
 
     func contains(_ key: Key) -> Bool { entries[key] != nil }
 
@@ -64,7 +70,10 @@ struct ArtworkMemoryBudget<Key: Hashable> {
     private mutating func evictOverflow() -> [Eviction] {
         var evicted: [Eviction] = []
         while residentCost > limit || entries.count > countLimit,
-              let oldest = entries.min(by: { $0.value.stamp < $1.value.stamp }) {
+              let oldest = entries.min(by: {
+                  if protectedKeys.contains($0.key) != protectedKeys.contains($1.key) { return !protectedKeys.contains($0.key) }
+                  return $0.value.stamp < $1.value.stamp
+              }) {
             entries[oldest.key] = nil
             residentCost -= oldest.value.cost
             evicted.append(Eviction(key: oldest.key, cost: oldest.value.cost))

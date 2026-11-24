@@ -195,14 +195,55 @@ final class UnifiedLibraryRuntime {
         defer { isPreparing = false }
         var current = Set<UnifiedProviderID>()
         var restored: [UnifiedProviderID: (any MediaServerAdapter, MediaServerSession)] = [:]
+        var jellyfin: [(SavedConnection, String, SiloMediaServerAdapter, MediaServerSession)] = []
         for connection in connectionStore?.connections ?? [] {
             guard connection.provider.isAvailable,
                   let credential = connectionStore?.credential(for: connection.id),
                   let adapter = MediaServerAdapterFactory.adapter(for: connection.provider),
                   let session = adapter.restoreSession(from: credential) else { continue }
+            if connection.provider == .jellyfin {
+                guard let adapter = adapter as? SiloMediaServerAdapter,
+                      connection.serverURL == session.serverURL.absoluteString,
+                      connection.userID == session.userID else { continue }
+                jellyfin.append((connection, credential, adapter, session))
+                continue
+            }
             let id = UnifiedProviderMapping.mediaServerID(connectionID: connection.id)
             current.insert(id)
             restored[id] = (adapter, session)
+        }
+        // Inactive saved Jellyfin accounts can also feed the unified catalog. Verify their tokens
+        // before registration, without changing the other providers' restore rules.
+        await withTaskGroup(of: (Int, Bool, Bool).self) { group in
+            for (offset, (_, _, adapter, session)) in jellyfin.enumerated() {
+                group.addTask {
+                    do {
+                        _ = try await adapter.validateJellyfinSession(session)
+                        return (offset, true, false)
+                    } catch JellyfinAPIError.unauthorized {
+                        return (offset, false, true)
+                    } catch {
+                        return (offset, false, false)
+                    }
+                }
+            }
+            for await (offset, verified, revoked) in group {
+                let (connection, credential, adapter, session) = jellyfin[offset]
+                guard !Task.isCancelled, connectionStore?.credential(for: connection.id) == credential else { continue }
+                if revoked { connectionStore?.clearCredential(id: connection.id) }
+                if verified {
+                    let id = UnifiedProviderMapping.mediaServerID(connectionID: connection.id)
+                    current.insert(id)
+                    restored[id] = (adapter, session)
+                }
+            }
+        }
+        if Task.isCancelled {
+            if needsPrepareAgain {
+                needsPrepareAgain = false
+                Task { await prepare(iptv: iptv) }
+            }
+            return
         }
         if let nativeSilo {
             let source = UnifiedNativeSiloSource(session: nativeSilo)

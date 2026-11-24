@@ -8,12 +8,15 @@ private final class JellyfinStub: URLProtocol {
     nonisolated(unsafe) static var playbackInfo = Data()
     /// Status codes forced for a route, keyed by path suffix (`/Users/AuthenticateByName`).
     nonisolated(unsafe) static var statusOverrides: [String: Int] = [:]
+    nonisolated(unsafe) static var bodyOverrides: [String: String] = [:]
 
-    static func reset(playbackInfo: String, statusOverrides: [String: Int] = [:]) {
+    static func reset(playbackInfo: String = "{}", statusOverrides: [String: Int] = [:],
+                      bodyOverrides: [String: String] = [:]) {
         lock.lock(); defer { lock.unlock() }
         requests = []
         self.playbackInfo = Data(playbackInfo.utf8)
         self.statusOverrides = statusOverrides
+        self.bodyOverrides = bodyOverrides
     }
     static func snapshot() -> [(url: URL, method: String, headers: [String: String], body: Data?)] {
         lock.lock(); defer { lock.unlock() }
@@ -39,21 +42,39 @@ private final class JellyfinStub: URLProtocol {
         Self.requests.append((url, request.httpMethod ?? "GET", request.allHTTPHeaderFields ?? [:], body))
         let info = Self.playbackInfo
         let overrides = Self.statusOverrides
+        let bodies = Self.bodyOverrides
+        let pollCount = Self.requests.filter { $0.url.path.hasSuffix("/QuickConnect/Connect") }.count
         Self.lock.unlock()
         let path = url.path
         var json: Data
         var status = 200
-        if path.hasSuffix("/Users/AuthenticateByName") {
+        // Synthetic fields from the 10.10.7 and 10.11.0 OpenAPI contracts; no live credentials.
+        if path.hasSuffix("/Users/AuthenticateByName") || path.hasSuffix("/Users/AuthenticateWithQuickConnect") {
             json = Data(#"{"AccessToken":"jf-token","User":{"Id":"user-1","Name":"Jon"}}"#.utf8)
+        } else if path.hasSuffix("/QuickConnect/Enabled") {
+            json = Data("true".utf8)
+        } else if path.hasSuffix("/QuickConnect/Initiate") {
+            json = Data(#"{"Code":"012345","Secret":"fixture+secret&value","Authenticated":false}"#.utf8)
+        } else if path.hasSuffix("/QuickConnect/Connect") {
+            json = Data(#"{"Secret":"fixture+secret&value","Authenticated":\#(pollCount >= 2)}"#.utf8)
+        } else if path.hasSuffix("/Users/Me") {
+            json = Data(#"{"Id":"user-1","Name":"Jon"}"#.utf8)
+        } else if path.hasSuffix("/Sessions/Logout") {
+            json = Data(); status = 204
         } else if path.hasSuffix("/PlaybackInfo") {
             json = info
         } else if path.hasSuffix("/System/Info/Public") {
             json = Data(#"{"ServerName":"Den","Version":"10.10.3","Id":"srv","ProductName":"Jellyfin Server"}"#.utf8)
         } else if path.contains("/Sessions/Playing") {
             json = Data(); status = 204
+        } else if path.hasSuffix("/System/Info") {
+            json = Data(#"{"ServerName":"Fixture","Version":"10.11.0"}"#.utf8)
+        } else if path.contains("/Items") || path.hasSuffix("/Views") || path.hasSuffix("/Shows/NextUp") || path.hasSuffix("/Genres") {
+            json = Data(#"{"Items":[],"TotalRecordCount":0}"#.utf8)
         } else {
             json = Data(#"{}"#.utf8); status = 404
         }
+        if let body = bodies.first(where: { path.hasSuffix($0.key) })?.value { json = Data(body.utf8) }
         if let forced = overrides.first(where: { path.hasSuffix($0.key) })?.value {
             status = forced
             // An error body that echoes secrets must never surface in errors or logs.
@@ -68,6 +89,19 @@ private final class JellyfinStub: URLProtocol {
     override func stopLoading() {}
 }
 
+private final class JellyfinFixtureMetadata: ConnectionMetadataStorage {
+    var values: [String: Data] = [:]
+    func read(key: String) throws -> Data? { values[key] }
+    func write(_ data: Data, key: String) throws { values[key] = data }
+}
+
+private final class JellyfinFixtureCredentials: SessionStorage {
+    var values = ["session": "untouched legacy value"]
+    func read(account: String) -> String? { values[account] }
+    func save(_ value: String, account: String) throws { values[account] = value }
+    func delete(account: String) { values[account] = nil }
+}
+
 @main
 struct KyroXJellyfinTests {
     static let identity = MediaBrowserClientIdentity(client: "Kyro X", device: "iPhone", deviceID: "dev-1", version: "1.0")
@@ -76,6 +110,11 @@ struct KyroXJellyfinTests {
         authorizationFormat()
         subpathResolution()
         try await jellyfinSignInAndPlayback()
+        try await quickConnectContract()
+        try await quickConnectFailures()
+        try await quickConnectCancellation()
+        try await savedSessionLifecycle()
+        try await quickConnectSavedConnection()
         try await rejectedCredentialsAreNormalized()
         try await signedInFailuresKeepTheSession()
         try await wrongListenerIsExplained()
@@ -94,6 +133,178 @@ struct KyroXJellyfinTests {
 
     static let jellyfinSession = MediaServerSession(serverURL: URL(string: "https://host.example.test")!,
                                                     userID: "user-1", userName: "Jon", credential: "jf-token")
+
+    static let proxy = URL(string: "https://fixture.invalid:8443/media/jellyfin/")!
+
+    @MainActor
+    static func quickConnectContract() async throws {
+        JellyfinStub.reset()
+        let api = JellyfinAPIClient(serverURL: proxy, clientIdentity: identity, session: stubbedSession())
+        var code: String?
+        let result = try await api.quickConnect(onCode: { code = $0 }, pollInterval: .zero)
+        precondition(code == "012345" && result.accessToken == "jf-token")
+        let requests = JellyfinStub.snapshot()
+        precondition(requests.map(\.method) == ["GET", "POST", "GET", "GET", "POST"])
+        precondition(requests.map { $0.url.path } == [
+            "/QuickConnect/Enabled", "/QuickConnect/Initiate", "/QuickConnect/Connect",
+            "/QuickConnect/Connect", "/Users/AuthenticateWithQuickConnect"
+        ].map { "/media/jellyfin" + $0 })
+        precondition(requests.allSatisfy { $0.url.host == proxy.host && $0.url.port == 8443 })
+        precondition(requests[2].url.absoluteString.contains("secret=fixture%2Bsecret%26value"))
+        let body = try JSONDecoder().decode([String: String].self, from: requests[4].body!)
+        precondition(body == ["Secret": "fixture+secret&value"])
+        precondition(requests.allSatisfy { $0.headers["Authorization"]?.contains("Token=") == false })
+        precondition(requests.allSatisfy { $0.headers["Cache-Control"] == "no-store" })
+
+        let adapter = SiloMediaServerAdapter(session: stubbedSession(), flavor: .jellyfin(identity))
+        let context = MediaServerSession(serverURL: proxy, userID: result.user.id,
+                                         userName: result.user.name, credential: result.accessToken)
+        let verified = try await adapter.validateJellyfinSession(context)
+        precondition(verified.id == "user-1")
+        try await adapter.endJellyfinSession(context)
+        let authenticated = Array(JellyfinStub.snapshot().suffix(2))
+        precondition(authenticated.map(\.method) == ["GET", "POST"])
+        precondition(authenticated.map { $0.url.path } == ["/media/jellyfin/Users/Me", "/media/jellyfin/Sessions/Logout"])
+        precondition(authenticated.allSatisfy { $0.headers["Authorization"]?.contains("Token=\"jf-token\"") == true })
+    }
+
+    static func quickConnectFailures() async throws {
+        let api = JellyfinAPIClient(serverURL: proxy, clientIdentity: identity, session: stubbedSession())
+        JellyfinStub.reset(bodyOverrides: ["/QuickConnect/Enabled": "false"])
+        do {
+            _ = try await api.quickConnect(onCode: { _ in preconditionFailure("No code expected") })
+            preconditionFailure("Disabled")
+        } catch JellyfinConnectionError.quickConnectDisabled {}
+        precondition(JellyfinStub.snapshot().count == 1)
+
+        JellyfinStub.reset(statusOverrides: ["/QuickConnect/Connect": 404])
+        do {
+            _ = try await api.quickConnect(onCode: { _ in }, pollInterval: .zero)
+            preconditionFailure("Expired server-side code")
+        } catch JellyfinConnectionError.quickConnectExpired {}
+        precondition(JellyfinStub.snapshot().count == 3)
+
+        JellyfinStub.reset()
+        do {
+            _ = try await api.quickConnect(onCode: { _ in }, timeout: .zero, pollInterval: .zero)
+            preconditionFailure("Expired local deadline")
+        } catch JellyfinConnectionError.quickConnectExpired {}
+        precondition(JellyfinStub.snapshot().count == 2)
+
+        JellyfinStub.reset(statusOverrides: ["/Users/AuthenticateWithQuickConnect": 400])
+        do {
+            _ = try await api.quickConnect(onCode: { _ in }, pollInterval: .zero)
+            preconditionFailure("Rejected exchange")
+        } catch JellyfinConnectionError.quickConnectExchangeRejected {}
+    }
+
+    static func quickConnectCancellation() async throws {
+        JellyfinStub.reset()
+        let api = JellyfinAPIClient(serverURL: proxy, clientIdentity: identity, session: stubbedSession())
+        let (codes, continuation) = AsyncStream<String>.makeStream()
+        let task = Task {
+            try await api.quickConnect(onCode: { continuation.yield($0) }, pollInterval: .seconds(30))
+        }
+        for await code in codes {
+            precondition(code == "012345")
+            break
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            preconditionFailure("Cancelled flow completed")
+        } catch is CancellationError {}
+        precondition(JellyfinStub.snapshot().count == 2, "Cancelled challenge must not poll or exchange")
+    }
+
+    @MainActor
+    static func savedSessionLifecycle() async throws {
+        let credentials = JellyfinFixtureCredentials()
+        let store = try ConnectionStore(metadata: JellyfinFixtureMetadata(), credentials: credentials)
+        let adapter = SiloMediaServerAdapter(session: stubbedSession(), flavor: .jellyfin(identity))
+        func service(restore: Bool = true) -> LibraryService {
+            LibraryService(keychain: credentials, connectionStore: store, adapter: adapter,
+                           introDB: nil, restoresActiveSession: restore)
+        }
+        JellyfinStub.reset()
+        let login = service(restore: false)
+        login.serverURL = proxy
+        await login.login(username: "Jon", password: "fixture-password")
+        precondition(login.isAuthenticated && store.connections.map(\.provider) == [.jellyfin])
+        let id = try unwrap(store.activeConnectionID)
+        let original = try unwrap(store.credential(for: id))
+        precondition(credentials.values["session"] == "untouched legacy value")
+        precondition(JellyfinStub.snapshot().map { $0.url.path } == [
+            "/media/jellyfin/Users/AuthenticateByName", "/media/jellyfin/Users/Me"
+        ])
+        precondition(store.activeConnection?.serverURL == proxy.absoluteString)
+
+        for status in [403, 503] {
+            JellyfinStub.reset(statusOverrides: ["/Users/Me": status])
+            let restored = service()
+            precondition(!restored.isAuthenticated)
+            await restored.restoreSavedSessionIfNeeded()
+            precondition(!restored.isAuthenticated && restored.canRetryJellyfinValidation)
+            precondition(store.credential(for: id) == original)
+        }
+        JellyfinStub.reset(bodyOverrides: ["/Users/Me": #"{"Id":"another-user","Name":"Other"}"#])
+        let mismatch = service()
+        await mismatch.restoreSavedSessionIfNeeded()
+        precondition(!mismatch.isAuthenticated && store.credential(for: id) == original)
+
+        JellyfinStub.reset()
+        let valid = service()
+        await valid.restoreSavedSessionIfNeeded()
+        precondition(valid.isAuthenticated && store.credential(for: id) == original)
+
+        JellyfinStub.reset(statusOverrides: ["/Users/Me": 401])
+        let revoked = service()
+        await revoked.restoreSavedSessionIfNeeded()
+        precondition(!revoked.isAuthenticated && !revoked.canRetryJellyfinValidation)
+        precondition(store.credential(for: id) == nil && store.activeConnectionID == id)
+        precondition(credentials.values["session"] == "untouched legacy value")
+    }
+
+    private static func unwrap<T>(_ value: T?) throws -> T {
+        guard let value else { throw JellyfinAPIError.invalidResponse("Missing fixture value") }
+        return value
+    }
+
+    @MainActor
+    static func quickConnectSavedConnection() async throws {
+        let credentials = JellyfinFixtureCredentials()
+        let store = try ConnectionStore(metadata: JellyfinFixtureMetadata(), credentials: credentials)
+        let old = #"{"serverURL":"https://fixture.invalid:8443/media/jellyfin/","token":"previous-fixture-token","userID":"user-1","userName":"Jon"}"#
+        let connection = try store.saveSession(old, provider: .jellyfin, connectionID: nil, displayName: "Fixture",
+                                               serverURL: proxy.absoluteString, serverID: "fixture-server", userID: "user-1")
+        let adapter = SiloMediaServerAdapter(session: stubbedSession(), flavor: .jellyfin(identity))
+        let service = LibraryService(keychain: credentials, connectionStore: store, adapter: adapter,
+                                     introDB: nil, restoresActiveSession: false)
+        service.serverURL = proxy
+        service.reauthenticatingConnectionID = connection.id
+        JellyfinStub.reset()
+        let (codes, signal) = AsyncStream<String>.makeStream()
+        let cancelled = Task { await service.loginJellyfinQuickConnect(shouldCommit: { true }) { signal.yield($0) } }
+        for await code in codes {
+            precondition(code == "012345")
+            break
+        }
+        cancelled.cancel()
+        await cancelled.value
+        precondition(!service.isAuthenticated && store.credential(for: connection.id) == old)
+        precondition(JellyfinStub.snapshot().count == 2)
+
+        JellyfinStub.reset(bodyOverrides: [
+            "/QuickConnect/Connect": #"{"Secret":"fixture+secret&value","Authenticated":true}"#
+        ])
+        await service.loginJellyfinQuickConnect(shouldCommit: { true }) { _ in }
+        precondition(service.isAuthenticated)
+        precondition(store.connections.count == 1 && store.activeConnectionID == connection.id)
+        precondition(store.activeConnection?.serverID == "fixture-server")
+        precondition(store.credential(for: connection.id)?.contains("jf-token") == true)
+        precondition(credentials.values["session"] == "untouched legacy value")
+        precondition(JellyfinStub.snapshot().last?.url.path == "/media/jellyfin/Users/Me")
+    }
 
     /// Sign-in: 401 and 403 are both a refused sign-in, for Jellyfin and Silo flavors alike.
     static func rejectedCredentialsAreNormalized() async throws {

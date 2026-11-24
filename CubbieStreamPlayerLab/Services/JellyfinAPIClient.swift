@@ -105,7 +105,7 @@ struct JellyfinAPIClient {
         var request = try makeRequest(path: "Users/AuthenticateByName", method: "POST")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(["Username": username, "Pw": password])
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await authenticationData(for: request)
         guard let http = response as? HTTPURLResponse else { throw JellyfinAPIError.decodingFailed(endpoint: "POST /Users/AuthenticateByName", details: "Missing HTTP response.") }
         guard (200..<300).contains(http.statusCode) else {
             // At sign-in, 403 means the credentials or account were refused (disabled user,
@@ -114,7 +114,122 @@ struct JellyfinAPIClient {
             if http.statusCode == 404 || http.statusCode == 405 { throw JellyfinAPIError.signInRouteMissing(http.statusCode) }
             throw JellyfinAPIError.requestFailed(http.statusCode)
         }
-        return try decode(JellyfinAuthResponse.self, from: data, endpoint: "POST /Users/AuthenticateByName")
+        let result = try decode(JellyfinAuthResponse.self, from: data, endpoint: "POST /Users/AuthenticateByName")
+        if clientIdentity != nil { try Self.checkAuthenticationResult(result) }
+        return result
+    }
+
+    func quickConnect(onCode: @MainActor (String) -> Void, timeout: Duration = .seconds(600),
+                      pollInterval: Duration = .seconds(2)) async throws -> JellyfinAuthResponse {
+        let enabled: Bool = try await authenticationRequest("QuickConnect/Enabled")
+        guard enabled else { throw JellyfinConnectionError.quickConnectDisabled }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        let challenge: JellyfinQuickConnectChallenge
+        do {
+            challenge = try await authenticationRequest("QuickConnect/Initiate", method: "POST")
+        } catch JellyfinAPIError.unauthorized {
+            throw JellyfinConnectionError.quickConnectDisabled
+        }
+        guard challenge.code.utf8.count == 6, !challenge.secret.isEmpty else {
+            throw JellyfinConnectionError.invalidAuthenticationResult
+        }
+        try Task.checkCancellation()
+        guard clock.now < deadline else { throw JellyfinConnectionError.quickConnectExpired }
+        await onCode(challenge.code)
+        var query = URLComponents()
+        query.queryItems = [URLQueryItem(name: "secret", value: challenge.secret)]
+        let pollPath = "QuickConnect/Connect" + (query.string ?? "").replacingOccurrences(of: "+", with: "%2B")
+        while true {
+            try await clock.sleep(until: min(deadline, clock.now.advanced(by: pollInterval)))
+            guard clock.now < deadline else { throw JellyfinConnectionError.quickConnectExpired }
+            let status: JellyfinQuickConnectStatus
+            do {
+                status = try await authenticationRequest(pollPath)
+            } catch JellyfinAPIError.requestFailed(404) {
+                throw JellyfinConnectionError.quickConnectExpired
+            } catch JellyfinAPIError.unauthorized {
+                throw JellyfinConnectionError.quickConnectDisabled
+            }
+            guard clock.now < deadline else { throw JellyfinConnectionError.quickConnectExpired }
+            guard status.authenticated else { continue }
+            guard status.secret == challenge.secret else { throw JellyfinConnectionError.invalidAuthenticationResult }
+            let result: JellyfinAuthResponse
+            do {
+                result = try await authenticationRequest("Users/AuthenticateWithQuickConnect", method: "POST",
+                                                         body: JSONEncoder().encode(["Secret": challenge.secret]))
+            } catch JellyfinAPIError.requestFailed(400) {
+                throw JellyfinConnectionError.quickConnectExchangeRejected
+            }
+            guard clock.now < deadline else { throw JellyfinConnectionError.quickConnectExpired }
+            try Self.checkAuthenticationResult(result)
+            return result
+        }
+    }
+
+    func validateSession(userID: String) async throws -> JellyfinUser {
+        guard clientIdentity != nil, let accessToken, !accessToken.isEmpty, !userID.isEmpty else {
+            throw JellyfinConnectionError.invalidAuthenticationResult
+        }
+        let user: JellyfinUser = try await authenticationRequest("Users/Me")
+        guard user.id.caseInsensitiveCompare(userID) == .orderedSame else {
+            throw JellyfinConnectionError.accountMismatch
+        }
+        return user
+    }
+
+    func endSession() async throws {
+        guard clientIdentity != nil, let accessToken, !accessToken.isEmpty else { return }
+        let request = try makeRequest(path: "Sessions/Logout", method: "POST", timeoutInterval: 8)
+        let (_, response) = try await authenticationData(for: request)
+        try Self.checkAuthenticationStatus(response)
+    }
+
+    private func authenticationRequest<T: Decodable>(_ path: String, method: String = "GET",
+                                                      body: Data? = nil) async throws -> T {
+        var request = try makeRequest(path: path, method: method, timeoutInterval: 8)
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
+        let (data, response) = try await authenticationData(for: request)
+        try Self.checkAuthenticationStatus(response)
+        return try decode(T.self, from: data, endpoint: path.components(separatedBy: "?")[0])
+    }
+
+    private func authenticationData(for request: URLRequest) async throws -> (Data, URLResponse) {
+        // Leave the Silo compatibility client's network behavior unchanged.
+        guard clientIdentity != nil else { return try await session.data(for: request) }
+        guard let url = request.url, isServerOrigin(url),
+              ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+              url.user == nil, url.password == nil, url.fragment == nil else {
+            throw JellyfinAPIError.invalidServerURL
+        }
+        try Task.checkCancellation()
+        var request = request
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.httpShouldHandleCookies = false
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        do {
+            let response = try await session.data(for: request, delegate: JellyfinAuthenticationRedirectPolicy())
+            try Task.checkCancellation()
+            return response
+        } catch {
+            try Task.checkCancellation()
+            // A URLSession error may include the poll URL with its one-time secret.
+            throw JellyfinConnectionError.transport
+        }
+    }
+
+    private static func checkAuthenticationStatus(_ response: URLResponse) throws {
+        guard let http = response as? HTTPURLResponse else { throw JellyfinConnectionError.transport }
+        guard (200..<300).contains(http.statusCode) else { throw failure(forStatus: http.statusCode) }
+    }
+
+    private static func checkAuthenticationResult(_ result: JellyfinAuthResponse) throws {
+        guard !result.accessToken.isEmpty, !result.user.id.isEmpty else {
+            throw JellyfinConnectionError.invalidAuthenticationResult
+        }
     }
 
     func libraries(userID: String) async throws -> [JellyfinItem] {
@@ -477,6 +592,40 @@ struct JellyfinAPIClient {
         default: .requestFailed(status)
         }
     }
+}
+
+enum JellyfinConnectionError: LocalizedError {
+    case quickConnectDisabled, quickConnectExpired, quickConnectExchangeRejected
+    case invalidAuthenticationResult, accountMismatch, transport
+
+    var errorDescription: String? {
+        switch self {
+        case .quickConnectDisabled: "Quick Connect is disabled on this Jellyfin server. Use password sign-in instead."
+        case .quickConnectExpired: "The Quick Connect code expired. Request a new code."
+        case .quickConnectExchangeRejected: "Jellyfin did not accept this Quick Connect approval. Request a new code or use password sign-in."
+        case .invalidAuthenticationResult: "Jellyfin did not return a valid sign-in response."
+        case .accountMismatch: "This Jellyfin sign-in belongs to another account. To use it, add a separate connection."
+        case .transport: "Could not reach Jellyfin securely. Check the server address and your network connection."
+        }
+    }
+}
+
+private struct JellyfinQuickConnectChallenge: Decodable {
+    let code: String
+    let secret: String
+    enum CodingKeys: String, CodingKey { case code = "Code", secret = "Secret" }
+}
+
+private struct JellyfinQuickConnectStatus: Decodable {
+    let authenticated: Bool
+    let secret: String
+    enum CodingKeys: String, CodingKey { case authenticated = "Authenticated", secret = "Secret" }
+}
+
+private final class JellyfinAuthenticationRedirectPolicy: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? { nil }
 }
 
 private struct JellyfinPlaybackReport: Encodable {

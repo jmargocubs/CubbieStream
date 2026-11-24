@@ -14,6 +14,7 @@ final class AppViewModel {
     private(set) var activeConnectionID: String?
     /// Changes whenever `libraryService` is replaced; the shell resets navigation on change.
     private(set) var serviceGeneration = 0
+    private(set) var jellyfinSignOutPending: Set<String> = []
     var isPresentingSourcePicker = false
     /// Reported after any successful sign-in (used to link the active profile).
     @ObservationIgnored var onAuthenticated: ((SavedConnection, MediaServerUser) -> Void)?
@@ -62,6 +63,7 @@ final class AppViewModel {
     /// working until sign-in succeeds; only then is the new service adopted.
     func makeConnectService(provider: MediaServerProvider, reauthenticating connection: SavedConnection? = nil)
         -> LibraryService? {
+        guard provider != .jellyfin || jellyfinSignOutPending.isEmpty else { return nil }
         guard provider.isAvailable, MediaServerAdapterFactory.adapter(for: provider) != nil else { return nil }
         let service = Self.makeService(provider: provider, store: connectionStore, restoresActive: false)
         if let connection, let url = URL(string: connection.serverURL) {
@@ -72,11 +74,23 @@ final class AppViewModel {
         return service
     }
 
+    func retryJellyfinValidation() async {
+        let service = libraryService
+        guard service.canRetryJellyfinValidation else { return }
+        await service.restoreSavedSessionIfNeeded()
+        guard libraryService === service, service.isAuthenticated else { return }
+        // Rerun the existing catalog preparation after recovering from an offline launch.
+        serviceGeneration += 1
+    }
+
     func adopt(_ service: LibraryService) {
         libraryService = service
         wire(service)
         serviceGeneration += 1
         refreshConnections()
+        if service.provider == .jellyfin, service.isAuthenticated {
+            Task { await service.refreshLibraries() }
+        }
     }
 
     func selectConnection(_ id: String) {
@@ -89,6 +103,26 @@ final class AppViewModel {
     }
 
     func signOut(_ connection: SavedConnection) {
+        if connection.provider == .jellyfin {
+            guard let store = connectionStore, let credential = store.credential(for: connection.id),
+                  !jellyfinSignOutPending.contains(connection.id) else { return }
+            let adapter = MediaServerAdapterFactory.adapter(for: .jellyfin) as? SiloMediaServerAdapter
+            let session = adapter?.restoreSession(from: credential)
+            if connection.id == activeConnectionID { libraryService.logout() }
+            else { store.clearCredential(id: connection.id) }
+            jellyfinSignOutPending.insert(connection.id)
+            refreshConnections()
+            Task {
+                await unifiedLibrary.unregisterSession(providerID: UnifiedProviderMapping.mediaServerID(connectionID: connection.id))
+                if let adapter, let session, session.serverURL.absoluteString == connection.serverURL,
+                   session.userID == connection.userID {
+                    // Local sign-out works offline; revoke only this saved Jellyfin session if reachable.
+                    try? await adapter.endJellyfinSession(session)
+                }
+                jellyfinSignOutPending.remove(connection.id)
+            }
+            return
+        }
         if connection.id == activeConnectionID {
             libraryService.logout()
         } else {
@@ -121,6 +155,14 @@ final class AppViewModel {
             guard let self else { return }
             self.refreshConnections()
             self.onAuthenticated?(connection, user)
+        }
+        service.onJellyfinCredentialRevoked = { [weak self] id in
+            guard let self else { return }
+            self.refreshConnections()
+            Task {
+                guard self.connectionStore?.hasCredential(id: id) == false else { return }
+                await self.unifiedLibrary.unregisterSession(providerID: UnifiedProviderMapping.mediaServerID(connectionID: id))
+            }
         }
     }
 

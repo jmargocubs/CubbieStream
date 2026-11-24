@@ -38,6 +38,7 @@ final class LibraryService {
     var reauthenticatingConnectionID: String?
     /// Called after a successful sign-in has been saved, so profiles can link the account.
     @ObservationIgnored var onAuthenticated: ((SavedConnection, MediaServerUser) -> Void)?
+    @ObservationIgnored var onJellyfinCredentialRevoked: ((String) -> Void)?
     var provider: MediaServerProvider { adapter.provider }
     private(set) var serverInfo: MediaServerInfo?
     private(set) var libraries: [MediaLibrary] = []
@@ -210,6 +211,11 @@ final class LibraryService {
     }
 
     private var currentSession: MediaServerSession? {
+        guard provider != .jellyfin || isAuthenticated else { return nil }
+        return storedSession
+    }
+
+    private var storedSession: MediaServerSession? {
         guard let user, let token else { return nil }
         return MediaServerSession(serverURL: serverURL, userID: user.id,
                                   userName: user.name, credential: token)
@@ -235,7 +241,7 @@ final class LibraryService {
             // Existing injected session stores keep their established test behavior.
             connectionStore = nil
         }
-        if let connectionStore {
+        if adapter.provider == .silo, let connectionStore {
             do { try connectionStore.migrateLegacySessionIfNeeded() }
             catch {
                 connectionMigrationFailed = true
@@ -250,25 +256,55 @@ final class LibraryService {
             : connectionStore?.activeCredential(for: adapter.provider)
         let restored = stored.flatMap(adapter.restoreSession(from:)).flatMap { session -> MediaServerSession? in
             // A credential is only used with the connection it was saved for.
-            guard adapter.provider == .silo || active?.serverURL == session.serverURL.absoluteString else { return nil }
+            guard adapter.provider == .silo ||
+                    (active?.serverURL == session.serverURL.absoluteString && active?.userID == session.userID) else { return nil }
             return session
         }
         guard restoresActiveSession else { return }
         if let active, active.provider == adapter.provider { connectionID = active.id }
         if let restored {
             serverURL = restored.serverURL; token = restored.credential
-            user = MediaServerUser(id: restored.userID, name: restored.userName); isAuthenticated = true
+            user = MediaServerUser(id: restored.userID, name: restored.userName)
+            isAuthenticated = adapter.provider != .jellyfin
             pendingSessionRestore = true
         }
     }
 
     func restoreSavedSessionIfNeeded() async {
         guard pendingSessionRestore else { return }
+        if provider == .jellyfin {
+            guard !isLoading, let context = storedSession, let jellyfin = adapter as? SiloMediaServerAdapter else { return }
+            let generation = sessionGeneration
+            isLoading = true
+            defer { if generation == sessionGeneration { isLoading = false } }
+            do {
+                let verified = try await jellyfin.validateJellyfinSession(context)
+                guard generation == sessionGeneration, !Task.isCancelled else { return }
+                user = MediaServerUser(id: verified.id, name: verified.name)
+                isAuthenticated = true
+                pendingSessionRestore = false
+                errorMessage = nil
+                await loadLibraries(generation: generation)
+            } catch JellyfinAPIError.unauthorized {
+                invalidateJellyfinSession(context, generation: generation)
+            } catch {
+                guard generation == sessionGeneration, !Task.isCancelled else { return }
+                errorMessage = error.localizedDescription
+            }
+            return
+        }
         pendingSessionRestore = false
         await refreshLibraries()
     }
 
+    var canRetryJellyfinValidation: Bool { provider == .jellyfin && pendingSessionRestore }
+
     func login(username: String, password: String) async {
+        if provider == .jellyfin {
+            let server = serverURL
+            await loginJellyfin { try await self.adapter.authenticate(serverURL: server, username: username, password: password) }
+            return
+        }
         guard !isLoading else { return }
         isLoading = true; errorMessage = nil
         defer { isLoading = false }
@@ -305,15 +341,86 @@ final class LibraryService {
         } catch { isAuthenticated = false; errorMessage = error.localizedDescription }
     }
 
+    func loginJellyfinQuickConnect(shouldCommit: () -> Bool, onCode: @MainActor (String) -> Void) async {
+        guard let jellyfin = adapter as? SiloMediaServerAdapter, provider == .jellyfin else { return }
+        let server = serverURL
+        await loginJellyfin(shouldCommit: shouldCommit) {
+            try await jellyfin.authenticateJellyfinQuickConnect(serverURL: server, onCode: onCode)
+        }
+    }
+
+    private func loginJellyfin(shouldCommit: () -> Bool = { true },
+                              authenticate: () async throws -> MediaServerSession) async {
+        guard !isLoading, let jellyfin = adapter as? SiloMediaServerAdapter else { return }
+        isLoading = true; errorMessage = nil
+        defer { isLoading = false }
+        do {
+            let session = try await authenticate()
+            let verified = try await jellyfin.validateJellyfinSession(session)
+            try Task.checkCancellation()
+            guard shouldCommit() else { return }
+            guard let connectionStore else {
+                throw JellyfinAPIError.invalidResponse("Could not access saved Jellyfin connections.")
+            }
+            if let id = reauthenticatingConnectionID {
+                guard let saved = connectionStore.connections.first(where: { $0.id == id }),
+                      saved.provider == .jellyfin, saved.serverURL == session.serverURL.absoluteString else {
+                    throw ConnectionStoreError.invalidConnection
+                }
+                if let userID = saved.userID, userID.caseInsensitiveCompare(verified.id) != .orderedSame {
+                    throw JellyfinConnectionError.accountMismatch
+                }
+            }
+            let connection = try connectionStore.saveSession(
+                jellyfin.storedCredential(for: session), provider: .jellyfin, connectionID: reauthenticatingConnectionID,
+                displayName: pendingConnectionName, serverURL: session.serverURL.absoluteString,
+                serverID: nil, userID: session.userID)
+            sessionGeneration += 1
+            pendingSessionRestore = false
+            connectionID = connection.id
+            reauthenticatingConnectionID = nil
+            token = session.credential
+            let signedInUser = MediaServerUser(id: session.userID, name: verified.name)
+            user = signedInUser
+            isAuthenticated = true
+            onAuthenticated?(connection, signedInUser)
+        } catch is CancellationError {
+            // Cancellation leaves both the existing connection and Keychain untouched.
+        } catch {
+            guard !Task.isCancelled else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func invalidateJellyfinSession(_ session: MediaServerSession, generation: Int) {
+        guard generation == sessionGeneration, !Task.isCancelled else { return }
+        if let id = connectionID, let store = connectionStore,
+           let value = store.credential(for: id), let saved = adapter.restoreSession(from: value),
+           saved.credential == session.credential, saved.serverURL == session.serverURL, saved.userID == session.userID {
+            store.clearCredential(id: id)
+            onJellyfinCredentialRevoked?(id)
+        }
+        resetSignedInState()
+        errorMessage = "Your Jellyfin session expired or was revoked. Sign in again."
+    }
+
     func logout() {
+        if provider == .jellyfin {
+            if let id = connectionID { connectionStore?.clearCredential(id: id) }
+        } else {
+            keychain.delete(account: "session")
+            if let id = connectionID ?? connectionStore?.activeConnectionID {
+                connectionStore?.clearCredential(id: id)
+            }
+        }
+        resetSignedInState()
+    }
+
+    private func resetSignedInState() {
         sessionGeneration += 1
         segmentTasks.values.forEach { $0.cancel() }
         segmentTasks.removeAll(); segmentCache.removeAll()
         pendingSessionRestore = false
-        keychain.delete(account: "session")
-        if let id = connectionID ?? connectionStore?.activeConnectionID {
-            connectionStore?.clearCredential(id: id)
-        }
         movieQueryGeneration += 1; showQueryGeneration += 1; discoveryGeneration += 1
         isLoading = false; isLoadingMoreMovies = false; isLoadingMoreShows = false
         token = nil; user = nil; isAuthenticated = false; serverInfo = nil; libraries = []; movies = []; shows = []
@@ -494,6 +601,10 @@ final class LibraryService {
     }
 
     func refreshLibraries() async {
+        if provider == .jellyfin, pendingSessionRestore {
+            await restoreSavedSessionIfNeeded()
+            return
+        }
         guard isAuthenticated, !isLoading else { return }
         isLoading = true; errorMessage = nil
         defer { isLoading = false }
@@ -554,8 +665,20 @@ final class LibraryService {
                     if errorMessage == nil { errorMessage = message }
                 case .unauthorized:
                     group.cancelAll()
-                    logout()
-                    errorMessage = "Your \(adapter.provider.displayName) session expired. Sign in again."
+                    if let jellyfin = adapter as? SiloMediaServerAdapter, adapter.provider == .jellyfin {
+                        // Proxies and individual routes can return 401. Only a direct,
+                        // uncached validation rejection may invalidate the saved session.
+                        do { _ = try await jellyfin.validateJellyfinSession(context) }
+                        catch JellyfinAPIError.unauthorized { invalidateJellyfinSession(context, generation: generation) }
+                        catch { /* Keep the credential when validation was inconclusive. */ }
+                        if generation == sessionGeneration, !Task.isCancelled {
+                            errorMessage = "Jellyfin rejected a library request. Try refreshing this connection."
+                        }
+                        return
+                    } else {
+                        logout()
+                        errorMessage = "Your \(adapter.provider.displayName) session expired. Sign in again."
+                    }
                 }
                 guard generation == sessionGeneration else { break }
                 if nextRequest < requests.count {

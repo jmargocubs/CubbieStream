@@ -153,6 +153,8 @@ struct ServerConnectView: View {
     @State private var probeError: String?
     @State private var isTesting = false
     @State private var isSigningIn = false
+    @State private var quickConnectAttempt: UUID?
+    @State private var quickConnectCode: String?
 
     private var serverURL: URL? { MediaServerAdapterFactory.normalizedServerURL(address) }
 
@@ -164,7 +166,7 @@ struct ServerConnectView: View {
                 field("Connection name", text: $name, prompt: provider.displayName)
                 field("Server address", text: $address, prompt: "https://media.example.com")
                     .keyboardType(.URL).textContentType(.URL)
-                    .disabled(existing != nil)
+                    .disabled(existing != nil || quickConnectAttempt != nil || (provider == .jellyfin && isSigningIn))
                 Text("Include the port or path if your server uses one, for example https://host:8096 or https://host/jellyfin.")
                     .font(.caption).foregroundStyle(KyroTheme.textSecondary)
                 Button { Task { await test() } } label: {
@@ -207,19 +209,87 @@ struct ServerConnectView: View {
                     .font(.headline).foregroundStyle(KyroTheme.textPrimary)
                     .padding(16).background(KyroTheme.accent, in: RoundedRectangle(cornerRadius: 14))
                 }
-                .disabled(serverURL == nil || username.isEmpty || isSigningIn)
+                .disabled(serverURL == nil || username.isEmpty || isSigningIn || quickConnectAttempt != nil)
                 .accessibilityIdentifier("connect.signIn")
+                if provider == .jellyfin {
+                    quickConnectControls
+                }
             }
             .padding(20)
         }
         .background(KyroXBackdrop())
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: quickConnectAttempt) {
+            guard let attempt = quickConnectAttempt else { return }
+            await quickConnect(id: attempt)
+        }
+        .onDisappear {
+            quickConnectAttempt = nil
+            quickConnectCode = nil
+        }
         .onAppear {
             if let existing, address.isEmpty {
                 name = existing.displayName
                 address = existing.serverURL
             }
         }
+    }
+
+    private var quickConnectControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if quickConnectAttempt != nil {
+                if let quickConnectCode {
+                    Text("Approve this code in Quick Connect on another device already signed into this Jellyfin server.")
+                        .font(.footnote).foregroundStyle(KyroTheme.textSecondary)
+                    Text(quickConnectCode).font(.title.monospacedDigit().bold())
+                        .accessibilityIdentifier("connect.quickConnectCode")
+                } else {
+                    ProgressView("Requesting a Quick Connect code…")
+                }
+                Button("Cancel Quick Connect") {
+                    quickConnectAttempt = nil
+                    quickConnectCode = nil
+                }
+                .buttonStyle(.bordered)
+            } else {
+                Button("Sign In with Quick Connect") {
+                    quickConnectCode = nil
+                    quickConnectAttempt = UUID()
+                }
+                .buttonStyle(.bordered)
+                .disabled(serverURL == nil || isSigningIn)
+                .accessibilityIdentifier("connect.quickConnect")
+            }
+        }
+    }
+
+    private func quickConnect(id: UUID) async {
+        guard quickConnectAttempt == id, !Task.isCancelled else { return }
+        defer {
+            if quickConnectAttempt == id {
+                quickConnectAttempt = nil
+                quickConnectCode = nil
+            }
+        }
+        guard let serverURL = connectionServerURL,
+              let attempt = model.makeConnectService(provider: .jellyfin, reauthenticating: existing) else { return }
+        service = attempt
+        attempt.serverURL = serverURL
+        attempt.pendingConnectionName = name
+        await attempt.loginJellyfinQuickConnect(shouldCommit: { quickConnectAttempt == id }) { code in
+            if quickConnectAttempt == id { quickConnectCode = code }
+        }
+        guard quickConnectAttempt == id, !Task.isCancelled, attempt.isAuthenticated else { return }
+        password = ""
+        model.adopt(attempt)
+        onConnected()
+    }
+
+    // Reauthentication must not rewrite an existing connection's exact endpoint (including
+    // a trailing slash saved by an older build).
+    private var connectionServerURL: URL? {
+        if provider == .jellyfin, let existing { return URL(string: existing.serverURL) }
+        return serverURL
     }
 
     private func field(_ title: String, text: Binding<String>, prompt: String) -> some View {
@@ -242,7 +312,9 @@ struct ServerConnectView: View {
     }
 
     private func signIn() async {
-        guard let serverURL, let attempt = service ?? model.makeConnectService(provider: provider, reauthenticating: existing)
+        let existingAttempt = provider == .jellyfin ? nil : service
+        guard quickConnectAttempt == nil, !isSigningIn, let serverURL = connectionServerURL,
+              let attempt = existingAttempt ?? model.makeConnectService(provider: provider, reauthenticating: existing)
         else { return }
         service = attempt
         isSigningIn = true
@@ -270,11 +342,22 @@ struct SourceRequiredView: View {
                 Image(systemName: "server.rack").font(.system(size: 44, weight: .semibold))
                     .foregroundStyle(KyroTheme.highlight)
                 if let active = model.activeConnection {
-                    Text("Signed out of \(active.displayName)").font(.title2.bold())
+                    Text(model.libraryService.canRetryJellyfinValidation
+                         ? (model.libraryService.isLoading ? "Checking \(active.displayName)" : "Verify \(active.displayName)")
+                         : "Signed out of \(active.displayName)")
+                        .font(.title2.bold())
                     Text(model.libraryService.errorMessage ?? "Sign in again to see your \(tab.rawValue.lowercased()).")
                         .font(.subheadline).foregroundStyle(KyroTheme.textSecondary).multilineTextAlignment(.center)
+                    if model.libraryService.canRetryJellyfinValidation {
+                        Button("Retry Connection") {
+                            Task { await model.retryJellyfinValidation() }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(model.libraryService.isLoading)
+                    }
                     Button("Sign In to \(active.displayName)") { reauthenticating = active }
                         .buttonStyle(.borderedProminent)
+                        .disabled(model.jellyfinSignOutPending.contains(active.id))
                 } else {
                     Text("Connect a media server").font(.title2.bold())
                     Text("Add Silo or Jellyfin to fill \(tab.rawValue). Live TV works without a server.")
@@ -485,6 +568,7 @@ struct MediaSourcesSettingsSection: View {
                     Button("Use This Server") { playback.close(); model.selectConnection(connection.id) }
                 }
                 Button(signedIn ? "Sign In Again" : "Sign In") { reauthenticating = connection }
+                    .disabled(model.jellyfinSignOutPending.contains(connection.id))
                 Button("Rename") { newName = connection.displayName; renaming = connection }
                 if signedIn {
                     Button("Sign Out") {
@@ -501,7 +585,8 @@ struct MediaSourcesSettingsSection: View {
         .contentShape(Rectangle())
         .onTapGesture {
             guard !isActive else { return }
-            if signedIn { playback.close(); model.selectConnection(connection.id) } else { reauthenticating = connection }
+            if signedIn { playback.close(); model.selectConnection(connection.id) }
+            else if !model.jellyfinSignOutPending.contains(connection.id) { reauthenticating = connection }
         }
     }
 }

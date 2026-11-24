@@ -69,6 +69,24 @@ struct SiloMediaServerAdapter: MediaServerAdapter {
                                   userName: saved.userName, credential: saved.token)
     }
 
+    func authenticateJellyfinQuickConnect(serverURL: URL, onCode: @MainActor (String) -> Void) async throws -> MediaServerSession {
+        guard case .jellyfin(let identity) = flavor else { throw MediaServerError.unsupportedOperation }
+        let result = try await JellyfinAPIClient(serverURL: serverURL, clientIdentity: identity, session: httpSession)
+            .quickConnect(onCode: onCode)
+        return MediaServerSession(serverURL: serverURL, userID: result.user.id,
+                                  userName: result.user.name, credential: result.accessToken)
+    }
+
+    func validateJellyfinSession(_ session: MediaServerSession) async throws -> JellyfinUser {
+        guard case .jellyfin = flavor else { throw MediaServerError.unsupportedOperation }
+        return try await client(for: session).validateSession(userID: session.userID)
+    }
+
+    func endJellyfinSession(_ session: MediaServerSession) async throws {
+        guard case .jellyfin = flavor else { throw MediaServerError.unsupportedOperation }
+        try await client(for: session).endSession()
+    }
+
     func storedCredential(for session: MediaServerSession) throws -> String {
         let saved = SiloSessionCredential(serverURL: session.serverURL.absoluteString,
                                           token: session.credential, userID: session.userID,

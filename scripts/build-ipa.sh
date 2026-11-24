@@ -4,7 +4,7 @@ set -euo pipefail
 project_root="$(cd "$(dirname "$0")/.." && pwd)"
 derived_data="${CUBBIE_DERIVED_DATA:-/tmp/CubbieStreamDerivedData}"
 version="${VERSION:-0.1.0}"
-build_number="${BUILD_NUMBER:-16}"
+build_number="${BUILD_NUMBER:-17}"
 output_name="KyroX-v${version}-b${build_number}-unsigned.ipa"
 output_ipa="${1:-$HOME/Downloads/$output_name}"
 project_ipa="$project_root/$output_name"

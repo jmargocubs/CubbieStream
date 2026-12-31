@@ -293,7 +293,9 @@ struct HayReelSportsHubView: View {
                     league: game.league.rawValue,
                     title: game.title,
                     detail: scoreLine(for: game),
-                    badge: game.isLive ? "LIVE" : game.state == .final ? "FINAL" : nil
+                    badge: game.isLive ? "LIVE" : game.state == .final ? "FINAL" : nil,
+                    matchLine: SportsHubPresentation.liveNowMatchLine(for: game),
+                    matchEmphasis: game.bestStreamConfidence == .high
                 ) {
                     session.openSportsDetail(game: game)
                 }
@@ -338,6 +340,8 @@ struct HayReelSportsHubView: View {
         let title: String
         let detail: String
         let badge: String?
+        let matchLine: String?
+        let matchEmphasis: Bool
         let open: () -> Void
     }
 
@@ -349,6 +353,8 @@ struct HayReelSportsHubView: View {
                 title: game.title,
                 detail: scoreLine(for: game),
                 badge: game.isLive ? "LIVE" : game.state == .final ? "FINAL" : nil,
+                matchLine: SportsHubPresentation.liveNowMatchLine(for: game),
+                matchEmphasis: game.bestStreamConfidence == .high,
                 open: { session.openSportsDetail(game: game) }
             )
         }
@@ -359,6 +365,8 @@ struct HayReelSportsHubView: View {
                 title: event.title,
                 detail: event.start.formatted(date: .abbreviated, time: .shortened),
                 badge: event.isLive(at: .now) ? "LIVE" : nil,
+                matchLine: nil,
+                matchEmphasis: false,
                 open: { session.openSportsDetail(event: event) }
             )
         }
@@ -373,6 +381,8 @@ struct HayReelSportsHubView: View {
                 title: game.title,
                 detail: scoreLine(for: game),
                 badge: game.isLive ? "LIVE" : game.state == .final ? "FINAL" : nil,
+                matchLine: SportsHubPresentation.liveNowMatchLine(for: game),
+                matchEmphasis: game.bestStreamConfidence == .high,
                 open: { session.openSportsDetail(game: game) }
             )
         }
@@ -383,6 +393,8 @@ struct HayReelSportsHubView: View {
                 title: event.title,
                 detail: event.start.formatted(date: .abbreviated, time: .shortened),
                 badge: event.isLive(at: .now) ? "LIVE" : nil,
+                matchLine: nil,
+                matchEmphasis: false,
                 open: { session.openSportsDetail(event: event) }
             )
         }
@@ -400,6 +412,8 @@ struct HayReelSportsHubView: View {
             title: card.title,
             detail: card.detail,
             badge: card.badge,
+            matchLine: card.matchLine,
+            matchEmphasis: card.matchEmphasis,
             action: card.open
         )
     }

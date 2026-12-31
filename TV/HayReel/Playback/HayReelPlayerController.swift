@@ -23,12 +23,15 @@ final class HayReelPlayerController {
     private(set) var phase: Phase = .idle
     private(set) var engineVersion: String = ""
     private(set) var activeURL: URL?
+    /// True once frames or a stable playing phase arrived for the current load.
+    private(set) var hasPlayed = false
     /// Bumped when the AetherEngine instance is created so SwiftUI refreshes the surface.
     private(set) var surfaceGeneration = 0
 
     @ObservationIgnored private var engine: AetherEngine?
     @ObservationIgnored private var subscriptions = Set<AnyCancellable>()
     @ObservationIgnored private var loadGeneration = 0
+    @ObservationIgnored private var startupFailedHandler: (@MainActor (String) -> Void)?
 
     var hasEngine: Bool { engine != nil }
 
@@ -82,11 +85,18 @@ final class HayReelPlayerController {
             .store(in: &subscriptions)
     }
 
-    func play(url: URL, headers: [String: String] = [:], isLive: Bool) {
+    func play(
+        url: URL,
+        headers: [String: String] = [:],
+        isLive: Bool,
+        onStartupFailed: (@MainActor (String) -> Void)? = nil
+    ) {
         loadGeneration += 1
         let generation = loadGeneration
         phase = .loading
         activeURL = url
+        hasPlayed = false
+        startupFailedHandler = onStartupFailed
 
         Task { @MainActor in
             do {
@@ -109,7 +119,7 @@ final class HayReelPlayerController {
                 return
             } catch {
                 guard generation == loadGeneration else { return }
-                phase = .failed(Self.describe(error))
+                reportStartupFailure(Self.describe(error), generation: generation)
             }
         }
     }
@@ -132,15 +142,19 @@ final class HayReelPlayerController {
 
     func stop() {
         loadGeneration += 1
+        startupFailedHandler = nil
         engine?.stop()
         activeURL = nil
+        hasPlayed = false
         phase = .idle
     }
 
     func fail(_ message: String) {
         loadGeneration += 1
+        startupFailedHandler = nil
         engine?.stop()
         activeURL = nil
+        hasPlayed = false
         phase = .failed(message)
     }
 
@@ -151,9 +165,10 @@ final class HayReelPlayerController {
         case .loading, .seeking:
             phase = .loading
         case .playing:
+            hasPlayed = true
             phase = .playing
         case .paused:
-            phase = .paused
+            if hasPlayed { phase = .paused } else { phase = .loading }
         case .rebuffering:
             phase = .rebuffering
         case .stalled:
@@ -165,8 +180,24 @@ final class HayReelPlayerController {
                 let code = info.underlyingCode.map { " (code \($0))" } ?? ""
                 return "\(info.kind.rawValue)\(code)"
             } ?? message
-            phase = .failed(detail.isEmpty ? message : detail)
+            let text = detail.isEmpty ? message : detail
+            if hasPlayed {
+                phase = .failed(text)
+            } else {
+                reportStartupFailure(text, generation: loadGeneration)
+            }
         }
+    }
+
+    private func reportStartupFailure(_ message: String, generation: Int) {
+        guard generation == loadGeneration, !hasPlayed else {
+            phase = .failed(message)
+            return
+        }
+        phase = .failed(message)
+        let handler = startupFailedHandler
+        startupFailedHandler = nil
+        handler?(message)
     }
 
     private static func describe(_ error: Error) -> String {

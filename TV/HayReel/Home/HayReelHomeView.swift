@@ -413,6 +413,16 @@ struct HayReelHomeView: View {
                     .font(.subheadline)
                     .foregroundStyle(HayReelTheme.textSecondary)
                     .lineLimit(2)
+                if let matchLine = SportsHubPresentation.liveNowMatchLine(for: game) {
+                    Text(matchLine)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(
+                            game.bestStreamConfidence == .high
+                                ? HayReelTheme.live
+                                : HayReelTheme.textSecondary
+                        )
+                        .lineLimit(1)
+                }
             }
             .padding(24)
             .frame(width: HayReelTheme.shelfCardWidth, height: HayReelTheme.shelfCardHeight, alignment: .topLeading)

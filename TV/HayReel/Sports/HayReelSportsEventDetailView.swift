@@ -284,7 +284,7 @@ struct HayReelSportsEventDetailView: View {
                 title: "Watch",
                 subtitle: channels.isEmpty
                     ? "No matched Live TV streams yet. Open the guide or wait for a feed match."
-                    : "Choosing a channel tunes through AetherEngine."
+                    : "Streams are ranked by match confidence. Startup failures try the next stream."
             )
             if channels.isEmpty {
                 Button {
@@ -299,19 +299,33 @@ struct HayReelSportsEventDetailView: View {
                 .buttonStyle(.card)
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 24)], spacing: 24) {
-                    ForEach(channels) { channel in
+                    ForEach(rankedStreamCandidates) { candidate in
                         Button {
-                            watch(channel)
+                            watch(candidate.channel)
                         } label: {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(channel.number.map { "#\($0)" } ?? "LIVE")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(HayReelTheme.live)
-                                Text(channel.name)
+                                HStack {
+                                    Text(candidate.channel.number.map { "#\($0)" } ?? "LIVE")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(HayReelTheme.live)
+                                    Spacer()
+                                    Text(candidate.confidence.label)
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(
+                                            candidate.confidence == .high
+                                                ? HayReelTheme.live
+                                                : HayReelTheme.accent
+                                        )
+                                }
+                                Text(candidate.channel.name)
                                     .font(.headline)
                                     .foregroundStyle(HayReelTheme.textPrimary)
                                     .lineLimit(2)
-                                if let program = session.currentProgram(for: channel) {
+                                Text(SportsHubPresentation.confidenceCaption(for: candidate))
+                                    .font(.caption)
+                                    .foregroundStyle(HayReelTheme.textSecondary)
+                                    .lineLimit(2)
+                                if let program = session.currentProgram(for: candidate.channel) {
                                     Text(program.title)
                                         .font(.subheadline)
                                         .foregroundStyle(HayReelTheme.textSecondary)
@@ -361,11 +375,28 @@ struct HayReelSportsEventDetailView: View {
     }
 
     private var streamChannels: [IPTVChannel] {
+        rankedStreamCandidates.map(\.channel)
+    }
+
+    private var rankedStreamCandidates: [SportsStreamCandidate] {
         switch content {
         case .event(let event):
-            return event.channels.filter { $0.streamURL != nil }
+            return event.channels.filter { $0.streamURL != nil }.map {
+                SportsStreamCandidate(
+                    channel: $0,
+                    confidence: .medium,
+                    evidence: "Listed event stream")
+            }
         case .game(let game):
-            return game.channels.filter { $0.streamURL != nil }
+            if !game.streamCandidates.isEmpty {
+                return game.streamCandidates.filter { $0.channel.streamURL != nil }
+            }
+            return game.channels.filter { $0.streamURL != nil }.map {
+                SportsStreamCandidate(
+                    channel: $0,
+                    confidence: .medium,
+                    evidence: "Listed event stream")
+            }
         case .missing:
             return []
         }
@@ -374,9 +405,9 @@ struct HayReelSportsEventDetailView: View {
     private func watch(_ channel: IPTVChannel) {
         switch content {
         case .event(let event):
-            session.watchSports(event: event, channel: channel)
+            session.watchSports(event: event, channel: channel, autoFailover: true)
         case .game(let game):
-            session.watchSports(game: game, channel: channel)
+            session.watchSports(game: game, channel: channel, autoFailover: true)
         case .missing:
             break
         }

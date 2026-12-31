@@ -167,7 +167,9 @@ final class SportsHubStore {
             do {
                 let result = try await feed.games(for: league, date: now,
                     competitionKey: league == .soccer ? selectedSoccerKey : nil)
-                games += result.games.map { $0.withChannels(SportsFeedMatcher.channels(for: $0, listings: listings)) }
+                games += result.games.map {
+                    $0.withStreamCandidates(SportsFeedMatcher.candidates(for: $0, listings: listings))
+                }
                 stale = stale || result.stale
             } catch { failures += 1 }
         }

@@ -25,18 +25,62 @@ struct SportsFeedGame: Identifiable, Sendable {
     let round: String?
     let playerIDs: [String]
     let sets: [TennisSet]
+    /// Playable IPTV channels ranked by match confidence (best first).
     let channels: [IPTVChannel]
+    /// Evidence rows paired with `channels`. Empty when channels were attached without ranking.
+    let streamCandidates: [SportsStreamCandidate]
 
     enum State: Sendable { case scheduled, live, final, postponed }
     var title: String { "\(away) vs \(home)" }
     var isLive: Bool { state == .live }
+
+    var bestStreamConfidence: SportsStreamConfidence? {
+        streamCandidates.map(\.confidence).max()
+    }
+
+    init(
+        id: String, league: SportsLeague, away: String, home: String, start: Date, state: State,
+        awayScore: String?, homeScore: String?, status: String?, venue: String?, broadcast: String?,
+        source: String, competition: String?, competitionKey: String?, round: String?,
+        playerIDs: [String], sets: [TennisSet], channels: [IPTVChannel],
+        streamCandidates: [SportsStreamCandidate] = []
+    ) {
+        self.id = id
+        self.league = league
+        self.away = away
+        self.home = home
+        self.start = start
+        self.state = state
+        self.awayScore = awayScore
+        self.homeScore = homeScore
+        self.status = status
+        self.venue = venue
+        self.broadcast = broadcast
+        self.source = source
+        self.competition = competition
+        self.competitionKey = competitionKey
+        self.round = round
+        self.playerIDs = playerIDs
+        self.sets = sets
+        self.channels = channels
+        self.streamCandidates = streamCandidates
+    }
 
     func withChannels(_ channels: [IPTVChannel]) -> Self {
         Self(id: id, league: league, away: away, home: home, start: start,
              state: state, awayScore: awayScore, homeScore: homeScore,
              status: status, venue: venue, broadcast: broadcast, source: source,
              competition: competition, competitionKey: competitionKey, round: round,
-             playerIDs: playerIDs, sets: sets, channels: channels)
+             playerIDs: playerIDs, sets: sets, channels: channels, streamCandidates: [])
+    }
+
+    func withStreamCandidates(_ candidates: [SportsStreamCandidate]) -> Self {
+        Self(id: id, league: league, away: away, home: home, start: start,
+             state: state, awayScore: awayScore, homeScore: homeScore,
+             status: status, venue: venue, broadcast: broadcast, source: source,
+             competition: competition, competitionKey: competitionKey, round: round,
+             playerIDs: playerIDs, sets: sets, channels: candidates.map(\.channel),
+             streamCandidates: candidates)
     }
 
     /// Only a source-reported live game is eligible for the shared watch plan.
@@ -46,6 +90,39 @@ struct SportsFeedGame: Identifiable, Sendable {
                            start: now.addingTimeInterval(-60), end: now.addingTimeInterval(4 * 3600),
                            channels: channels)
     }
+}
+
+/// How strongly an IPTV listing names this live game. Never invents a match from a
+/// broadcaster brand alone — both opponents must appear in a title.
+enum SportsStreamConfidence: String, Sendable, Comparable {
+    case low, medium, high
+
+    var rank: Int {
+        switch self {
+        case .low: 0
+        case .medium: 1
+        case .high: 2
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .high: "High match"
+        case .medium: "Medium match"
+        case .low: "Low match"
+        }
+    }
+
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rank < rhs.rank }
+}
+
+struct SportsStreamCandidate: Identifiable, Sendable {
+    let channel: IPTVChannel
+    let confidence: SportsStreamConfidence
+    /// Short human-readable reason; never a claim of rights or content proof.
+    let evidence: String
+
+    var id: String { "\(channel.providerID.uuidString)|\(channel.id)" }
 }
 
 struct SportsFeedDetail: Sendable {
@@ -530,31 +607,101 @@ enum SportsSleeperMapping {
 
 /// Strict event matching: only guide or channel titles naming both opponents.
 /// Broadcaster metadata is display context, never proof of a playable event.
+/// Candidates are ranked by evidence strength so Watch can prefer stronger matches
+/// and fail over to weaker alternates when startup fails.
 enum SportsFeedMatcher {
     static func channels(for game: SportsFeedGame, listings: [SportsListing], now: Date = .now) -> [IPTVChannel] {
+        candidates(for: game, listings: listings, now: now).map(\.channel)
+    }
+
+    static func candidates(for game: SportsFeedGame, listings: [SportsListing],
+                           now: Date = .now) -> [SportsStreamCandidate] {
         guard game.isLive else { return [] }
-        func normalized(_ text: String) -> String {
-            text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-                .lowercased().filter { $0.isLetter || $0.isNumber }
-        }
         let away = normalized(game.away), home = normalized(game.home)
         guard away.count >= 4, home.count >= 4 else { return [] }
-        var found: [IPTVChannel] = []
+        var bestByChannel: [String: SportsStreamCandidate] = [:]
         for listing in listings.prefix(SportsHubCatalog.maximumChannels) where listing.channel.streamURL != nil {
-            let titles = [listing.channel.name] + listing.programs.prefix(40)
+            let channelKey = "\(listing.channel.providerID.uuidString)|\(listing.channel.id)"
+            let liveTitles = listing.programs.prefix(40)
                 .filter { $0.startDate <= now && now < $0.endDate }
                 .map(\.title)
-            guard titles.contains(where: { title in
-                if let parsed = SportsHubCatalog.parse(title, channel: listing.channel),
-                   parsed.league != game.league { return false }
-                let key = normalized(title)
-                return key.contains(away) && key.contains(home)
-                    && !["replay", "highlights", "preview", "pregame"].contains(where: { key.contains($0) })
-            }) else { continue }
-            found.append(listing.channel)
-            if found.count == 12 { break }
+            let scored = score(
+                channel: listing.channel, liveGuideTitles: liveTitles,
+                away: away, home: home, league: game.league)
+            guard let scored else { continue }
+            if let existing = bestByChannel[channelKey], existing.confidence >= scored.confidence {
+                continue
+            }
+            bestByChannel[channelKey] = scored
+            if bestByChannel.count >= 24 { break }
         }
-        return found
+        return bestByChannel.values.sorted(by: preferredOrder)
+    }
+
+    /// Stable Watch order: higher confidence first, then HD-like names, then channel name.
+    static func preferredOrder(_ lhs: SportsStreamCandidate, _ rhs: SportsStreamCandidate) -> Bool {
+        if lhs.confidence != rhs.confidence { return lhs.confidence > rhs.confidence }
+        let leftHD = looksEnhanced(lhs.channel.name)
+        let rightHD = looksEnhanced(rhs.channel.name)
+        if leftHD != rightHD { return leftHD && !rightHD }
+        return lhs.channel.name.localizedCaseInsensitiveCompare(rhs.channel.name) == .orderedAscending
+    }
+
+    private static func score(
+        channel: IPTVChannel, liveGuideTitles: [String],
+        away: String, home: String, league: SportsLeague
+    ) -> SportsStreamCandidate? {
+        // Prefer currently airing guide titles; fall back to the channel name alone.
+        if let guideHit = liveGuideTitles.compactMap({
+            evaluate(title: $0, channel: channel, away: away, home: home, league: league, fromGuide: true)
+        }).max(by: { $0.confidence < $1.confidence }) {
+            return guideHit
+        }
+        return evaluate(title: channel.name, channel: channel, away: away, home: home,
+                        league: league, fromGuide: false)
+    }
+
+    private static func evaluate(
+        title: String, channel: IPTVChannel, away: String, home: String,
+        league: SportsLeague, fromGuide: Bool
+    ) -> SportsStreamCandidate? {
+        let key = normalized(title)
+        guard key.contains(away), key.contains(home),
+              !["replay", "highlights", "preview", "pregame", "postgame", "reair"]
+                .contains(where: { key.contains($0) }) else { return nil }
+
+        if let parsed = SportsHubCatalog.parse(title, channel: channel) {
+            guard parsed.league == league else { return nil }
+            let parsedAway = normalized(parsed.away), parsedHome = normalized(parsed.home)
+            let sidesMatch = (parsedAway == away && parsedHome == home)
+                || (parsedAway == home && parsedHome == away)
+            if sidesMatch {
+                return SportsStreamCandidate(
+                    channel: channel,
+                    confidence: fromGuide ? .high : .medium,
+                    evidence: fromGuide
+                        ? "Guide title names both teams for \(league.rawValue)"
+                        : "Channel name parses as this \(league.rawValue) matchup")
+            }
+        }
+
+        // Substring evidence without a clean parse — still both opponents, but weaker.
+        return SportsStreamCandidate(
+            channel: channel,
+            confidence: fromGuide ? .medium : .low,
+            evidence: fromGuide
+                ? "Live guide title mentions both teams"
+                : "Channel name mentions both teams")
+    }
+
+    private static func normalized(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            .lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    private static func looksEnhanced(_ name: String) -> Bool {
+        let key = normalized(name)
+        return ["uhd", "4k", "hdr", "fhd", "1080", "720", "hd"].contains { key.contains($0) }
     }
 }
 

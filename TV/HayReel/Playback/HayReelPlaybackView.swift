@@ -381,7 +381,15 @@ struct HayReelPlaybackView: View {
 
     private var statusBanner: some View {
         Group {
-            if session.player.isBusy || hasFailure {
+            if let note = session.liveFailoverNote {
+                Text(note)
+                    .font(.headline)
+                    .foregroundStyle(HayReelTheme.textPrimary)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 14)
+                    .background(HayReelTheme.surface.opacity(0.92), in: Capsule())
+                    .padding(.bottom, 20)
+            } else if session.player.isBusy || hasFailure {
                 Text(session.player.statusText)
                     .font(.headline)
                     .foregroundStyle(hasFailure ? HayReelTheme.live : HayReelTheme.textPrimary)
@@ -536,12 +544,20 @@ struct HayReelPlaybackView: View {
                 return
             }
             guard let url = channel.streamURL else {
+                if session.advanceLiveFailover(after: "This channel has no playable stream.") {
+                    return
+                }
                 session.player.fail("This channel has no playable stream.")
                 return
             }
             // Preview catalog uses a finite public HLS sample; treat real IPTV as live.
             let isLive = !session.usingPreviewCatalog
-            session.player.play(url: url, isLive: isLive)
+            session.clearLiveFailoverNote()
+            session.player.play(url: url, isLive: isLive) { [session] message in
+                if session.advanceLiveFailover(after: message) {
+                    return
+                }
+            }
 
         case .library(let itemID):
             guard session.libraryItem(id: itemID) != nil else {

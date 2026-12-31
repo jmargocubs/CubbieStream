@@ -167,10 +167,19 @@ struct HayReelSportsWatchPanel: View {
                         Button {
                             onWatchLiveGame(liveGame)
                         } label: {
-                            Label("Watch", systemImage: "play.fill")
-                                .font(.headline)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
+                            VStack(spacing: 4) {
+                                Label("Watch", systemImage: "play.fill")
+                                    .font(.headline)
+                                if let best = liveGame.bestStreamConfidence {
+                                    Text(best.label)
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(
+                                            best == .high ? HayReelTheme.live : HayReelTheme.textSecondary
+                                        )
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
                         }
                         .buttonStyle(.card)
                     } else {

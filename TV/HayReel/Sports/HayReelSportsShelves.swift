@@ -24,6 +24,9 @@ struct HayReelSportsEventCard: View {
     let title: String
     let detail: String
     var badge: String?
+    /// Live Now confidence / stream evidence line (optional).
+    var matchLine: String? = nil
+    var matchEmphasis: Bool = false
     var isSelected: Bool = false
     let action: () -> Void
 
@@ -49,6 +52,12 @@ struct HayReelSportsEventCard: View {
                     .font(.subheadline)
                     .foregroundStyle(HayReelTheme.textSecondary)
                     .lineLimit(2)
+                if let matchLine {
+                    Text(matchLine)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(matchEmphasis ? HayReelTheme.live : HayReelTheme.textSecondary)
+                        .lineLimit(1)
+                }
             }
             .padding(24)
             .frame(width: HayReelTheme.shelfCardWidth, height: HayReelTheme.shelfCardHeight, alignment: .topLeading)

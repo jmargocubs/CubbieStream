@@ -9,6 +9,23 @@ enum SportsHubPresentation {
         var id: String { rawValue }
     }
 
+    /// Compact Live Now match line for score cards (nil when unmatched / not live).
+    static func liveNowMatchLine(for game: SportsFeedGame) -> String? {
+        guard game.isLive else { return nil }
+        if game.channels.isEmpty { return "No verified event stream in your guide" }
+        if let best = game.bestStreamConfidence {
+            let count = game.channels.count
+            let streams = count == 1 ? "1 stream" : "\(count) streams"
+            return "\(best.label) · \(streams)"
+        }
+        let count = game.channels.count
+        return count == 1 ? "1 matching stream" : "\(count) matching streams"
+    }
+
+    static func confidenceCaption(for candidate: SportsStreamCandidate) -> String {
+        "\(candidate.confidence.label) — \(candidate.evidence)"
+    }
+
     /// Relative start label for scheduled games (nil when already started or final).
     static func countdown(until start: Date, now: Date = .now) -> String? {
         let seconds = start.timeIntervalSince(now)

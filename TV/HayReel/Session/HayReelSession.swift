@@ -105,8 +105,9 @@ enum HayReelAudioDetailRoute: Equatable, Identifiable {
 }
 
 /// tvOS shell session. Owns presentation state and currently drives Live TV (classic
-/// Home/Guide/Favorites/Channels/Search modes + in-player Details/Game/Guide) / Sports /
-/// Library / Listen / Requests / Downloads / Watch Together / Notifications from the shared Domain and Sports catalog types.
+/// Home/Guide/Favorites/Channels/Search modes + in-player Details/Game/Guide) / Sports
+/// (Live Now confidence + ranked stream failover) / Library / Listen / Requests /
+/// Downloads / Watch Together / Notifications from the shared Domain and Sports catalog types.
 /// Full provider wiring lands in a later round once the adapter stack is compiled into this target.
 @MainActor
 @Observable
@@ -159,6 +160,11 @@ final class HayReelSession {
     private(set) var sportsGameDetailError: String?
     /// Sticky sports watch chrome for the hub after full-screen playback dismisses.
     private(set) var pinnedSportsWatch: (title: String, detail: String, league: String, channelID: String, eventID: String?)?
+    /// Ranked Live TV / Sports streams for startup failover (best / selected first).
+    private(set) var liveFailoverQueue: [IPTVChannel] = []
+    private(set) var liveFailoverEnabled = false
+    /// Shown while auto-advancing to the next ranked stream after a failed start.
+    private(set) var liveFailoverNote: String?
 
     private(set) var movies: [MediaItem] = []
     private(set) var series: [MediaItem] = []
@@ -841,8 +847,14 @@ final class HayReelSession {
         publishTopShelf()
     }
 
-    func tune(to channel: IPTVChannel) {
+    func tune(to channel: IPTVChannel, autoFailover: Bool = true) {
         recordRecent(channel)
+        let context = liveFailoverContext(for: channel)
+        beginLiveFailover(
+            selected: channel,
+            queue: context,
+            enabled: autoFailover && context.count > 1
+        )
         playback = .live(channelID: channel.id)
     }
 
@@ -867,7 +879,8 @@ final class HayReelSession {
         let count = zapList.count
         guard count > 0 else { return }
         let next = (index + offset + count) % count
-        tune(to: zapList[next])
+        // Manual zap keeps the route list for recovery without forcing a new sports queue.
+        tune(to: zapList[next], autoFailover: true)
     }
 
     func openSportsDetail(event: SportsEvent) {
@@ -914,7 +927,8 @@ final class HayReelSession {
     }
 
     /// Live matchups use the sports playback route; otherwise tune the channel as Live TV.
-    func watchSports(event: SportsEvent, channel: IPTVChannel) {
+    /// Ranked event streams fail over automatically when startup fails.
+    func watchSports(event: SportsEvent, channel: IPTVChannel, autoFailover: Bool = true) {
         recordRecent(channel)
         sportsDetail = nil
         pinSportsWatch(
@@ -924,6 +938,8 @@ final class HayReelSession {
             channelID: channel.id,
             eventID: event.id
         )
+        let ordered = rankedSportsChannels(selected: channel, from: event.channels)
+        beginLiveFailover(selected: channel, queue: ordered, enabled: autoFailover && ordered.count > 1)
         if SportsWatchPlan(channel: channel, event: event) != nil {
             playback = .sports(eventID: event.id, channelID: channel.id)
         } else {
@@ -931,9 +947,21 @@ final class HayReelSession {
         }
     }
 
-    func watchSports(game: SportsFeedGame, channel: IPTVChannel) {
+    func watchSports(game: SportsFeedGame, channel: IPTVChannel, autoFailover: Bool = true) {
         if let event = game.watchEvent() {
-            watchSports(event: event, channel: channel)
+            // Prefer scored candidates when present so failover walks confidence order.
+            let orderedChannels: [IPTVChannel]
+            if game.streamCandidates.isEmpty {
+                orderedChannels = event.channels
+            } else {
+                orderedChannels = game.streamCandidates.map(\.channel)
+            }
+            let orderedEvent = SportsEvent(
+                id: event.id, league: event.league, title: event.title,
+                away: event.away, home: event.home, start: event.start, end: event.end,
+                channels: rankedSportsChannels(selected: channel, from: orderedChannels)
+            )
+            watchSports(event: orderedEvent, channel: channel, autoFailover: autoFailover)
             return
         }
         recordRecent(channel)
@@ -945,7 +973,103 @@ final class HayReelSession {
             channelID: channel.id,
             eventID: game.id
         )
+        let ordered = rankedSportsChannels(
+            selected: channel,
+            from: game.streamCandidates.isEmpty ? game.channels : game.streamCandidates.map(\.channel)
+        )
+        beginLiveFailover(selected: channel, queue: ordered, enabled: autoFailover && ordered.count > 1)
         playback = .live(channelID: channel.id)
+    }
+
+    /// Advance to the next ranked stream after a failed live/sports startup.
+    /// Returns true when a new route was applied.
+    @discardableResult
+    func advanceLiveFailover(after message: String) -> Bool {
+        guard liveFailoverEnabled, !liveFailoverQueue.isEmpty else {
+            liveFailoverNote = nil
+            return false
+        }
+        let currentID: String?
+        let currentProvider: UUID?
+        switch playback {
+        case .live(let id):
+            currentID = id
+            currentProvider = channel(id: id)?.providerID
+        case .sports(_, let id):
+            currentID = id
+            currentProvider = channel(id: id)?.providerID
+        case .library, .audio, nil:
+            currentID = nil
+            currentProvider = nil
+        }
+        guard let currentID,
+              let index = liveFailoverQueue.firstIndex(where: {
+                  $0.id == currentID && (currentProvider == nil || $0.providerID == currentProvider)
+              })
+        else {
+            liveFailoverNote = nil
+            return false
+        }
+        let remaining = Array(liveFailoverQueue.suffix(from: index + 1)).filter { $0.streamURL != nil }
+        guard let next = remaining.first else {
+            liveFailoverEnabled = false
+            liveFailoverNote = nil
+            return false
+        }
+        liveFailoverNote = "Trying next stream…"
+        liveFailoverQueue = Array(liveFailoverQueue.suffix(from: index))
+        recordRecent(next)
+        if case .sports(let eventID, _) = playback {
+            playback = .sports(eventID: eventID, channelID: next.id)
+            if var pinned = pinnedSportsWatch {
+                pinned.channelID = next.id
+                pinned.detail = pinned.detail
+                    .components(separatedBy: " · ")
+                    .first
+                    .map { "\($0) · \(next.name)" } ?? "\(next.name)"
+                pinnedSportsWatch = pinned
+            }
+        } else {
+            playback = .live(channelID: next.id)
+        }
+        _ = message
+        return true
+    }
+
+    func clearLiveFailoverNote() {
+        liveFailoverNote = nil
+    }
+
+    private func beginLiveFailover(selected: IPTVChannel, queue: [IPTVChannel], enabled: Bool) {
+        let playable = queue.filter { $0.streamURL != nil }
+        let ordered = rankedSportsChannels(selected: selected, from: playable)
+        liveFailoverQueue = ordered
+        liveFailoverEnabled = enabled && ordered.count > 1
+        liveFailoverNote = nil
+    }
+
+    private func liveFailoverContext(for channel: IPTVChannel) -> [IPTVChannel] {
+        let catalog = IPTVGuideCatalog(channels: channels, providerID: channel.providerID)
+        let rows = catalog.rows(
+            category: guideCategory,
+            favoritesOnly: guideFavoritesOnly,
+            favoriteIDs: favoriteChannelIDs
+        )
+        let sameProvider = rows.filter { $0.providerID == channel.providerID && $0.streamURL != nil }
+        if sameProvider.contains(where: { $0.id == channel.id }) {
+            return sameProvider
+        }
+        return channels.filter { $0.providerID == channel.providerID && $0.streamURL != nil }
+    }
+
+    private func rankedSportsChannels(selected: IPTVChannel, from channels: [IPTVChannel]) -> [IPTVChannel] {
+        let playable = channels.filter { $0.streamURL != nil }
+        let head = playable.filter { $0.id == selected.id && $0.providerID == selected.providerID }
+        let tail = playable.filter { $0.id != selected.id || $0.providerID != selected.providerID }
+        if head.isEmpty {
+            return [selected].filter { $0.streamURL != nil } + tail
+        }
+        return head + tail
     }
 
     func openLibraryDetail(itemID: String) {
@@ -1507,6 +1631,9 @@ final class HayReelSession {
             publishTopShelf()
         }
         liveWatchChromeTab = .player
+        liveFailoverQueue = []
+        liveFailoverEnabled = false
+        liveFailoverNote = nil
         playback = nil
     }
 
@@ -1582,7 +1709,7 @@ final class HayReelSession {
                 let competitionKey = league == .soccer ? selectedSoccerKey : nil
                 let result = try await feed.games(for: league, date: day, competitionKey: competitionKey)
                 games += result.games.map {
-                    $0.withChannels(SportsFeedMatcher.channels(for: $0, listings: listings))
+                    $0.withStreamCandidates(SportsFeedMatcher.candidates(for: $0, listings: listings))
                 }
             } catch {
                 failures += 1

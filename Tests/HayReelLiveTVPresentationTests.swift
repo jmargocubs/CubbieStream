@@ -252,6 +252,42 @@ struct HayReelLiveTVPresentationTests {
             HayReelLiveTVPresentation.nowPlayingTitle(channelName: "  ", programTitle: nil)
                 == "Live TV")
 
+        let focusChannel = IPTVChannel(
+            id: "espn", providerID: provider, guideID: "espn", name: "ESPN",
+            streamURL: URL(string: "https://stream.example.test/espn.m3u8"),
+            logoURL: nil, category: "Sports", number: "206")
+        let focusProgram = EPGProgram(
+            id: "p1", channelID: "espn", title: "SportsCenter",
+            startDate: now.addingTimeInterval(-1_800),
+            endDate: now.addingTimeInterval(1_200),
+            synopsis: "Highlights and analysis from around the league.")
+        let focusDetail = HayReelLiveTVPresentation.guideFocusDetail(
+            channel: focusChannel,
+            programs: [focusProgram, nextProgram, thenProgram],
+            at: now)
+        precondition(focusDetail.channelName == "ESPN")
+        precondition(focusDetail.channelNumber == "206")
+        precondition(focusDetail.category == "Sports")
+        precondition(focusDetail.nowTitle == "SportsCenter")
+        precondition(focusDetail.nowStatus == "On now · 20 min left")
+        precondition(focusDetail.synopsis == "Highlights and analysis from around the league.")
+        precondition((focusDetail.progress ?? 0) > 0.5)
+        precondition(focusDetail.timeRange == HayReelLiveTVPresentation.guideFocusTimeRange(
+            start: focusProgram.startDate, end: focusProgram.endDate))
+        precondition(focusDetail.upNextCaption == cue.upNextCaption)
+        precondition(focusDetail.thenCaption == cue.thenCaption)
+        precondition(focusDetail.hasListing)
+        precondition(focusDetail.accessibilityLabel.contains("Channel 206"))
+        precondition(focusDetail.accessibilityLabel.contains("SportsCenter"))
+        precondition(HayReelLiveTVPresentation.guideFocusDockEyebrow == "ON THIS CHANNEL")
+
+        let emptyFocus = HayReelLiveTVPresentation.guideFocusDetail(
+            channel: focusChannel, programs: [], at: now)
+        precondition(emptyFocus.nowTitle == nil)
+        precondition(emptyFocus.synopsis == nil)
+        precondition(!emptyFocus.hasListing)
+        precondition(emptyFocus.accessibilityLabel.contains("No guide listing"))
+
         print("HayReelLiveTVPresentationTests passed")
     }
 }

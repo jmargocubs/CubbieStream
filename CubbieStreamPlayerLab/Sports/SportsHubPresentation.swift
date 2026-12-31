@@ -491,6 +491,50 @@ enum SportsHubPresentation {
         return matchCount == 1 ? "1 FOR YOUR TEAMS" : "\(matchCount) FOR YOUR TEAMS"
     }
 
+    /// True when the scoreboard game involves a favorited club (away or home).
+    static func gameInvolvesFavorite(
+        _ game: SportsFeedGame,
+        favoriteTeamKeys: Set<String>,
+        teamKey: (String, SportsLeague) -> String
+    ) -> Bool {
+        guard !favoriteTeamKeys.isEmpty else { return false }
+        return favoriteTeamKeys.contains(teamKey(game.away, game.league))
+            || favoriteTeamKeys.contains(teamKey(game.home, game.league))
+    }
+
+    /// Scores & Schedule list: optional My Teams-only filter over an already day/league-scoped feed.
+    static func filteredScheduleGames(
+        _ games: [SportsFeedGame],
+        favoriteTeamKeys: Set<String>,
+        teamKey: (String, SportsLeague) -> String,
+        favoritesOnly: Bool
+    ) -> [SportsFeedGame] {
+        guard favoritesOnly else { return games }
+        guard !favoriteTeamKeys.isEmpty else { return [] }
+        return games.filter {
+            gameInvolvesFavorite($0, favoriteTeamKeys: favoriteTeamKeys, teamKey: teamKey)
+        }
+    }
+
+    /// Count of favorited matchups inside a day/league-scoped schedule list.
+    static func scheduleFavoriteMatchCount(
+        in games: [SportsFeedGame],
+        favoriteTeamKeys: Set<String>,
+        teamKey: (String, SportsLeague) -> String
+    ) -> Int {
+        guard !favoriteTeamKeys.isEmpty else { return 0 }
+        return games.reduce(into: 0) { count, game in
+            if gameInvolvesFavorite(game, favoriteTeamKeys: favoriteTeamKeys, teamKey: teamKey) {
+                count += 1
+            }
+        }
+    }
+
+    static func scheduleFavoriteBadgeTitle(matchCount: Int) -> String? {
+        guard matchCount > 0 else { return nil }
+        return matchCount == 1 ? "1 MY TEAM GAME" : "\(matchCount) MY TEAM GAMES"
+    }
+
     /// Byline · relative publish time for a news card (nil when neither is available).
     static func newsMetaLine(
         for article: SportsFeedDetail.Article,

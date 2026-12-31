@@ -28,6 +28,7 @@ struct HayReelLiveTVGuideView: View {
                 categoryStrip
                 searchRow
                 guideBody
+                focusDock
                 zapBar
             }
 
@@ -481,9 +482,42 @@ struct HayReelLiveTVGuideView: View {
             .offset(x: timeline.x(for: now))
     }
 
+    private var focusedGuideChannel: IPTVChannel? {
+        session.visibleChannels.first { $0.id == focusedChannelID }
+            ?? session.channels.first { $0.id == focusedChannelID }
+    }
+
+    @ViewBuilder
+    private var focusDock: some View {
+        if let channel = focusedGuideChannel {
+            let detail = HayReelLiveTVPresentation.guideFocusDetail(
+                channel: channel,
+                programs: session.programs(for: channel),
+                at: now
+            )
+            HayReelGuideFocusDock(
+                detail: detail,
+                isFavorite: session.isFavorite(channel),
+                onWatch: { session.tune(to: channel) },
+                onFavorite: { session.toggleFavorite(channel) },
+                onOpenChannels: {
+                    session.openLiveTV(
+                        mode: .channels,
+                        channelID: channel.id,
+                        jumpToNow: false,
+                        category: channel.category.isEmpty ? nil : channel.category
+                    )
+                }
+            )
+            .padding(.horizontal, 60)
+            .padding(.top, 10)
+            .padding(.bottom, 4)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
+        }
+    }
+
     private var zapBar: some View {
-        let focused = session.channels.first { $0.id == focusedChannelID }
-            ?? session.visibleChannels.first { $0.id == focusedChannelID }
+        let focused = focusedGuideChannel
         return HayReelChannelZapBar(
             channel: focused,
             program: focused.flatMap { session.currentProgram(for: $0, at: now) },

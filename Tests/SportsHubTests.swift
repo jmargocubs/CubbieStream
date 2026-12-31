@@ -556,6 +556,59 @@ struct SportsHubTests {
             SportsHubPresentation.leagueNewsFavoriteBadgeTitle(matchCount: 3)
                 == "3 FOR YOUR TEAMS")
 
+        let heatGame = SportsFeedGame(
+            id: "heat", league: .nba, away: "Miami Heat", home: "Chicago Bulls",
+            start: now, state: .scheduled, awayScore: nil, homeScore: nil,
+            status: nil, venue: nil, broadcast: nil, source: "fixture", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [], sets: [], channels: [])
+        let otherGame = SportsFeedGame(
+            id: "other", league: .nba, away: "Dallas Mavericks", home: "Phoenix Suns",
+            start: now.addingTimeInterval(3_600), state: .scheduled, awayScore: nil, homeScore: nil,
+            status: nil, venue: nil, broadcast: nil, source: "fixture", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [], sets: [], channels: [])
+        let favoriteKeys: Set<String> = [
+            SportsHubStore.teamKey("Miami Heat", league: .nba),
+            SportsHubStore.teamKey("Boston Celtics", league: .nba),
+        ]
+        precondition(
+            SportsHubPresentation.gameInvolvesFavorite(
+                heatGame, favoriteTeamKeys: favoriteKeys, teamKey: SportsHubStore.teamKey))
+        precondition(
+            !SportsHubPresentation.gameInvolvesFavorite(
+                otherGame, favoriteTeamKeys: favoriteKeys, teamKey: SportsHubStore.teamKey))
+        let scheduleAll = SportsHubPresentation.filteredScheduleGames(
+            [otherGame, heatGame],
+            favoriteTeamKeys: favoriteKeys,
+            teamKey: SportsHubStore.teamKey,
+            favoritesOnly: false)
+        precondition(scheduleAll.map(\.id) == ["other", "heat"])
+        let scheduleMine = SportsHubPresentation.filteredScheduleGames(
+            [otherGame, heatGame],
+            favoriteTeamKeys: favoriteKeys,
+            teamKey: SportsHubStore.teamKey,
+            favoritesOnly: true)
+        precondition(scheduleMine.map(\.id) == ["heat"])
+        precondition(
+            SportsHubPresentation.filteredScheduleGames(
+                [otherGame], favoriteTeamKeys: favoriteKeys,
+                teamKey: SportsHubStore.teamKey, favoritesOnly: true).isEmpty)
+        precondition(
+            SportsHubPresentation.filteredScheduleGames(
+                [heatGame], favoriteTeamKeys: [],
+                teamKey: SportsHubStore.teamKey, favoritesOnly: true).isEmpty)
+        precondition(
+            SportsHubPresentation.scheduleFavoriteMatchCount(
+                in: [otherGame, heatGame],
+                favoriteTeamKeys: favoriteKeys,
+                teamKey: SportsHubStore.teamKey) == 1)
+        precondition(SportsHubPresentation.scheduleFavoriteBadgeTitle(matchCount: 0) == nil)
+        precondition(
+            SportsHubPresentation.scheduleFavoriteBadgeTitle(matchCount: 1)
+                == "1 MY TEAM GAME")
+        precondition(
+            SportsHubPresentation.scheduleFavoriteBadgeTitle(matchCount: 4)
+                == "4 MY TEAM GAMES")
+
         print("SportsHubTests passed")
     }
 }

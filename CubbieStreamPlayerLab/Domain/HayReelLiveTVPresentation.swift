@@ -417,4 +417,89 @@ enum HayReelLiveTVPresentation {
         parts.append(state)
         return parts.joined(separator: ". ")
     }
+
+    /// Focused-channel dock under the guide grid (NOW synopsis, cues, time window).
+    struct GuideFocusDetail: Equatable, Sendable {
+        let channelName: String
+        let channelNumber: String?
+        let category: String?
+        let nowTitle: String?
+        let nowStatus: String?
+        let synopsis: String?
+        let progress: Double?
+        let timeRange: String?
+        let upNextCaption: String?
+        let thenCaption: String?
+
+        var hasListing: Bool { nowTitle != nil || upNextCaption != nil }
+
+        var accessibilityLabel: String {
+            var parts = [channelName]
+            if let channelNumber, !channelNumber.isEmpty {
+                parts.insert("Channel \(channelNumber)", at: 0)
+            }
+            if let category, !category.isEmpty {
+                parts.append(category)
+            }
+            if let nowTitle, !nowTitle.isEmpty {
+                let status = nowStatus.map { " · \($0)" } ?? ""
+                parts.append("On now \(nowTitle)\(status)")
+            } else {
+                parts.append("No guide listing for this moment")
+            }
+            if let synopsis, !synopsis.isEmpty {
+                parts.append(synopsis)
+            }
+            if let upNextCaption { parts.append(upNextCaption) }
+            if let thenCaption { parts.append(thenCaption) }
+            return parts.joined(separator: ". ")
+        }
+    }
+
+    /// Eyebrow above the focused-channel dock.
+    static var guideFocusDockEyebrow: String { "ON THIS CHANNEL" }
+
+    /// Wall-clock window for a listing ("8:00 PM – 9:00 PM").
+    static func guideFocusTimeRange(start: Date, end: Date) -> String {
+        let startText = start.formatted(date: .omitted, time: .shortened)
+        let endText = end.formatted(date: .omitted, time: .shortened)
+        return "\(startText) – \(endText)"
+    }
+
+    /// Guide focus dock model for the channel currently under Siri Remote focus.
+    static func guideFocusDetail(
+        channel: IPTVChannel,
+        programs: [EPGProgram],
+        at now: Date
+    ) -> GuideFocusDetail {
+        let cue = guideNowCue(programs: programs, at: now)
+        let category = channel.category.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = channel.number?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let current = cue.current else {
+            return GuideFocusDetail(
+                channelName: channel.name,
+                channelNumber: (number?.isEmpty == false) ? number : nil,
+                category: category.isEmpty ? nil : category,
+                nowTitle: nil,
+                nowStatus: nil,
+                synopsis: nil,
+                progress: nil,
+                timeRange: nil,
+                upNextCaption: cue.upNextCaption,
+                thenCaption: cue.thenCaption)
+        }
+        let synopsis = current.synopsis?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return GuideFocusDetail(
+            channelName: channel.name,
+            channelNumber: (number?.isEmpty == false) ? number : nil,
+            category: category.isEmpty ? nil : category,
+            nowTitle: current.title,
+            nowStatus: IPTVGuideProgramText.status(.current, program: current, now: now),
+            synopsis: (synopsis?.isEmpty == false) ? synopsis : nil,
+            progress: IPTVGuideProgramText.progress(current, at: now),
+            timeRange: guideFocusTimeRange(start: current.startDate, end: current.endDate),
+            upNextCaption: cue.upNextCaption,
+            thenCaption: cue.thenCaption)
+    }
 }

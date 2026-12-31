@@ -1,0 +1,36 @@
+import SwiftUI
+
+struct HayReelRootView: View {
+    @Environment(HayReelSession.self) private var session
+
+    var body: some View {
+        @Bindable var session = session
+        TabView(selection: $session.selectedTab) {
+            ForEach(HayReelTab.allCases) { tab in
+                Tab(tab.title, systemImage: tab.systemImage, value: tab) {
+                    destination(for: tab)
+                }
+            }
+        }
+        .tint(HayReelTheme.accent)
+        .fullScreenCover(item: $session.playback) { route in
+            HayReelPlaybackView(route: route)
+        }
+    }
+
+    @ViewBuilder
+    private func destination(for tab: HayReelTab) -> some View {
+        switch tab {
+        case .home:
+            NavigationStack { HayReelHomeView() }
+        case .liveTV:
+            NavigationStack { HayReelLiveTVGuideView() }
+        case .sports:
+            NavigationStack { HayReelSportsHubView() }
+        case .library:
+            NavigationStack { HayReelLibraryView() }
+        case .settings:
+            NavigationStack { HayReelSettingsView() }
+        }
+    }
+}

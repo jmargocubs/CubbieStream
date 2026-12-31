@@ -1,0 +1,69 @@
+import SwiftUI
+
+struct HayReelSettingsView: View {
+    @Environment(HayReelSession.self) private var session
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                HayReelSectionHeader(
+                    title: "Settings",
+                    subtitle: "HayReel on Apple TV. Providers, profiles, and Top Shelf follow in later rounds."
+                )
+
+                infoCard(
+                    title: "Catalog",
+                    detail: session.usingPreviewCatalog
+                        ? "Using the built-in preview Live TV catalog (\(session.channels.count) channels)."
+                        : "\(session.channels.count) channels loaded."
+                )
+
+                infoCard(
+                    title: "Sports",
+                    detail: "\(session.sportsEvents.count) guide matchups · \(session.feedGames.count) feed games"
+                )
+
+                Button {
+                    session.loadPreviewCatalog()
+                } label: {
+                    Label("Reload Preview Catalog", systemImage: "arrow.clockwise")
+                        .frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
+                        .padding(.horizontal, 24)
+                }
+                .buttonStyle(.card)
+
+                Button {
+                    Task { await session.refreshSportsFeed() }
+                } label: {
+                    Label(session.feedLoading ? "Refreshing Sports…" : "Refresh Sports Feeds",
+                          systemImage: "sportscourt")
+                        .frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
+                        .padding(.horizontal, 24)
+                }
+                .buttonStyle(.card)
+                .disabled(session.feedLoading)
+
+                Text("AetherEngine is linked for this tvOS target via the private patched fork.")
+                    .font(.callout)
+                    .foregroundStyle(HayReelTheme.textSecondary)
+            }
+            .padding(60)
+        }
+        .background(HayReelBackdrop())
+        .navigationTitle("Settings")
+    }
+
+    private func infoCard(title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(HayReelTheme.accent)
+            Text(detail)
+                .font(.body)
+                .foregroundStyle(HayReelTheme.textPrimary)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}

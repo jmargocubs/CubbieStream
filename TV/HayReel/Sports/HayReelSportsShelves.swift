@@ -1,0 +1,62 @@
+import SwiftUI
+
+struct HayReelSportsShelf<Content: View>: View {
+    let title: String
+    var subtitle: String?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(title: title, subtitle: subtitle)
+            ScrollView(.horizontal) {
+                HStack(spacing: 24) {
+                    content
+                }
+                .padding(.vertical, 8)
+            }
+            .focusSection()
+        }
+    }
+}
+
+struct HayReelSportsEventCard: View {
+    let league: String
+    let title: String
+    let detail: String
+    var badge: String?
+    var isSelected: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(league)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(HayReelTheme.accent)
+                    Spacer()
+                    if let badge {
+                        Text(badge)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(badge == "LIVE" ? HayReelTheme.live : HayReelTheme.textSecondary)
+                    }
+                }
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(HayReelTheme.textPrimary)
+                    .lineLimit(2)
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(HayReelTheme.textSecondary)
+                    .lineLimit(2)
+            }
+            .padding(24)
+            .frame(width: HayReelTheme.shelfCardWidth, height: HayReelTheme.shelfCardHeight, alignment: .topLeading)
+            .background(
+                isSelected ? HayReelTheme.surfaceElevated : HayReelTheme.surface,
+                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            )
+        }
+        .buttonStyle(.card)
+    }
+}

@@ -311,8 +311,27 @@ struct LiveTVView: View {
                      isActive: model.favoritesOnly, identifier: "iptv.guide.favorites") { model.favoritesOnly.toggle() }
                 Spacer(minLength: 0)
             }
-            if mode == .guide, !model.favoritesOnly, !model.favoriteChannels.isEmpty {
-                guideFavoritesRail
+            if mode == .guide, !model.favoritesOnly {
+                if !model.recentChannels.isEmpty {
+                    guideQuickTuneRail(
+                        title: "RECENTLY WATCHED",
+                        symbol: "clock.arrow.circlepath",
+                        accent: Build111LiveTVAccent.primaryText,
+                        channels: Array(model.recentChannels.prefix(16)),
+                        accessibilityName: "Recent",
+                        accessibilityIdentifier: "iptv.guide.recentsRail"
+                    )
+                }
+                if !model.favoriteChannels.isEmpty {
+                    guideQuickTuneRail(
+                        title: "FAVORITES",
+                        symbol: "star.fill",
+                        accent: Build111LiveTVAccent.ember,
+                        channels: Array(model.favoriteChannels.prefix(24)),
+                        accessibilityName: "Favorite",
+                        accessibilityIdentifier: "iptv.guide.favoritesRail"
+                    )
+                }
             }
             if mode == .guide {
                 Picker("Guide layout", selection: Binding(get: { guideMode }, set: selectGuideMode)) {
@@ -325,19 +344,25 @@ struct LiveTVView: View {
         .padding(.horizontal, 20).padding(.bottom, 8)
     }
 
-    /// Quick-tune strip for starred channels while browsing the full guide.
-    /// Shows the current program + progress under each favorite so the rail matches a tuned Live TV dock.
-    private var guideFavoritesRail: some View {
+    /// Quick-tune strip with Now title + progress — dock-style chrome above the guide grid.
+    private func guideQuickTuneRail(
+        title: String,
+        symbol: String,
+        accent: Color,
+        channels: [IPTVChannel],
+        accessibilityName: String,
+        accessibilityIdentifier: String
+    ) -> some View {
         TimelineView(.everyMinute) { context in
             let now = context.date
             VStack(alignment: .leading, spacing: 6) {
-                Text("FAVORITES")
+                Text(title)
                     .font(.caption2.bold())
                     .tracking(1.1)
                     .foregroundStyle(IPTVPalette.textSecondary)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(model.favoriteChannels.prefix(24)) { channel in
+                        ForEach(channels) { channel in
                             let program = service.currentProgram(for: channel, at: now)
                             let nowTitle = program?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                             let progress = program.map { IPTVGuideProgramText.progress($0, at: now) }
@@ -347,9 +372,9 @@ struct LiveTVView: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 6) {
-                                        Image(systemName: "star.fill")
+                                        Image(systemName: symbol)
                                             .font(.caption2)
-                                            .foregroundStyle(Build111LiveTVAccent.ember)
+                                            .foregroundStyle(accent)
                                         Text(channel.name)
                                             .font(.caption.weight(.semibold))
                                             .lineLimit(1)
@@ -393,15 +418,15 @@ struct LiveTVView: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel(
                                 nowTitle.isEmpty
-                                    ? "Favorite \(channel.name)"
-                                    : "Favorite \(channel.name), now \(nowTitle)"
+                                    ? "\(accessibilityName) \(channel.name)"
+                                    : "\(accessibilityName) \(channel.name), now \(nowTitle)"
                             )
                         }
                     }
                 }
             }
         }
-        .accessibilityIdentifier("iptv.guide.favoritesRail")
+        .accessibilityIdentifier(accessibilityIdentifier)
     }
 
 

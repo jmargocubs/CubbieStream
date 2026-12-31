@@ -108,6 +108,28 @@ enum SportsHubPresentation {
         return rows
     }
 
+    /// Compact tennis set line for score cards (e.g. "6-4 · 3-6 · 7-5").
+    static func tennisSetsLine(for game: SportsFeedGame) -> String? {
+        guard !game.sets.isEmpty else { return nil }
+        let parts = game.sets.map { set in
+            "\(set.away ?? "—")-\(set.home ?? "—")"
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Prefer one highlighted player per side for pregame / Game tab leaders.
+    static func highlightedPlayers(
+        from detail: SportsFeedDetail?,
+        away: String,
+        home: String,
+        limitPerTeam: Int = 2
+    ) -> [SportsFeedDetail.Player] {
+        guard let detail, !detail.players.isEmpty else { return [] }
+        let awayPlayers = filteredPlayers(detail.players, filter: .away, away: away, home: home)
+        let homePlayers = filteredPlayers(detail.players, filter: .home, away: away, home: home)
+        return Array(awayPlayers.prefix(limitPerTeam)) + Array(homePlayers.prefix(limitPerTeam))
+    }
+
     private static func teamMatches(_ team: String, expected: String) -> Bool {
         let left = team.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let right = expected.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

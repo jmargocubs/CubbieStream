@@ -130,15 +130,30 @@ struct SportsHubTests {
         let players: [SportsFeedDetail.Player] = [
             .init(name: "A", team: "Boston Celtics", line: "20 PTS"),
             .init(name: "B", team: "Los Angeles Lakers", line: "18 PTS"),
-            .init(name: "C", team: "BOS", line: "4 AST")
+            .init(name: "C", team: "BOS", line: "4 AST"),
+            .init(name: "D", team: "Los Angeles Lakers", line: "10 REB"),
+            .init(name: "E", team: "Boston Celtics", line: "8 AST")
         ]
         let awayOnly = SportsHubPresentation.filteredPlayers(
             players, filter: .away, away: "Boston Celtics", home: "Los Angeles Lakers")
-        precondition(awayOnly.map(\.name) == ["A", "C"], "away filter matches full or abbreviated team")
+        precondition(awayOnly.map(\.name) == ["A", "C", "E"], "away filter matches full or abbreviated team")
         let shares = SportsHubPresentation.comparisonShares(away: "60", home: "40")
         precondition(shares?.away == 0.6 && shares?.home == 0.4)
         let facts = SportsHubPresentation.pregameFacts(for: scheduled, now: now)
         precondition(facts.contains(where: { $0.hasPrefix("Starts") }), "pregame includes countdown")
+        let leaders = SportsHubPresentation.highlightedPlayers(
+            from: SportsFeedDetail(statistics: [], players: players, news: []),
+            away: "Boston Celtics", home: "Los Angeles Lakers", limitPerTeam: 2)
+        precondition(leaders.map(\.name) == ["A", "C", "B", "D"], "leaders prefer two per side")
+        let tennis = SportsFeedGame(
+            id: "fixture.tennis", league: .atp, away: "Sinner", home: "Alcaraz",
+            start: now, state: .live, awayScore: "1", homeScore: "1", status: "Set 3",
+            venue: nil, broadcast: nil, source: "fixture", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [],
+            sets: [.init(number: 1, away: "6", home: "4"), .init(number: 2, away: "3", home: "6")],
+            channels: [])
+        precondition(SportsHubPresentation.tennisSetsLine(for: tennis) == "6-4 · 3-6")
+        precondition(SportsHubPresentation.tennisSetsLine(for: scheduled) == nil)
 
         let standingTeam = SportsStandingTeam(
             id: "bos", name: "Boston Celtics", abbreviation: "BOS", seed: "1",

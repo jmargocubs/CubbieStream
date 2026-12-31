@@ -72,6 +72,10 @@ Rooms-style Home: Living Room / Theater / Sports Den / Kids (plus custom). Room 
 
 Retired temporary `Silo*` UI typealiases / font migration aliases; call sites use `HayReel*` names. `SiloUIPresentationTests` → `HayReelUIPresentationTests`. Live TV guide polish: channel-column Now title chrome; favorites quick-tune rail shows Now progress. Provider/native Silo adapter names unchanged.
 
+### Round 18 — 2026-12-30
+
+Sports watching chrome: Watch / Game / Stats / News tabs (Kyro X Feed/Game/Stats/News behavior), pregame/key-player leaders, tennis set lines on score cards. Live TV guide: Recently Watched quick-tune rail with Now title + progress alongside Favorites.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files. 0 temporary `Silo*` UI typealiases.
@@ -80,4 +84,4 @@ Retired temporary `Silo*` UI typealiases / font migration aliases; call sites us
 
 ## Next
 
-Provider-backed Listen catalogs; remote AI Understory provider; further Sports Hub polish.
+Sports Live Now match confidence / failover; provider-backed Listen catalogs; remote AI Understory provider.

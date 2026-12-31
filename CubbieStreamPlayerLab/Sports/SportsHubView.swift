@@ -1,7 +1,8 @@
 import SwiftUI
 
+/// Watching chrome tabs — behavior parity with Kyro X Feed/Game/Stats/News (HayReel labels).
 private enum SportsWatchTab: String, CaseIterable {
-    case watch = "Watch", details = "Details", guide = "Guide"
+    case watch = "Watch", game = "Game", stats = "Stats", news = "News"
 }
 
 /// Guide-backed feed and watch surface. The player remains the shared coordinator;
@@ -379,7 +380,7 @@ struct SportsHubView: View {
         selectedEventID = nil
         manualEvent = nil
         selectedFeedID = game.id
-        selectedWatchTab = game.state == .scheduled ? .details : .watch
+        selectedWatchTab = defaultWatchTab(for: game)
         boxScoreTeam = .all
         if !store.feedStale, let event = game.watchEvent(now: now),
            let channel = event.channels.first(where: { $0.streamURL != nil }) {
@@ -388,6 +389,12 @@ struct SportsHubView: View {
             playback.minimize()
         }
         Task { await store.loadDetail(for: game) }
+    }
+
+    private func defaultWatchTab(for game: SportsFeedGame) -> SportsWatchTab {
+        if game.isLive { return .watch }
+        if game.state == .scheduled { return .game }
+        return .stats
     }
 
     private func compactScoreCard(_ game: SportsFeedGame, width: CGFloat) -> some View {
@@ -411,6 +418,12 @@ struct SportsHubView: View {
                           let countdown = SportsHubPresentation.countdown(until: game.start, now: now) {
                     Text(countdown)
                         .font(.caption2.weight(.semibold))
+                        .foregroundStyle(HayReelColor.secondaryText)
+                        .lineLimit(1)
+                }
+                if let sets = SportsHubPresentation.tennisSetsLine(for: game) {
+                    Text(sets)
+                        .font(.caption2.weight(.semibold).monospacedDigit())
                         .foregroundStyle(HayReelColor.secondaryText)
                         .lineLimit(1)
                 }
@@ -528,6 +541,12 @@ struct SportsHubView: View {
                 }
                 scoreLine(team: game.away, score: game.awayScore, favorited: isFavoriteTeam(game.away, league: game.league))
                 scoreLine(team: game.home, score: game.homeScore, favorited: isFavoriteTeam(game.home, league: game.league))
+                if let sets = SportsHubPresentation.tennisSetsLine(for: game) {
+                    Text(sets)
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(HayReelColor.secondaryText)
+                        .lineLimit(1)
+                }
                 if game.isLive && !store.feedStale {
                     Text(game.channels.isEmpty ? "No verified event stream in your guide" : "\(game.channels.count) matching stream(s)")
                         .font(.caption)
@@ -604,67 +623,238 @@ struct SportsHubView: View {
                     .accessibilityAddTraits(selectedWatchTab == tab ? .isSelected : [])
                 }
             }
-            if selectedWatchTab == .watch {
-                if game.isLive, !store.feedStale {
-                    Button("Choose channel manually") { channelQuery = ""; manualGame = game }
-                }
-                if let event = (manualEvent?.id == game.id ? manualEvent : game.watchEvent(now: now)), !store.feedStale {
-                    inlinePlayer(for: event)
-                    ForEach(event.channels, id: \.sportsIdentity) { channel in
-                        Button { watch(channel, in: event) } label: {
-                            Label("Watch on \(channel.name)", systemImage: "play.fill")
-                        }
-                        .buttonStyle(.borderedProminent).tint(HayReelColor.onSurface)
-                    }
-                } else if game.isLive {
-                    Text("No event-specific stream verified. Browse your IPTV guide for channels.")
-                        .font(.caption).foregroundStyle(HayReelColor.secondaryText)
-                } else if game.state == .scheduled {
-                    Text("Watch opens when this game is live and your guide lists an event-specific match.")
-                        .font(.caption).foregroundStyle(HayReelColor.secondaryText)
-                    Button("Open Details") { selectedWatchTab = .details }
-                        .font(.caption.weight(.semibold))
-                } else {
-                    Text("Watch choices appear only for a source-reported live game with an event-specific guide match.")
-                        .font(.caption).foregroundStyle(HayReelColor.secondaryText)
-                }
-                if !relatedLive.isEmpty {
-                    Text("OTHER LIVE · \(game.league.rawValue.uppercased())")
-                        .font(.caption.bold())
-                        .tracking(1.0)
-                        .foregroundStyle(HayReelColor.secondaryText)
-                        .padding(.top, 4)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 10) {
-                            ForEach(relatedLive.prefix(6)) { other in
-                                compactScoreCard(other, width: 200)
-                            }
-                        }
-                    }
-                    .scrollClipDisabled()
-                }
-            } else if selectedWatchTab == .guide {
-                if service.providers.isEmpty {
-                    Text("Add an IPTV provider in Live TV to see guide listings.")
-                } else {
-                    Text("Only event-specific channels above are watch candidates. Other guide listings are informational.")
-                        .font(.caption).foregroundStyle(HayReelColor.secondaryText)
-                    ForEach(store.visibleEvents.filter { $0.league == game.league }.prefix(8)) { event in
-                        Button("\(event.title) · \(event.start.formatted(date: .abbreviated, time: .shortened))") {
-                            selectedFeedID = nil
-                            selectedEventID = event.id
-                            store.clearDetail()
-                            if playback.presentation == .inline { playback.minimize() }
-                        }
-                        .font(.subheadline)
-                    }
-                }
-            } else {
-                feedDetails(game)
+            switch selectedWatchTab {
+            case .watch:
+                feedWatchTab(game, relatedLive: relatedLive)
+            case .game:
+                feedGameTab(game)
+            case .stats:
+                feedStatsTab(game)
+            case .news:
+                feedNewsTab(game)
             }
         }
         .padding(16)
         .background(HayReelColor.surfaceElevated, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    @ViewBuilder
+    private func feedWatchTab(_ game: SportsFeedGame, relatedLive: [SportsFeedGame]) -> some View {
+        if game.isLive, !store.feedStale {
+            Button("Choose channel manually") { channelQuery = ""; manualGame = game }
+        }
+        if let event = (manualEvent?.id == game.id ? manualEvent : game.watchEvent(now: now)), !store.feedStale {
+            inlinePlayer(for: event)
+            ForEach(event.channels, id: \.sportsIdentity) { channel in
+                Button { watch(channel, in: event) } label: {
+                    Label("Watch on \(channel.name)", systemImage: "play.fill")
+                }
+                .buttonStyle(.borderedProminent).tint(HayReelColor.onSurface)
+            }
+        } else if game.isLive {
+            Text("No event-specific stream verified. Browse your IPTV guide for channels.")
+                .font(.caption).foregroundStyle(HayReelColor.secondaryText)
+        } else if game.state == .scheduled {
+            Text("Watch opens when this game is live and your guide lists an event-specific match.")
+                .font(.caption).foregroundStyle(HayReelColor.secondaryText)
+            Button("Open Game") { selectedWatchTab = .game }
+                .font(.caption.weight(.semibold))
+        } else {
+            Text("Watch choices appear only for a source-reported live game with an event-specific guide match.")
+                .font(.caption).foregroundStyle(HayReelColor.secondaryText)
+        }
+        if !relatedLive.isEmpty {
+            Text("OTHER LIVE · \(game.league.rawValue.uppercased())")
+                .font(.caption.bold())
+                .tracking(1.0)
+                .foregroundStyle(HayReelColor.secondaryText)
+                .padding(.top, 4)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 10) {
+                    ForEach(relatedLive.prefix(6)) { other in
+                        compactScoreCard(other, width: 200)
+                    }
+                }
+            }
+            .scrollClipDisabled()
+        }
+        let guideEvents = store.visibleEvents.filter { $0.league == game.league }.prefix(6)
+        if !guideEvents.isEmpty {
+            Text("FROM YOUR GUIDE")
+                .font(.caption.bold())
+                .tracking(1.0)
+                .foregroundStyle(HayReelColor.secondaryText)
+                .padding(.top, 4)
+            Text("Event-specific streams above are watch candidates. Other listings are informational.")
+                .font(.caption2)
+                .foregroundStyle(HayReelColor.secondaryText)
+            ForEach(Array(guideEvents)) { event in
+                Button("\(event.title) · \(event.start.formatted(date: .abbreviated, time: .shortened))") {
+                    selectedFeedID = nil
+                    selectedEventID = event.id
+                    store.clearDetail()
+                    if playback.presentation == .inline { playback.minimize() }
+                }
+                .font(.subheadline)
+            }
+        } else if service.providers.isEmpty {
+            Text("Add an IPTV provider in Live TV to see guide listings.")
+                .font(.caption)
+                .foregroundStyle(HayReelColor.secondaryText)
+        }
+    }
+
+    @ViewBuilder
+    private func feedGameTab(_ game: SportsFeedGame) -> some View {
+        if game.state == .scheduled {
+            pregamePanel(game)
+        }
+        matchupStandingsPanel(for: game)
+        if let competition = game.competition {
+            Text(competition).font(.subheadline.weight(.semibold))
+        }
+        if let round = game.round {
+            Text(round).font(.caption).foregroundStyle(HayReelColor.secondaryText)
+        }
+        if game.state != .scheduled {
+            if let venue = game.venue { Label(venue, systemImage: "mappin") }
+            if let broadcast = game.broadcast { Text("Listed broadcaster: \(broadcast)") }
+        }
+        Text("Game data: \(game.source)").font(.caption).foregroundStyle(HayReelColor.secondaryText)
+        if game.league == .atp || game.league == .wta {
+            tennisSetsPanel(game)
+        }
+        if store.detailLoading { ProgressView("Loading game details") }
+        if store.detailStale {
+            Text("Showing saved game details").font(.caption).foregroundStyle(HayReelColor.secondaryText)
+        }
+        if let error = store.detailError {
+            Text(error).font(.caption).foregroundStyle(HayReelColor.secondaryText)
+        }
+        let leaders = SportsHubPresentation.highlightedPlayers(
+            from: store.detail, away: game.away, home: game.home)
+        if !leaders.isEmpty {
+            Text(game.state == .scheduled ? "PREGAME LEADERS" : "KEY PLAYERS")
+                .font(.headline)
+            ForEach(Array(leaders.enumerated()), id: \.offset) { _, player in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(player.name) · \(player.team)").font(.subheadline.weight(.semibold))
+                    Text(player.line).font(.caption).foregroundStyle(HayReelColor.secondaryText)
+                }
+            }
+        } else if store.detail != nil, game.state == .scheduled {
+            Text("Pregame leaders appear when ESPN publishes player lines for this event.")
+                .font(.caption).foregroundStyle(HayReelColor.secondaryText)
+        }
+    }
+
+    @ViewBuilder
+    private func feedStatsTab(_ game: SportsFeedGame) -> some View {
+        if store.detailLoading { ProgressView("Loading statistics") }
+        if store.detailStale {
+            Text("Showing saved statistics").font(.caption).foregroundStyle(HayReelColor.secondaryText)
+        }
+        if let error = store.detailError, store.detail == nil {
+            Text(error).font(.caption).foregroundStyle(HayReelColor.secondaryText)
+        }
+        if game.league == .atp || game.league == .wta {
+            tennisSetsPanel(game)
+            Text("Serve, return, ranking, and head-to-head statistics are unavailable from the enabled sources.")
+                .font(.caption).foregroundStyle(HayReelColor.secondaryText)
+        }
+        if let detail = store.detail {
+            if !detail.statistics.isEmpty {
+                Text("TEAM STATISTICS").font(.headline)
+                HStack {
+                    Text(game.away).font(.caption2.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Stat").font(.caption2).foregroundStyle(HayReelColor.secondaryText)
+                    Text(game.home).font(.caption2.weight(.semibold)).frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                ForEach(detail.statistics, id: \.name) { stat in
+                    teamStatRow(stat)
+                }
+            }
+            if !detail.players.isEmpty {
+                Text("PLAYER BOX SCORE").font(.headline)
+                boxScoreTeamPicker(away: game.away, home: game.home)
+                let players = SportsHubPresentation.filteredPlayers(
+                    detail.players, filter: boxScoreTeam, away: game.away, home: game.home)
+                if players.isEmpty {
+                    Text("No players listed for this team filter.")
+                        .font(.caption).foregroundStyle(HayReelColor.secondaryText)
+                } else {
+                    ForEach(Array(players.enumerated()), id: \.offset) { _, player in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(player.name) · \(player.team)").font(.subheadline)
+                            Text(player.line).font(.caption).foregroundStyle(HayReelColor.secondaryText)
+                        }
+                    }
+                }
+            }
+            if detail.statistics.isEmpty && detail.players.isEmpty {
+                Text(game.state == .scheduled
+                     ? "Team stats and box scores appear when ESPN publishes them for this event."
+                     : "No statistics reported for this game.")
+                    .font(.caption).foregroundStyle(HayReelColor.secondaryText)
+            }
+        } else if !store.detailLoading, store.detailError == nil {
+            Text("Statistics are unavailable for this game.")
+                .font(.caption).foregroundStyle(HayReelColor.secondaryText)
+        }
+    }
+
+    @ViewBuilder
+    private func feedNewsTab(_ game: SportsFeedGame) -> some View {
+        if store.detailLoading { ProgressView("Loading news") }
+        if store.detailStale {
+            Text("Showing saved headlines").font(.caption).foregroundStyle(HayReelColor.secondaryText)
+        }
+        if let error = store.detailError, store.detail == nil {
+            Text(error).font(.caption).foregroundStyle(HayReelColor.secondaryText)
+        }
+        if let detail = store.detail {
+            if detail.news.isEmpty {
+                Text(game.state == .scheduled
+                     ? "Headlines appear when ESPN publishes them for this event."
+                     : "No headlines reported for this game.")
+                    .font(.caption).foregroundStyle(HayReelColor.secondaryText)
+            } else {
+                Text("HEADLINES").font(.headline)
+                ForEach(detail.news.indices, id: \.self) { index in
+                    let article = detail.news[index]
+                    if let url = article.url {
+                        Link(destination: url) {
+                            Label(article.title, systemImage: "newspaper")
+                                .font(.subheadline)
+                                .multilineTextAlignment(.leading)
+                        }
+                    } else {
+                        Label(article.title, systemImage: "newspaper")
+                            .font(.subheadline)
+                    }
+                }
+            }
+        } else if !store.detailLoading, store.detailError == nil {
+            Text("News is unavailable for this game.")
+                .font(.caption).foregroundStyle(HayReelColor.secondaryText)
+        }
+    }
+
+    @ViewBuilder
+    private func tennisSetsPanel(_ game: SportsFeedGame) -> some View {
+        if !game.sets.isEmpty {
+            Text("SET SCORES").font(.headline)
+            ForEach(game.sets, id: \.number) { set in
+                HStack {
+                    Text(set.away ?? "—").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Set \(set.number)")
+                    Text(set.home ?? "—").frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .font(.caption.monospacedDigit())
+            }
+        } else if let line = SportsHubPresentation.tennisSetsLine(for: game) {
+            Text(line).font(.caption.monospacedDigit())
+        }
     }
 
     private func nowWatchingChrome(_ game: SportsFeedGame) -> some View {
@@ -731,85 +921,6 @@ struct SportsHubView: View {
         .foregroundStyle(HayReelColor.onSurface)
         .padding(10)
         .background(HayReelColor.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    private func feedDetails(_ game: SportsFeedGame) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if game.state == .scheduled {
-                pregamePanel(game)
-            }
-            matchupStandingsPanel(for: game)
-            if let competition = game.competition { Text(competition).font(.subheadline.weight(.semibold)) }
-            if let round = game.round { Text(round).font(.caption).foregroundStyle(HayReelColor.secondaryText) }
-            if game.state != .scheduled {
-                if let venue = game.venue { Label(venue, systemImage: "mappin") }
-                if let broadcast = game.broadcast { Text("Listed broadcaster: \(broadcast)") }
-            }
-            Text("Game data: \(game.source)").font(.caption).foregroundStyle(HayReelColor.secondaryText)
-            if game.league == .atp || game.league == .wta {
-                if !game.sets.isEmpty {
-                    Text("SET SCORES").font(.headline)
-                    ForEach(game.sets, id: \.number) { set in
-                        HStack {
-                            Text(set.away ?? "—").frame(maxWidth: .infinity, alignment: .leading)
-                            Text("Set \(set.number)")
-                            Text(set.home ?? "—").frame(maxWidth: .infinity, alignment: .trailing)
-                        }
-                        .font(.caption.monospacedDigit())
-                    }
-                }
-                Text("Serve, return, ranking, and head-to-head statistics are unavailable from the enabled sources.")
-                    .font(.caption).foregroundStyle(HayReelColor.secondaryText)
-            }
-            if store.detailLoading { ProgressView("Loading game details") }
-            if store.detailStale { Text("Showing saved game details").font(.caption) }
-            if let error = store.detailError {
-                Text(error).font(.caption).foregroundStyle(HayReelColor.secondaryText)
-            }
-            if let detail = store.detail {
-                if !detail.statistics.isEmpty {
-                    Text("TEAM STATISTICS").font(.headline)
-                    HStack {
-                        Text(game.away).font(.caption2.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
-                        Text("Stat").font(.caption2).foregroundStyle(HayReelColor.secondaryText)
-                        Text(game.home).font(.caption2.weight(.semibold)).frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                    ForEach(detail.statistics, id: \.name) { stat in
-                        teamStatRow(stat)
-                    }
-                }
-                if !detail.players.isEmpty {
-                    Text("PLAYER BOX SCORE").font(.headline)
-                    boxScoreTeamPicker(away: game.away, home: game.home)
-                    let players = SportsHubPresentation.filteredPlayers(
-                        detail.players, filter: boxScoreTeam, away: game.away, home: game.home)
-                    if players.isEmpty {
-                        Text("No players listed for this team filter.")
-                            .font(.caption).foregroundStyle(HayReelColor.secondaryText)
-                    } else {
-                        ForEach(Array(players.enumerated()), id: \.offset) { _, player in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("\(player.name) · \(player.team)").font(.subheadline)
-                                Text(player.line).font(.caption).foregroundStyle(HayReelColor.secondaryText)
-                            }
-                        }
-                    }
-                }
-                if !detail.news.isEmpty {
-                    Text("NEWS").font(.headline)
-                    ForEach(detail.news.indices, id: \.self) { index in
-                        if let url = detail.news[index].url { Link(detail.news[index].title, destination: url) }
-                        else { Text(detail.news[index].title) }
-                    }
-                }
-                if detail.statistics.isEmpty && detail.players.isEmpty && detail.news.isEmpty {
-                    Text(game.state == .scheduled
-                         ? "Pregame box score and news appear when ESPN publishes them for this event."
-                         : "No statistics or news reported for this game.")
-                        .font(.caption).foregroundStyle(HayReelColor.secondaryText)
-                }
-            }
-        }
     }
 
     private func matchupStandingsPanel(for game: SportsFeedGame) -> some View {

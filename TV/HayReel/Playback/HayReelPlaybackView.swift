@@ -12,6 +12,7 @@ struct HayReelPlaybackView: View {
     @State private var channelZapPeek: HayReelLiveTVPresentation.ChannelZapPeek?
     @State private var channelZapPeekProgress: Double = 0
     @State private var channelZapSettleTask: Task<Void, Never>?
+    @State private var showsChannelNumberPad = false
 
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
@@ -102,8 +103,21 @@ struct HayReelPlaybackView: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
                 .allowsHitTesting(false)
             }
+
+            if showsChannelNumberPad, route.supportsChannelZap {
+                HayReelChannelNumberPadOverlay(
+                    channels: session.channels,
+                    onTune: { channel in
+                        tuneFromChannelNumberPad(channel)
+                    },
+                    onClose: { showsChannelNumberPad = false }
+                )
+                .transition(.opacity)
+                .zIndex(30)
+            }
         }
         .animation(.easeOut(duration: 0.16), value: channelZapPeek?.channelName)
+        .animation(.easeOut(duration: 0.18), value: showsChannelNumberPad)
         .background(Color.black.ignoresSafeArea())
         .onAppear {
             if !route.supportsChannelZap {
@@ -119,6 +133,7 @@ struct HayReelPlaybackView: View {
         }
         .onDisappear {
             clearChannelZapPeek(animated: false)
+            showsChannelNumberPad = false
         }
         .onChange(of: route.id) { _, _ in
             clearChannelZapPeek(animated: false)
@@ -169,7 +184,10 @@ struct HayReelPlaybackView: View {
             HayReelSportsManualChannelPicker(route: pickerRoute)
         }
         .onExitCommand {
-            if watchTab != .player {
+            if showsChannelNumberPad {
+                showsChannelNumberPad = false
+                revealChrome()
+            } else if watchTab != .player {
                 session.setLiveWatchChromeTab(.player)
                 revealChrome()
             } else if chromeVisible {
@@ -203,6 +221,30 @@ struct HayReelPlaybackView: View {
                 break
             }
         }
+    }
+
+    private func openChannelNumberPad() {
+        guard route.supportsChannelZap else { return }
+        hideChromeTask?.cancel()
+        withAnimation(.easeOut(duration: 0.18)) {
+            showsChannelNumberPad = true
+            chromeVisible = true
+        }
+    }
+
+    /// Tune from the in-player number pad, keep the watch cover up, and flash settle chrome.
+    private func tuneFromChannelNumberPad(_ channel: IPTVChannel) {
+        showsChannelNumberPad = false
+        session.tune(to: channel)
+        revealChrome()
+        let programs = session.liveSurfacePrograms(for: channel)
+        let peek = HayReelLiveTVPresentation.channelZapSettledPeek(
+            channel: channel,
+            programs: programs.isEmpty ? session.programs(for: channel) : programs,
+            direction: .number,
+            at: now
+        )
+        presentChannelZapSettle(peek)
     }
 
     /// Zap via Siri Remote / buttons, then briefly show the settled channel card.
@@ -367,6 +409,9 @@ struct HayReelPlaybackView: View {
                 },
                 onNext: {
                     performChannelZap(offset: 1)
+                },
+                onChannelNumber: {
+                    openChannelNumberPad()
                 }
             )
         }
@@ -553,6 +598,18 @@ struct HayReelPlaybackView: View {
             }
 
             if route.supportsChannelZap {
+                Button {
+                    openChannelNumberPad()
+                } label: {
+                    Label(
+                        HayReelLiveTVPresentation.channelNumberPadTitle,
+                        systemImage: "number"
+                    )
+                }
+                .buttonStyle(.bordered)
+                .accessibilityHint(HayReelLiveTVPresentation.inPlayerChannelNumberAccessibilityHint)
+                .accessibilityIdentifier("hayreel.live.player.channelPad")
+
                 Button {
                     session.setLiveWatchChromeTab(.details)
                     revealChrome()

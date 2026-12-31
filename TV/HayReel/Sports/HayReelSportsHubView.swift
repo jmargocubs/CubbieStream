@@ -8,6 +8,8 @@ struct HayReelSportsHubView: View {
     @State private var leagueNewsFavoritesOnly = false
     /// Scores & Schedule focus: All / My teams / My leagues.
     @State private var scheduleFocus: SportsHubPresentation.ScheduleFocusFilter = .all
+    /// Scores & Schedule status skim: All / Live / Upcoming / Final.
+    @State private var scheduleStatus: SportsHubPresentation.ScheduleStatusFilter = .all
 
     var body: some View {
         ScrollView(.vertical) {
@@ -39,10 +41,17 @@ struct HayReelSportsHubView: View {
         }
         .onChange(of: session.selectedLeague) { _, _ in
             scheduleFocus = .all
+            scheduleStatus = .all
             Task { await session.refreshSportsFeed() }
+        }
+        .onChange(of: session.selectedSportsDay) { _, _ in
+            scheduleStatus = .all
         }
         .onChange(of: session.selectedSoccerKey) { _, _ in
             Task { await session.refreshSportsFeed() }
+        }
+        .onChange(of: scheduleFocus) { _, _ in
+            scheduleStatus = .all
         }
         .onChange(of: session.favoriteTeams) { _, teams in
             if teams.isEmpty {
@@ -413,14 +422,20 @@ struct HayReelSportsHubView: View {
             in: scoped,
             favoriteLeagueIDs: session.favoriteLeagues
         )
-        let games = SportsHubPresentation.filteredScheduleGames(
+        let focusFiltered = SportsHubPresentation.filteredScheduleGames(
             scoped,
             focus: scheduleFocus,
             favoriteTeamKeys: session.favoriteTeams,
             favoriteLeagueIDs: session.favoriteLeagues,
             teamKey: HayReelSession.teamKey
         )
+        let statusCounts = SportsHubPresentation.scheduleStatusCounts(in: focusFiltered)
+        let games = SportsHubPresentation.filteredScheduleGames(
+            focusFiltered,
+            status: scheduleStatus
+        )
         let showScheduleFilters = !session.favoriteTeams.isEmpty || !session.favoriteLeagues.isEmpty
+        let showStatusFilters = !scoped.isEmpty
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline, spacing: 16) {
                 HayReelSectionHeader(
@@ -428,9 +443,11 @@ struct HayReelSportsHubView: View {
                     subtitle: scheduleShelfSubtitle(
                         dayLabel: dayLabel,
                         scopedCount: scoped.count,
+                        focusCount: focusFiltered.count,
                         shownCount: games.count,
                         favoriteMatchCount: favoriteMatchCount,
-                        leagueMatchCount: leagueMatchCount
+                        leagueMatchCount: leagueMatchCount,
+                        statusCounts: statusCounts
                     )
                 )
                 if scheduleFocus != .myLeagues,
@@ -455,6 +472,18 @@ struct HayReelSportsHubView: View {
                         .font(.caption.weight(.bold))
                         .tracking(0.4)
                         .foregroundStyle(HayReelTheme.highlight)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(HayReelTheme.surfaceElevated, in: Capsule())
+                }
+                if let badge = SportsHubPresentation.scheduleStatusBadgeTitle(
+                    status: scheduleStatus,
+                    count: games.count
+                ) {
+                    Text(badge)
+                        .font(.caption.weight(.bold))
+                        .tracking(0.4)
+                        .foregroundStyle(HayReelTheme.live)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(HayReelTheme.surfaceElevated, in: Capsule())
@@ -492,6 +521,35 @@ struct HayReelSportsHubView: View {
                 .accessibilityIdentifier("hayreel.sports.schedule.filter")
             }
 
+            if showStatusFilters {
+                HStack(spacing: 16) {
+                    ForEach(SportsHubPresentation.ScheduleStatusFilter.allCases) { status in
+                        let count: Int = {
+                            switch status {
+                            case .all: return focusFiltered.count
+                            case .live: return statusCounts.live
+                            case .upcoming: return statusCounts.upcoming
+                            case .final: return statusCounts.final
+                            }
+                        }()
+                        scheduleFilterChip(
+                            title: status == .all
+                                ? status.rawValue
+                                : "\(status.rawValue) (\(count))",
+                            selected: scheduleStatus == status
+                        ) {
+                            scheduleStatus = status
+                        }
+                        .disabled(status != .all && count == 0)
+                        .opacity(status != .all && count == 0 ? 0.45 : 1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .focusSection()
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("hayreel.sports.schedule.status")
+            }
+
             if session.feedLoading && scoped.isEmpty {
                 ProgressView("Loading \(dayLabel)…")
                     .tint(HayReelTheme.accent)
@@ -499,12 +557,16 @@ struct HayReelSportsHubView: View {
                 Text("No games listed for \(dayLabel).")
                     .font(.title3)
                     .foregroundStyle(HayReelTheme.textSecondary)
-            } else if games.isEmpty, scheduleFocus == .myTeams {
+            } else if focusFiltered.isEmpty, scheduleFocus == .myTeams {
                 Text("No favorited teams are on the \(dayLabel) scoreboard.")
                     .font(.title3)
                     .foregroundStyle(HayReelTheme.textSecondary)
-            } else if games.isEmpty, scheduleFocus == .myLeagues {
+            } else if focusFiltered.isEmpty, scheduleFocus == .myLeagues {
                 Text("No followed leagues are on the \(dayLabel) scoreboard.")
+                    .font(.title3)
+                    .foregroundStyle(HayReelTheme.textSecondary)
+            } else if games.isEmpty, scheduleStatus != .all {
+                Text(scheduleStatusEmptyMessage(dayLabel: dayLabel))
                     .font(.title3)
                     .foregroundStyle(HayReelTheme.textSecondary)
             } else {
@@ -544,9 +606,11 @@ struct HayReelSportsHubView: View {
     private func scheduleShelfSubtitle(
         dayLabel: String,
         scopedCount: Int,
+        focusCount: Int,
         shownCount: Int,
         favoriteMatchCount: Int,
-        leagueMatchCount: Int
+        leagueMatchCount: Int,
+        statusCounts: (live: Int, upcoming: Int, final: Int)
     ) -> String {
         if session.feedLoading, scopedCount == 0 {
             return "Loading \(dayLabel)…"
@@ -554,17 +618,20 @@ struct HayReelSportsHubView: View {
         if scopedCount == 0 {
             return "No games listed for \(dayLabel)."
         }
+        var base: String
         switch scheduleFocus {
         case .myTeams:
-            if shownCount == 0 {
-                return "\(dayLabel) · none of your teams"
+            if focusCount == 0 {
+                base = "\(dayLabel) · none of your teams"
+            } else {
+                base = "\(dayLabel) · \(focusCount) of your teams"
             }
-            return "\(dayLabel) · \(shownCount) of your teams"
         case .myLeagues:
-            if shownCount == 0 {
-                return "\(dayLabel) · none of your leagues"
+            if focusCount == 0 {
+                base = "\(dayLabel) · none of your leagues"
+            } else {
+                base = "\(dayLabel) · \(focusCount) in your leagues"
             }
-            return "\(dayLabel) · \(shownCount) in your leagues"
         case .all:
             var parts = ["\(dayLabel) · \(scopedCount) games"]
             if favoriteMatchCount > 0 {
@@ -573,7 +640,46 @@ struct HayReelSportsHubView: View {
             if leagueMatchCount > 0 {
                 parts.append("\(leagueMatchCount) league")
             }
-            return parts.joined(separator: " · ")
+            if statusCounts.live > 0 {
+                parts.append("\(statusCounts.live) live")
+            }
+            if statusCounts.upcoming > 0 {
+                parts.append("\(statusCounts.upcoming) upcoming")
+            }
+            if statusCounts.final > 0 {
+                parts.append("\(statusCounts.final) final")
+            }
+            base = parts.joined(separator: " · ")
+        }
+        guard scheduleStatus != .all, focusCount > 0 else { return base }
+        switch scheduleStatus {
+        case .live:
+            return shownCount == 0
+                ? "\(base) · no live"
+                : "\(base) · \(shownCount) live"
+        case .upcoming:
+            return shownCount == 0
+                ? "\(base) · no upcoming"
+                : "\(base) · \(shownCount) upcoming"
+        case .final:
+            return shownCount == 0
+                ? "\(base) · no finals"
+                : "\(base) · \(shownCount) final"
+        case .all:
+            return base
+        }
+    }
+
+    private func scheduleStatusEmptyMessage(dayLabel: String) -> String {
+        switch scheduleStatus {
+        case .live:
+            return "No live games on the \(dayLabel) scoreboard for this filter."
+        case .upcoming:
+            return "No upcoming games on the \(dayLabel) scoreboard for this filter."
+        case .final:
+            return "No final games on the \(dayLabel) scoreboard for this filter."
+        case .all:
+            return "No games listed for \(dayLabel)."
         }
     }
 

@@ -781,6 +781,53 @@ struct SportsHubTests {
         precondition(
             SportsHubPresentation.scheduleCardFactsLine(for: liveScored, now: now) == nil)
 
+        let postponed = SportsFeedGame(
+            id: "ppd", league: .nba, away: "Spurs", home: "Mavs",
+            start: now.addingTimeInterval(3_600), state: .postponed,
+            awayScore: nil, homeScore: nil, status: "Postponed", venue: nil,
+            broadcast: nil, source: "fixture", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [], sets: [], channels: [])
+        let finalGame = SportsFeedGame(
+            id: "final", league: .nba, away: "Lakers", home: "Suns",
+            start: now.addingTimeInterval(-8_000), state: .final,
+            awayScore: "110", homeScore: "104", status: "Final", venue: nil,
+            broadcast: nil, source: "fixture", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [], sets: [], channels: [])
+        precondition(
+            SportsHubPresentation.scheduleStatusBucket(for: liveScored) == .live)
+        precondition(
+            SportsHubPresentation.scheduleStatusBucket(for: tipOffSoon) == .upcoming)
+        precondition(
+            SportsHubPresentation.scheduleStatusBucket(for: postponed) == .upcoming,
+            "postponed skims with upcoming")
+        precondition(
+            SportsHubPresentation.scheduleStatusBucket(for: finalGame) == .final)
+        let statusCatalog = [liveScored, tipOffSoon, postponed, finalGame]
+        let statusCounts = SportsHubPresentation.scheduleStatusCounts(in: statusCatalog)
+        precondition(statusCounts.live == 1)
+        precondition(statusCounts.upcoming == 2)
+        precondition(statusCounts.final == 1)
+        precondition(
+            SportsHubPresentation.filteredScheduleGames(statusCatalog, status: .all)
+                .map(\.id) == statusCatalog.map(\.id))
+        precondition(
+            SportsHubPresentation.filteredScheduleGames(statusCatalog, status: .live)
+                .map(\.id) == ["live-scored"])
+        precondition(
+            SportsHubPresentation.filteredScheduleGames(statusCatalog, status: .upcoming)
+                .map(\.id) == ["tip-soon", "ppd"])
+        precondition(
+            SportsHubPresentation.filteredScheduleGames(statusCatalog, status: .final)
+                .map(\.id) == ["final"])
+        precondition(SportsHubPresentation.scheduleStatusBadgeTitle(status: .all, count: 4) == nil)
+        precondition(
+            SportsHubPresentation.scheduleStatusBadgeTitle(status: .live, count: 1) == "1 LIVE")
+        precondition(
+            SportsHubPresentation.scheduleStatusBadgeTitle(status: .upcoming, count: 2)
+                == "2 UPCOMING")
+        precondition(
+            SportsHubPresentation.scheduleStatusBadgeTitle(status: .final, count: 0) == nil)
+
         print("SportsHubTests passed")
     }
 }

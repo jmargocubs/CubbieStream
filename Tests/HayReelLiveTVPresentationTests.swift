@@ -381,6 +381,15 @@ struct HayReelLiveTVPresentationTests {
 
         precondition(HayReelLiveTVPresentation.channelNumberEntryMaxDigits == 5)
         precondition(HayReelLiveTVPresentation.channelNumberSettleSeconds > 0)
+        precondition(HayReelLiveTVPresentation.channelNumberPadTitle == "Ch #")
+        precondition(
+            HayReelLiveTVPresentation.inPlayerChannelNumberAccessibilityHint
+                .localizedCaseInsensitiveContains("channel number"))
+        precondition(
+            HayReelLiveTVPresentation.ChannelZapPeek.Direction.number.eyebrow == "CHANNEL")
+        precondition(
+            HayReelLiveTVPresentation.ChannelZapPeek.Direction.number.accessibilityVerb
+                .contains("Tuned"))
         precondition(HayReelLiveTVPresentation.normalizeChannelNumberDigits(" 12a3 ") == "123")
         precondition(HayReelLiveTVPresentation.normalizeChannelNumberDigits("123456") == "12345")
         precondition(

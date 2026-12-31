@@ -48,6 +48,71 @@ enum SportsHubPresentation {
         var id: String { rawValue }
     }
 
+    /// Scores & Schedule status skim (All / Live / Upcoming / Final).
+    /// Postponed games skim with Upcoming — they have not started or finished.
+    enum ScheduleStatusFilter: String, CaseIterable, Identifiable, Sendable {
+        case all = "All"
+        case live = "Live"
+        case upcoming = "Upcoming"
+        case final = "Final"
+
+        var id: String { rawValue }
+    }
+
+    /// Living-room status bucket for a scoreboard game.
+    static func scheduleStatusBucket(for game: SportsFeedGame) -> ScheduleStatusFilter {
+        switch game.state {
+        case .live: return .live
+        case .final: return .final
+        case .scheduled, .postponed: return .upcoming
+        }
+    }
+
+    /// Scores & Schedule list after an optional Live / Upcoming / Final skim.
+    static func filteredScheduleGames(
+        _ games: [SportsFeedGame],
+        status: ScheduleStatusFilter
+    ) -> [SportsFeedGame] {
+        guard status != .all else { return games }
+        return games.filter { scheduleStatusBucket(for: $0) == status }
+    }
+
+    /// Live / Upcoming / Final counts inside a day/league/focus-scoped schedule list.
+    static func scheduleStatusCounts(
+        in games: [SportsFeedGame]
+    ) -> (live: Int, upcoming: Int, final: Int) {
+        var live = 0
+        var upcoming = 0
+        var final = 0
+        for game in games {
+            switch scheduleStatusBucket(for: game) {
+            case .live: live += 1
+            case .upcoming: upcoming += 1
+            case .final: final += 1
+            case .all: break
+            }
+        }
+        return (live, upcoming, final)
+    }
+
+    /// Compact status skim badge (nil when All or empty).
+    static func scheduleStatusBadgeTitle(
+        status: ScheduleStatusFilter,
+        count: Int
+    ) -> String? {
+        guard status != .all, count > 0 else { return nil }
+        switch status {
+        case .live:
+            return count == 1 ? "1 LIVE" : "\(count) LIVE"
+        case .upcoming:
+            return count == 1 ? "1 UPCOMING" : "\(count) UPCOMING"
+        case .final:
+            return count == 1 ? "1 FINAL" : "\(count) FINAL"
+        case .all:
+            return nil
+        }
+    }
+
     /// One live scoreboard row with ranked IPTV evidence (or an explicit unmatched state).
     struct LiveNowBoardRow: Identifiable, Sendable {
         let game: SportsFeedGame

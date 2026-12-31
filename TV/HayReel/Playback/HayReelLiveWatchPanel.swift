@@ -11,6 +11,7 @@ struct HayReelLiveWatchPanel: View {
     let onOpenGuide: () -> Void
     let onPrevious: () -> Void
     let onNext: () -> Void
+    var onChannelNumber: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -137,6 +138,17 @@ struct HayReelLiveWatchPanel: View {
                 Label("Next", systemImage: "chevron.down")
             }
             .buttonStyle(.bordered)
+            if let onChannelNumber {
+                Button(action: onChannelNumber) {
+                    Label(
+                        HayReelLiveTVPresentation.channelNumberPadTitle,
+                        systemImage: "number"
+                    )
+                }
+                .buttonStyle(.bordered)
+                .accessibilityHint(HayReelLiveTVPresentation.inPlayerChannelNumberAccessibilityHint)
+                .accessibilityIdentifier("hayreel.live.watch.channelPad")
+            }
             Button(action: onFavorite) {
                 Label(
                     isFavorite ? "Favorited" : "Favorite",

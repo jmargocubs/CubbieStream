@@ -105,7 +105,7 @@ struct HayReelLiveTVChannelsView: View {
             Button {
                 showsChannelNumberPad = true
             } label: {
-                Label("Ch #", systemImage: "number")
+                Label(HayReelLiveTVPresentation.channelNumberPadTitle, systemImage: "number")
                     .font(.headline)
             }
             .buttonStyle(.bordered)

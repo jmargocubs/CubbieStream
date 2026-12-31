@@ -291,11 +291,14 @@ enum HayReelLiveTVPresentation {
     struct ChannelZapPeek: Equatable, Sendable {
         enum Direction: Equatable, Sendable {
             case previous, next
+            /// Direct tune from the living-room channel-number pad (not adjacent zap).
+            case number
 
             var eyebrow: String {
                 switch self {
                 case .previous: return "PREVIOUS CHANNEL"
                 case .next: return "NEXT CHANNEL"
+                case .number: return "CHANNEL"
                 }
             }
 
@@ -303,6 +306,7 @@ enum HayReelLiveTVPresentation {
                 switch self {
                 case .previous: return "Previous channel"
                 case .next: return "Next channel"
+                case .number: return "Tuned channel"
                 }
             }
 
@@ -702,6 +706,14 @@ enum HayReelLiveTVPresentation {
 
     /// Auto-tune delay after the last digit when the buffer resolves uniquely.
     static var channelNumberSettleSeconds: Double { 1.4 }
+
+    /// Eyebrow / button label for living-room channel-number entry (guide + in-player).
+    static var channelNumberPadTitle: String { "Ch #" }
+
+    /// Accessibility hint when opening the pad from live playback chrome.
+    static var inPlayerChannelNumberAccessibilityHint: String {
+        "Enter a channel number to tune without leaving playback"
+    }
 
     /// Result of matching a digit buffer against numbered channels.
     enum ChannelNumberMatch: Equatable, Sendable {

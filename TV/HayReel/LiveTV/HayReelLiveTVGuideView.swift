@@ -835,8 +835,8 @@ struct HayReelLiveTVGuideView: View {
     private var focusDock: some View {
         if let channel = focusedGuideChannel {
             let programs = session.programs(for: channel)
-            if let selectedProgramID,
-               let program = programs.first(where: { $0.id == selectedProgramID }) {
+            if let programID = selectedProgramID,
+               let program = programs.first(where: { $0.id == programID }) {
                 let detail = HayReelLiveTVPresentation.guideProgramDetail(
                     channel: channel,
                     program: program,

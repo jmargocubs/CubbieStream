@@ -13,6 +13,7 @@ struct HayReelSportsEventDetailView: View {
                 VStack(alignment: .leading, spacing: 32) {
                     header
                     pregameSection
+                    gameDetailsSection
                     favoriteRow
                     inTheTableSection
                     streamSection
@@ -20,6 +21,9 @@ struct HayReelSportsEventDetailView: View {
                 }
                 .padding(60)
             }
+        }
+        .task(id: route.id) {
+            await refreshGameDetailsIfNeeded()
         }
         .onExitCommand {
             session.dismissSportsDetail()
@@ -137,6 +141,21 @@ struct HayReelSportsEventDetailView: View {
                     }
                 }
                 .focusSection()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var gameDetailsSection: some View {
+        if case .game(let game) = content {
+            HayReelSportsGameDetailsView(
+                game: game,
+                detail: session.sportsGameDetail,
+                loading: session.sportsGameDetailLoading,
+                stale: session.sportsGameDetailStale,
+                error: session.sportsGameDetailError
+            ) {
+                Task { await session.loadSportsGameDetail(for: game) }
             }
         }
     }
@@ -373,5 +392,15 @@ struct HayReelSportsEventDetailView: View {
         let status = game.status
             ?? (game.state == .live ? "In progress" : (game.broadcast ?? game.venue ?? ""))
         return [score, status].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func refreshGameDetailsIfNeeded() async {
+        guard case .feed(let gameID) = route,
+              let game = session.feedGame(id: gameID)
+        else {
+            session.clearSportsGameDetail()
+            return
+        }
+        await session.loadSportsGameDetail(for: game)
     }
 }

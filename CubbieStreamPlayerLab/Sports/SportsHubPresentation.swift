@@ -67,6 +67,17 @@ enum SportsHubPresentation {
         return lines
     }
 
+    /// User-facing reason when a scoreboard detail fetch fails (never invents stats).
+    static func detailUnavailableMessage(for game: SportsFeedGame) -> String {
+        if game.source == "Sleeper" {
+            return "Sleeper does not provide this game's box score or news."
+        }
+        if game.league == .atp || game.league == .wta {
+            return "ESPN does not publish a match summary for tennis. Set scores remain on the scoreboard."
+        }
+        return "Game details are unavailable from ESPN right now."
+    }
+
     /// W-L or W-D-L record for a standings row.
     static func recordText(for team: SportsStandingTeam, league: SportsLeague) -> String {
         let wins = team.wins ?? "—"

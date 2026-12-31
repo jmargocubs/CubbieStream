@@ -152,6 +152,11 @@ final class HayReelSession {
     private(set) var standingsLoading = false
     private(set) var standingsStale = false
     private(set) var standingsError: String?
+    /// ESPN/Sleeper game summary for the open Sports detail (stats, box, news).
+    private(set) var sportsGameDetail: SportsFeedDetail?
+    private(set) var sportsGameDetailLoading = false
+    private(set) var sportsGameDetailStale = false
+    private(set) var sportsGameDetailError: String?
     /// Sticky sports watch chrome for the hub after full-screen playback dismisses.
     private(set) var pinnedSportsWatch: (title: String, detail: String, league: String, channelID: String, eventID: String?)?
 
@@ -187,6 +192,7 @@ final class HayReelSession {
     @ObservationIgnored private var feedGeneration = 0
     @ObservationIgnored private var standingsGeneration = 0
     @ObservationIgnored private var standingsScope: String?
+    @ObservationIgnored private var sportsGameDetailGeneration = 0
     @ObservationIgnored private var downloadPumpTask: Task<Void, Never>?
     @ObservationIgnored private var requestPumpTask: Task<Void, Never>?
 
@@ -809,15 +815,46 @@ final class HayReelSession {
     }
 
     func openSportsDetail(event: SportsEvent) {
+        clearSportsGameDetail()
         sportsDetail = .guide(eventID: event.id)
     }
 
     func openSportsDetail(game: SportsFeedGame) {
+        clearSportsGameDetail()
         sportsDetail = .feed(gameID: game.id)
     }
 
     func dismissSportsDetail() {
         sportsDetail = nil
+        clearSportsGameDetail()
+    }
+
+    func loadSportsGameDetail(for game: SportsFeedGame) async {
+        sportsGameDetailGeneration += 1
+        let generation = sportsGameDetailGeneration
+        sportsGameDetail = nil
+        sportsGameDetailError = nil
+        sportsGameDetailLoading = true
+        do {
+            let result = try await feed.detail(for: game)
+            guard generation == sportsGameDetailGeneration else { return }
+            sportsGameDetail = result.0
+            sportsGameDetailStale = result.1
+        } catch {
+            guard generation == sportsGameDetailGeneration else { return }
+            sportsGameDetail = nil
+            sportsGameDetailStale = false
+            sportsGameDetailError = SportsHubPresentation.detailUnavailableMessage(for: game)
+        }
+        sportsGameDetailLoading = false
+    }
+
+    func clearSportsGameDetail() {
+        sportsGameDetailGeneration += 1
+        sportsGameDetail = nil
+        sportsGameDetailError = nil
+        sportsGameDetailLoading = false
+        sportsGameDetailStale = false
     }
 
     /// Live matchups use the sports playback route; otherwise tune the channel as Live TV.

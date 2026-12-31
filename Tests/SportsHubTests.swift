@@ -139,6 +139,30 @@ struct SportsHubTests {
         precondition(shares?.away == 0.6 && shares?.home == 0.4)
         let facts = SportsHubPresentation.pregameFacts(for: scheduled, now: now)
         precondition(facts.contains(where: { $0.hasPrefix("Starts") }), "pregame includes countdown")
+        precondition(
+            SportsHubPresentation.detailUnavailableMessage(for: scheduled).contains("ESPN"),
+            "default detail failure names ESPN"
+        )
+        let sleeper = SportsFeedGame(
+            id: "sleeper", league: .nfl, away: "A", home: "B", start: now,
+            state: .final, awayScore: "10", homeScore: "7", status: "Final",
+            venue: nil, broadcast: nil, source: "Sleeper", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [], sets: [], channels: []
+        )
+        precondition(
+            SportsHubPresentation.detailUnavailableMessage(for: sleeper).contains("Sleeper"),
+            "Sleeper detail failure is explicit"
+        )
+        let tennis = SportsFeedGame(
+            id: "atp", league: .atp, away: "A", home: "B", start: now,
+            state: .final, awayScore: "2", homeScore: "0", status: "Final",
+            venue: nil, broadcast: nil, source: "ESPN", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [], sets: [], channels: []
+        )
+        precondition(
+            SportsHubPresentation.detailUnavailableMessage(for: tennis).contains("tennis"),
+            "tennis detail failure points at set scores"
+        )
 
         let standingTeam = SportsStandingTeam(
             id: "bos", name: "Boston Celtics", abbreviation: "BOS", seed: "1",

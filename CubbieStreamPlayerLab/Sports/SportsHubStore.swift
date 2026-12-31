@@ -197,11 +197,7 @@ final class SportsHubStore {
             guard generation == detailGeneration else { return }
             detail = nil
             detailStale = false
-            detailError = game.source == "Sleeper"
-                ? "Sleeper does not provide this game's box score or news."
-                : (game.league == .atp || game.league == .wta)
-                    ? "ESPN does not publish a match summary for tennis. Set scores remain on the scoreboard."
-                    : "Game details are unavailable from ESPN right now."
+            detailError = SportsHubPresentation.detailUnavailableMessage(for: game)
         }
         detailLoading = false
     }

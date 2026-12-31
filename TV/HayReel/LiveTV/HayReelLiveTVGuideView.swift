@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Focus-first Live TV guide for Apple TV. Reimplements guide browsing behavior
-/// (categories, timeline grid, favorites, channel tune/zap) against shared
-/// `IPTVChannel` / `EPGProgram` / `IPTVGuide*` domain types — no Silo or fork UI.
+/// (categories, timeline grid, favorites rail, search, jump-to-now, channel tune/zap)
+/// against shared `IPTVChannel` / `EPGProgram` / `IPTVGuide*` domain types — no Silo or fork UI.
 struct HayReelLiveTVGuideView: View {
     @Environment(HayReelSession.self) private var session
     @State private var focusedChannelID: String?
@@ -12,13 +12,17 @@ struct HayReelLiveTVGuideView: View {
         timeZone: .current,
         pointsPerMinute: HayReelTheme.guidePointsPerMinute
     )
+    @State private var searchText = ""
+    @FocusState private var searchFocused: Bool
 
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            favoritesRail
             categoryStrip
+            searchRow
             guideBody
             zapBar
         }
@@ -26,16 +30,26 @@ struct HayReelLiveTVGuideView: View {
         .navigationTitle("Live TV")
         .onReceive(clock) { date in
             now = date
-            timeline = IPTVGuideTimeline(
-                now: date,
-                timeZone: .current,
-                pointsPerMinute: HayReelTheme.guidePointsPerMinute
-            )
+            if timeline.needsRebuild(at: date) {
+                timeline = IPTVGuideTimeline(
+                    now: date,
+                    timeZone: .current,
+                    pointsPerMinute: HayReelTheme.guidePointsPerMinute
+                )
+            }
         }
         .onAppear {
             if focusedChannelID == nil {
                 focusedChannelID = session.visibleChannels.first?.id
+                    ?? session.recentChannels.first?.id
             }
+            searchText = session.guideQuery
+        }
+        .onChange(of: session.guideJumpSerial) { _, _ in
+            applyGuideJump()
+        }
+        .onChange(of: searchText) { _, value in
+            session.setGuideQuery(value)
         }
     }
 
@@ -52,13 +66,73 @@ struct HayReelLiveTVGuideView: View {
                     .foregroundStyle(HayReelTheme.textSecondary)
             }
             Spacer()
+            Button {
+                session.requestGuideJumpToNow(channelID: focusedChannelID ?? session.recentChannelIDs.first)
+            } label: {
+                Label("Jump to Now", systemImage: "location.fill")
+                    .font(.headline)
+            }
+            .buttonStyle(.bordered)
             Text(now.formatted(date: .omitted, time: .shortened))
                 .font(.title2.monospacedDigit())
                 .foregroundStyle(HayReelTheme.accent)
         }
         .padding(.horizontal, 60)
         .padding(.top, 28)
-        .padding(.bottom, 16)
+        .padding(.bottom, 12)
+        .focusSection()
+    }
+
+    @ViewBuilder
+    private var favoritesRail: some View {
+        if !session.favoriteChannels.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Favorites")
+                    .font(.headline)
+                    .foregroundStyle(HayReelTheme.accent)
+                    .padding(.horizontal, 60)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 16) {
+                        ForEach(session.favoriteChannels.prefix(20)) { channel in
+                            Button {
+                                focusedChannelID = channel.id
+                                session.tune(to: channel)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 8) {
+                                        Text(channel.number.map { "#\($0)" } ?? "LIVE")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(HayReelTheme.live)
+                                        Image(systemName: "star.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(HayReelTheme.highlight)
+                                    }
+                                    Text(channel.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(HayReelTheme.textPrimary)
+                                        .lineLimit(1)
+                                    if let program = session.currentProgram(for: channel, at: now) {
+                                        Text(program.title)
+                                            .font(.caption)
+                                            .foregroundStyle(HayReelTheme.textSecondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 12)
+                                .frame(width: 220, alignment: .leading)
+                                .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
+                            .buttonStyle(.card)
+                        }
+                    }
+                    .padding(.horizontal, 60)
+                    .padding(.vertical, 6)
+                }
+            }
+            .padding(.bottom, 8)
+            .focusSection()
+        }
     }
 
     private var categoryStrip: some View {
@@ -94,6 +168,27 @@ struct HayReelLiveTVGuideView: View {
         .focusSection()
     }
 
+    private var searchRow: some View {
+        HStack(spacing: 16) {
+            TextField("Search channels", text: $searchText)
+                .textFieldStyle(.plain)
+                .focused($searchFocused)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+                .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            if !searchText.isEmpty {
+                Button("Clear") {
+                    searchText = ""
+                    session.setGuideQuery("")
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(.horizontal, 60)
+        .padding(.bottom, 10)
+        .focusSection()
+    }
+
     private func categoryChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
@@ -111,31 +206,56 @@ struct HayReelLiveTVGuideView: View {
                 emptyGuide
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView([.vertical, .horizontal]) {
-                    HStack(alignment: .top, spacing: 0) {
-                        channelColumn
-                        programGrid(viewportWidth: max(0, geo.size.width - HayReelTheme.guideChannelWidth))
+                ScrollViewReader { proxy in
+                    ScrollView([.vertical, .horizontal]) {
+                        HStack(alignment: .top, spacing: 0) {
+                            channelColumn
+                            programGrid(viewportWidth: max(0, geo.size.width - HayReelTheme.guideChannelWidth))
+                        }
+                    }
+                    .focusSection()
+                    .onChange(of: session.guideJumpSerial) { _, _ in
+                        performScrollJump(using: proxy)
+                    }
+                    .onAppear {
+                        if session.guideJumpSerial > 0 {
+                            performScrollJump(using: proxy)
+                        }
                     }
                 }
-                .focusSection()
             }
         }
     }
 
     private var emptyGuide: some View {
         VStack(spacing: 16) {
-            Image(systemName: session.guideFavoritesOnly ? "star" : "tv")
+            Image(systemName: session.guideFavoritesOnly || !session.guideQuery.isEmpty ? "magnifyingglass" : "tv")
                 .font(.largeTitle)
                 .foregroundStyle(HayReelTheme.accent)
-            Text(session.guideFavoritesOnly
-                 ? "No favorite channels yet. Star a channel from the guide or zap bar."
-                 : "No channels in this category.")
+            Text(emptyGuideMessage)
                 .font(.title3)
                 .foregroundStyle(HayReelTheme.textSecondary)
                 .multilineTextAlignment(.center)
+            if session.guideFavoritesOnly || !session.guideQuery.isEmpty || session.guideCategory != nil {
+                Button("Clear Filters") {
+                    searchText = ""
+                    session.clearGuideFilters()
+                }
+                .buttonStyle(.bordered)
+            }
         }
         .padding(60)
         .focusSection()
+    }
+
+    private var emptyGuideMessage: String {
+        if !session.guideQuery.isEmpty {
+            return "No channels match “\(session.guideQuery)”."
+        }
+        if session.guideFavoritesOnly {
+            return "No favorite channels yet. Star a channel from the guide or zap bar."
+        }
+        return "No channels in this category."
     }
 
     private var channelColumn: some View {
@@ -143,6 +263,7 @@ struct HayReelLiveTVGuideView: View {
             Color.clear.frame(width: HayReelTheme.guideChannelWidth, height: 44)
             ForEach(Array(session.visibleChannels.enumerated()), id: \.element.id) { _, channel in
                 channelLabel(channel)
+                    .id(channelScrollID(channel.id))
             }
         }
     }
@@ -202,6 +323,7 @@ struct HayReelLiveTVGuideView: View {
                     onFocus: { focusedChannelID = channel.id },
                     onToggleFavorite: { session.toggleFavorite(channel) }
                 )
+                .id(rowScrollID(channel.id))
             }
         }
         .frame(width: width, alignment: .leading)
@@ -222,6 +344,10 @@ struct HayReelLiveTVGuideView: View {
                     .offset(x: timeline.x(for: tick.date) + 6)
             }
             nowNeedle(height: 44)
+            Color.clear
+                .frame(width: 1, height: 1)
+                .id(Self.nowLeadingID)
+                .offset(x: timeline.scrollOffset(showing: now))
         }
         .frame(width: width, height: 44, alignment: .leading)
         .clipped()
@@ -258,6 +384,44 @@ struct HayReelLiveTVGuideView: View {
         .padding(.vertical, 18)
         .background(HayReelTheme.surface.opacity(0.95))
         .focusSection()
+    }
+
+    private func applyGuideJump() {
+        timeline = IPTVGuideTimeline(
+            now: now,
+            timeZone: .current,
+            pointsPerMinute: HayReelTheme.guidePointsPerMinute
+        )
+        if let channelID = session.guideJumpChannelID,
+           session.visibleChannels.contains(where: { $0.id == channelID }) {
+            focusedChannelID = channelID
+        } else if focusedChannelID == nil {
+            focusedChannelID = session.visibleChannels.first?.id
+        }
+    }
+
+    private func performScrollJump(using proxy: ScrollViewProxy) {
+        applyGuideJump()
+        let channelID = session.guideJumpChannelID ?? focusedChannelID
+        DispatchQueue.main.async {
+            withAnimation(.easeInOut(duration: 0.35)) {
+                proxy.scrollTo(Self.nowLeadingID, anchor: .leading)
+                if let channelID {
+                    proxy.scrollTo(channelScrollID(channelID), anchor: .center)
+                }
+            }
+            session.consumeGuideJump()
+        }
+    }
+
+    private static let nowLeadingID = "hayreel.guide.now.leading"
+
+    private func channelScrollID(_ channelID: String) -> String {
+        "hayreel.guide.channel.\(channelID)"
+    }
+
+    private func rowScrollID(_ channelID: String) -> String {
+        "hayreel.guide.row.\(channelID)"
     }
 }
 

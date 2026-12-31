@@ -22,6 +22,7 @@
 		B10000000000000000000063 /* IPTVGuideBrowsing.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000073 /* IPTVGuideBrowsing.swift */; };
 		B10000000000000000000064 /* SportsHubCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000074 /* SportsHubCatalog.swift */; };
 		B10000000000000000000065 /* SportsNetworkFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000075 /* SportsNetworkFeed.swift */; };
+		B10000000000000000000068 /* SportsHubPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000078 /* SportsHubPresentation.swift */; };
 		B10000000000000000000066 /* SportsSoccerRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000076 /* SportsSoccerRegistry.swift */; };
 		B10000000000000000000067 /* MediaModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000077 /* MediaModels.swift */; };
 
@@ -59,6 +60,7 @@
 		B10000000000000000000073 /* IPTVGuideBrowsing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IPTVGuideBrowsing.swift; path = CubbieStreamPlayerLab/Domain/IPTVGuideBrowsing.swift; sourceTree = "<group>"; };
 		B10000000000000000000074 /* SportsHubCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SportsHubCatalog.swift; path = CubbieStreamPlayerLab/Sports/SportsHubCatalog.swift; sourceTree = "<group>"; };
 		B10000000000000000000075 /* SportsNetworkFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SportsNetworkFeed.swift; path = CubbieStreamPlayerLab/Sports/SportsNetworkFeed.swift; sourceTree = "<group>"; };
+		B10000000000000000000078 /* SportsHubPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SportsHubPresentation.swift; path = CubbieStreamPlayerLab/Sports/SportsHubPresentation.swift; sourceTree = "<group>"; };
 		B10000000000000000000076 /* SportsSoccerRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SportsSoccerRegistry.swift; path = CubbieStreamPlayerLab/Sports/SportsSoccerRegistry.swift; sourceTree = "<group>"; };
 		B10000000000000000000077 /* MediaModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MediaModels.swift; path = CubbieStreamPlayerLab/Domain/MediaModels.swift; sourceTree = "<group>"; };
 		B20000000000000000000001 /* HayReelTopShelf.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HayReelTopShelf.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -193,6 +195,7 @@
 				B10000000000000000000073 /* IPTVGuideBrowsing.swift */,
 				B10000000000000000000074 /* SportsHubCatalog.swift */,
 				B10000000000000000000075 /* SportsNetworkFeed.swift */,
+				B10000000000000000000078 /* SportsHubPresentation.swift */,
 				B10000000000000000000076 /* SportsSoccerRegistry.swift */,
 				B10000000000000000000077 /* MediaModels.swift */,
 			);
@@ -423,6 +426,7 @@
 				B10000000000000000000063 /* IPTVGuideBrowsing.swift in Sources */,
 				B10000000000000000000064 /* SportsHubCatalog.swift in Sources */,
 				B10000000000000000000065 /* SportsNetworkFeed.swift in Sources */,
+				B10000000000000000000068 /* SportsHubPresentation.swift in Sources */,
 				B10000000000000000000066 /* SportsSoccerRegistry.swift in Sources */,
 				B10000000000000000000067 /* MediaModels.swift in Sources */,
 				B20000000000000000000060 /* HayReelTopShelfSnapshot.swift in Sources */,

@@ -9,11 +9,14 @@ struct HayReelSportsHubView: View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 32) {
                 header
+                nowWatchingStrip
                 leagueFilters
                 myTeamsShelf
                 myLeaguesShelf
                 liveShelf
+                sameLeagueLiveShelf
                 feedShelf
+                HayReelSportsStandingsSection()
                 guideShelf
             }
             .padding(.horizontal, 60)
@@ -27,6 +30,9 @@ struct HayReelSportsHubView: View {
         .onChange(of: session.selectedLeague) { _, _ in
             Task { await session.refreshSportsFeed() }
         }
+        .onChange(of: session.selectedSoccerKey) { _, _ in
+            Task { await session.refreshSportsFeed() }
+        }
     }
 
     private var header: some View {
@@ -34,7 +40,7 @@ struct HayReelSportsHubView: View {
             Text("Sports Hub")
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(HayReelTheme.textPrimary)
-            Text("Scores, schedules, and guide matchups. Open a card for streams and My Teams picks.")
+            Text("Scores, standings, schedules, and guide matchups. Open a card for streams and My Teams picks.")
                 .font(.title3)
                 .foregroundStyle(HayReelTheme.textSecondary)
             if let feedError = session.feedError {
@@ -44,6 +50,88 @@ struct HayReelSportsHubView: View {
             }
         }
         .focusSection()
+    }
+
+    @ViewBuilder
+    private var nowWatchingStrip: some View {
+        if let watching = session.nowWatchingSports {
+            VStack(alignment: .leading, spacing: 12) {
+                HayReelSectionHeader(
+                    title: watching.isLive ? "Now Watching" : "Continue Sports",
+                    subtitle: watching.detail
+                )
+                HStack(spacing: 16) {
+                    Button {
+                        guard let channelID = watching.channelID,
+                              let channel = session.channel(id: channelID) else { return }
+                        if let eventID = watching.eventID,
+                           let event = session.sportsEvent(id: eventID) {
+                            session.watchSports(event: event, channel: channel)
+                        } else if let eventID = watching.eventID,
+                                  let game = session.feedGame(id: eventID),
+                                  let event = game.watchEvent() {
+                            session.watchSports(event: event, channel: channel)
+                        } else {
+                            session.tune(to: channel)
+                        }
+                    } label: {
+                        HStack(spacing: 16) {
+                            Text(watching.isLive ? "LIVE" : "RESUME")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(HayReelTheme.live)
+                            Text(watching.title)
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(HayReelTheme.textPrimary)
+                                .lineLimit(1)
+                            Spacer()
+                            if let league = watching.league {
+                                Text(league)
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(HayReelTheme.accent)
+                            }
+                        }
+                        .padding(24)
+                        .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
+                        .background(HayReelTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+                    .buttonStyle(.card)
+
+                    if !watching.isLive {
+                        Button {
+                            session.clearPinnedSportsWatch()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.title3.weight(.bold))
+                                .frame(width: 72, height: 88)
+                        }
+                        .buttonStyle(.card)
+                    }
+                }
+            }
+            .focusSection()
+        }
+    }
+
+    @ViewBuilder
+    private var sameLeagueLiveShelf: some View {
+        let games = session.sameLeagueLiveGames
+        if !games.isEmpty {
+            HayReelSportsShelf(
+                title: "Also Live",
+                subtitle: "Other live games in the same league"
+            ) {
+                ForEach(games.prefix(12)) { game in
+                    HayReelSportsEventCard(
+                        league: game.league.rawValue,
+                        title: game.title,
+                        detail: scoreLine(for: game),
+                        badge: "LIVE"
+                    ) {
+                        session.openSportsDetail(game: game)
+                    }
+                }
+            }
+        }
     }
 
     private var leagueFilters: some View {

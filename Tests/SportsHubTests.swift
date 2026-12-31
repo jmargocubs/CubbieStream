@@ -101,15 +101,63 @@ struct SportsHubTests {
         let snapshot = SportsHubStore.homeSnapshot(games: [scheduled], teams: restored.favoriteTeams,
             leagues: restored.favoriteLeagues, now: now)
         precondition(snapshot.today.count == 1 && snapshot.teams.count == 1 && snapshot.leagues.count == 1 && snapshot.upcoming.count == 1)
+        precondition(snapshot.today[0].isLive == false)
         let empty = SportsHubStore.homeSnapshot(games: [], teams: restored.favoriteTeams, leagues: restored.favoriteLeagues, now: now)
         precondition(empty.rows.values.allSatisfy(\.isEmpty), "No provider or games must not invent Home rows")
         let live = SportsFeedGame(id: "fixture.live", league: .nba, away: scheduled.away, home: scheduled.home,
-            start: now, state: .live, awayScore: nil, homeScore: nil, status: nil, venue: nil,
+            start: now, state: .live, awayScore: "98", homeScore: "101", status: "Q4 2:14", venue: nil,
             broadcast: nil, source: "fixture", competition: nil, competitionKey: nil, round: nil,
             playerIDs: [], sets: [], channels: [])
+        let liveSnap = SportsHubStore.homeSnapshot(games: [live], teams: restored.favoriteTeams,
+            leagues: restored.favoriteLeagues, now: now)
+        precondition(liveSnap.today.first?.isLive == true)
+        precondition(liveSnap.today.first?.awayScore == "98" && liveSnap.today.first?.status == "Q4 2:14")
+        let focusStore = SportsHubStore(defaults: defaults)
+        // Simulate Home having loaded this live game, then a shelf tap.
+        focusStore.openFromHome(gameID: live.id)
+        precondition(focusStore.pendingFocusGameID == live.id)
+        // Without homeGames populated, league stays cleared for a broad feed load.
+        precondition(focusStore.selectedLeague == nil)
+        precondition(focusStore.consumePendingFocus() == live.id)
+        precondition(focusStore.pendingFocusGameID == nil)
         let crossProvider = listings + [SportsListing(channel: channel("one", provider: secondProvider), programs: [game])]
         let matches = SportsFeedMatcher.channels(for: live, listings: crossProvider, now: now)
         precondition(Set(matches.map(\.providerID)) == [firstProvider, secondProvider])
+
+        precondition(SportsHubPresentation.countdown(until: now.addingTimeInterval(90), now: now) == "Starts in 1 min")
+        precondition(SportsHubPresentation.countdown(until: now.addingTimeInterval(3_700), now: now) == "Starts in 1 hr 1 min")
+        precondition(SportsHubPresentation.countdown(until: now.addingTimeInterval(-10), now: now) == nil)
+        let players: [SportsFeedDetail.Player] = [
+            .init(name: "A", team: "Boston Celtics", line: "20 PTS"),
+            .init(name: "B", team: "Los Angeles Lakers", line: "18 PTS"),
+            .init(name: "C", team: "BOS", line: "4 AST")
+        ]
+        let awayOnly = SportsHubPresentation.filteredPlayers(
+            players, filter: .away, away: "Boston Celtics", home: "Los Angeles Lakers")
+        precondition(awayOnly.map(\.name) == ["A", "C"], "away filter matches full or abbreviated team")
+        let shares = SportsHubPresentation.comparisonShares(away: "60", home: "40")
+        precondition(shares?.away == 0.6 && shares?.home == 0.4)
+        let facts = SportsHubPresentation.pregameFacts(for: scheduled, now: now)
+        precondition(facts.contains(where: { $0.hasPrefix("Starts") }), "pregame includes countdown")
+
+        let standingTeam = SportsStandingTeam(
+            id: "bos", name: "Boston Celtics", abbreviation: "BOS", seed: "1",
+            wins: "20", losses: "5", ties: nil, winPercent: ".800", gamesBehind: "-",
+            streak: "W4", points: nil, gamesPlayed: nil, goalDifference: nil)
+        precondition(SportsHubPresentation.recordText(for: standingTeam, league: .nba) == "20-5")
+        let soccerTeam = SportsStandingTeam(
+            id: "ars", name: "Arsenal", abbreviation: "ARS", seed: nil,
+            wins: "12", losses: "1", ties: "5", winPercent: nil, gamesBehind: nil,
+            streak: nil, points: "41", gamesPlayed: "18", goalDifference: "+15")
+        precondition(SportsHubPresentation.recordText(for: soccerTeam, league: .soccer) == "12-5-1")
+        precondition(SportsHubPresentation.secondaryStandingText(for: soccerTeam, league: .soccer).contains("41 pts"))
+        let table = SportsStandings(league: .nba, groups: [
+            .init(id: "east", name: "Eastern Conference", teams: [standingTeam])
+        ])
+        let matchup = SportsHubPresentation.matchupStandingRows(
+            in: table, away: "Boston Celtics", home: "Los Angeles Lakers")
+        precondition(matchup.map(\.team.name) == ["Boston Celtics"])
+
         print("SportsHubTests passed")
     }
 }
@@ -117,3 +165,4 @@ struct SportsHubTests {
 // host-test-extra: CubbieStreamPlayerLab/Sports/SportsHubStore.swift
 // host-test-extra: CubbieStreamPlayerLab/Sports/SportsNetworkFeed.swift
 // host-test-extra: CubbieStreamPlayerLab/Sports/SportsSoccerRegistry.swift
+// host-test-extra: CubbieStreamPlayerLab/Sports/SportsHubPresentation.swift

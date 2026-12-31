@@ -20,12 +20,12 @@ struct HayReelSettingsView: View {
 
                 infoCard(
                     title: "Sports",
-                    detail: "\(session.sportsEvents.count) guide matchups · \(session.feedGames.count) feed games · \(session.favoriteTeams.count) teams · \(session.favoriteLeagues.count) leagues"
+                    detail: sportsDetailText
                 )
 
                 infoCard(
                     title: "Live TV",
-                    detail: "\(session.channels.count) channels · \(session.favoriteChannelIDs.count) favorites · \(session.recentChannelIDs.count) recent"
+                    detail: "\(session.channels.count) channels · \(session.favoriteChannelIDs.count) favorites · \(session.recentChannelIDs.count) recent · search \(session.guideQuery.isEmpty ? "off" : "on")"
                 )
 
                 infoCard(
@@ -159,6 +159,24 @@ struct HayReelSettingsView: View {
             .buttonStyle(.card)
             .focusSection()
         }
+    }
+
+    private var sportsDetailText: String {
+        var parts = [
+            "\(session.sportsEvents.count) guide matchups",
+            "\(session.feedGames.count) feed games",
+            "\(session.favoriteTeams.count) teams",
+            "\(session.favoriteLeagues.count) leagues"
+        ]
+        if let standings = session.standings {
+            let teams = standings.groups.reduce(0) { $0 + $1.teams.count }
+            parts.append("\(standings.league.rawValue) table \(teams) teams")
+        } else if session.standingsLoading {
+            parts.append("standings loading")
+        } else if let error = session.standingsError {
+            parts.append(error)
+        }
+        return parts.joined(separator: " · ")
     }
 
     private func infoCard(title: String, detail: String) -> some View {

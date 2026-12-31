@@ -9,6 +9,8 @@ final class SportsHubStore {
     var favoriteLeagues: Set<String> { didSet { defaults.set(Array(favoriteLeagues).sorted(), forKey: "kyrox.sports.leagues") } }
     var favoriteTeams: Set<String> { didSet { defaults.set(Array(favoriteTeams).sorted(), forKey: "kyrox.sports.teams") } }
     var selectedDay = Date.now
+    /// Set by Home (or deep link); Sports hub selects this game after the feed loads.
+    var pendingFocusGameID: String?
     private(set) var homeGames: [SportsFeedGame] = []
     private var homeLoadedAt: Date?
     private var homeLoading = false
@@ -70,13 +72,37 @@ final class SportsHubStore {
         let calendar = Calendar.current
         let relevant = games.filter { calendar.isDate($0.start, inSameDayAs: now) || $0.start > now }
         func entries(_ games: [SportsFeedGame]) -> [UniversalHomeSportsSnapshot.Entry] {
-            games.prefix(40).map { .init(id: $0.id, title: $0.title,
-                subtitle: "\($0.league.rawValue) · \($0.status ?? $0.start.formatted(date: .abbreviated, time: .shortened))") }
+            games.prefix(40).map {
+                .init(id: $0.id, title: $0.title,
+                      subtitle: "\($0.league.rawValue) · \($0.status ?? $0.start.formatted(date: .abbreviated, time: .shortened))",
+                      isLive: $0.isLive,
+                      awayScore: $0.awayScore, homeScore: $0.homeScore, status: $0.status)
+            }
         }
         return .init(today: entries(relevant.filter { calendar.isDate($0.start, inSameDayAs: now) }),
             teams: entries(relevant.filter { teams.contains(teamKey($0.away, league: $0.league)) || teams.contains(teamKey($0.home, league: $0.league)) }),
             leagues: entries(relevant.filter { leagues.contains($0.league.rawValue) }),
             upcoming: entries(relevant.filter { $0.state == .scheduled && $0.start > now }))
+    }
+
+    /// Home shelf tap: align league/day filters so the feed includes this game, then focus it.
+    func openFromHome(gameID: String) {
+        pendingFocusGameID = gameID
+        if let game = homeGames.first(where: { $0.id == gameID }) {
+            selectedLeague = game.league
+            if game.league == .soccer, let key = game.competitionKey {
+                selectedSoccerKey = key
+            }
+            selectedDay = Calendar.current.startOfDay(for: game.start)
+        } else {
+            selectedLeague = nil
+        }
+    }
+
+    func consumePendingFocus() -> String? {
+        let id = pendingFocusGameID
+        pendingFocusGameID = nil
+        return id
     }
     private let feed = SportsFeedClient()
     private(set) var feedGames: [SportsFeedGame] = []
@@ -87,8 +113,14 @@ final class SportsHubStore {
     private(set) var detailLoading = false
     private(set) var detailStale = false
     private(set) var detailError: String?
+    private(set) var standings: SportsStandings?
+    private(set) var standingsLoading = false
+    private(set) var standingsStale = false
+    private(set) var standingsError: String?
+    private var standingsScope: String?
     private var feedGeneration = 0
     private var detailGeneration = 0
+    private var standingsGeneration = 0
     var selectedSoccerKey = "eng.1" {
         didSet { defaults.set(selectedSoccerKey, forKey: "kyrox.sports.soccer") }
     }
@@ -179,6 +211,55 @@ final class SportsHubStore {
         detail = nil
         detailError = nil
         detailLoading = false
+    }
+
+    func loadStandings() async {
+        guard let league = selectedLeague else {
+            clearStandings()
+            return
+        }
+        guard SportsFeedMapping.supportsStandings(league) else {
+            clearStandings()
+            standingsError = "Standings are not available for \(league.rawValue)."
+            return
+        }
+        let scope = "\(league.rawValue)|\(league == .soccer ? selectedSoccerKey : "default")"
+        if standingsScope != scope {
+            standings = nil
+            standingsStale = false
+            standingsScope = scope
+        }
+        standingsGeneration += 1
+        let generation = standingsGeneration
+        standingsLoading = true
+        standingsError = nil
+        do {
+            let result = try await feed.standings(
+                for: league,
+                competitionKey: league == .soccer ? selectedSoccerKey : nil
+            )
+            guard generation == standingsGeneration else { return }
+            standings = result.0
+            standingsStale = result.1
+        } catch {
+            guard generation == standingsGeneration else { return }
+            if standings == nil {
+                standingsError = "Standings are unavailable from ESPN right now."
+            } else {
+                standingsStale = true
+                standingsError = "Showing saved standings; refresh failed."
+            }
+        }
+        standingsLoading = false
+    }
+
+    func clearStandings() {
+        standingsGeneration += 1
+        standings = nil
+        standingsStale = false
+        standingsError = nil
+        standingsLoading = false
+        standingsScope = nil
     }
 
     func update(providerID: UUID?, listings: [SportsListing], now: Date = .now) {

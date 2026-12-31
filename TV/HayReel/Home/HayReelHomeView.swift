@@ -41,7 +41,7 @@ struct HayReelHomeView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 16) {
             Text("HayReel")
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(HayReelTheme.textPrimary)
@@ -50,6 +50,29 @@ struct HayReelHomeView: View {
                  : "Your movies, shows, live TV, sports, audiobooks, podcasts, requests, Watch Together, downloads, and alerts.")
                 .font(.title3)
                 .foregroundStyle(HayReelTheme.textSecondary)
+            HStack(spacing: 20) {
+                Button {
+                    session.openLiveTVGuide(
+                        channelID: session.recentChannelIDs.first,
+                        jumpToNow: true
+                    )
+                } label: {
+                    Label("Live TV Guide", systemImage: "tv")
+                        .font(.headline)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 14)
+                }
+                .buttonStyle(.card)
+                Button {
+                    session.selectedTab = .sports
+                } label: {
+                    Label("Sports Hub", systemImage: "sportscourt.fill")
+                        .font(.headline)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 14)
+                }
+                .buttonStyle(.card)
+            }
         }
         .focusSection()
     }

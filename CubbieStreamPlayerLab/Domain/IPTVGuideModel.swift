@@ -183,6 +183,21 @@ final class IPTVGuideModel {
         if restoreRequest == request { restoreRequest = nil }
     }
 
+    /// Jump the grid so "now" is visible (30 minutes of history at the leading edge).
+    /// When `channelID` is in the current rows, also scroll vertically to that channel.
+    func requestJumpToNow(at now: Date = .now, channelID: String? = nil) {
+        restoreSerial += 1
+        var index: Int?
+        if let channelID, let found = rows.firstIndex(where: { $0.id == channelID }) {
+            index = found
+            pager.ensure(index: found)
+        }
+        restoreRequest = IPTVGuideRestoreRequest(
+            serial: restoreSerial,
+            leadingTime: now.addingTimeInterval(-30 * 60),
+            rowIndex: index)
+    }
+
     func clearFilters() {
         category = nil
         favoritesOnly = false

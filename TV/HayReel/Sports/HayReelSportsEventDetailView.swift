@@ -12,7 +12,9 @@ struct HayReelSportsEventDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 32) {
                     header
+                    pregameSection
                     favoriteRow
+                    inTheTableSection
                     streamSection
                     closeRow
                 }
@@ -34,14 +36,22 @@ struct HayReelSportsEventDetailView: View {
                 detail: event.isLive(at: .now)
                     ? "Live now · \(event.channels.count) stream\(event.channels.count == 1 ? "" : "s")"
                     : event.start.formatted(date: .abbreviated, time: .shortened),
-                badge: event.isLive(at: .now) ? "LIVE" : nil
+                badge: event.isLive(at: .now) ? "LIVE" : nil,
+                scoreAway: nil,
+                scoreHome: nil,
+                awayName: event.away,
+                homeName: event.home
             )
         case .game(let game):
             detailHeader(
                 league: game.league.rawValue,
                 title: game.title,
                 detail: scoreLine(for: game),
-                badge: game.isLive ? "LIVE" : game.state == .final ? "FINAL" : nil
+                badge: game.isLive ? "LIVE" : game.state == .final ? "FINAL" : nil,
+                scoreAway: game.awayScore,
+                scoreHome: game.homeScore,
+                awayName: game.away,
+                homeName: game.home
             )
         case .missing:
             Text("This matchup is no longer available.")
@@ -50,7 +60,16 @@ struct HayReelSportsEventDetailView: View {
         }
     }
 
-    private func detailHeader(league: String, title: String, detail: String, badge: String?) -> some View {
+    private func detailHeader(
+        league: String,
+        title: String,
+        detail: String,
+        badge: String?,
+        scoreAway: String?,
+        scoreHome: String?,
+        awayName: String,
+        homeName: String
+    ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 16) {
                 Text(league)
@@ -65,14 +84,127 @@ struct HayReelSportsEventDetailView: View {
                         .background(HayReelTheme.surfaceElevated, in: Capsule())
                 }
             }
-            Text(title)
-                .font(.largeTitle.weight(.bold))
-                .foregroundStyle(HayReelTheme.textPrimary)
+            if let scoreAway, let scoreHome {
+                HStack(spacing: 24) {
+                    scoreBlock(name: awayName, score: scoreAway)
+                    Text("–")
+                        .font(.largeTitle.weight(.bold))
+                        .foregroundStyle(HayReelTheme.textSecondary)
+                    scoreBlock(name: homeName, score: scoreHome)
+                }
+                .padding(.vertical, 8)
+            } else {
+                Text(title)
+                    .font(.largeTitle.weight(.bold))
+                    .foregroundStyle(HayReelTheme.textPrimary)
+            }
             Text(detail)
                 .font(.title3)
                 .foregroundStyle(HayReelTheme.textSecondary)
         }
         .focusSection()
+    }
+
+    private func scoreBlock(name: String, score: String) -> some View {
+        VStack(spacing: 6) {
+            Text(score)
+                .font(.system(size: 56, weight: .bold, design: .rounded))
+                .foregroundStyle(HayReelTheme.textPrimary)
+                .monospacedDigit()
+            Text(name)
+                .font(.headline)
+                .foregroundStyle(HayReelTheme.textSecondary)
+                .lineLimit(1)
+        }
+        .frame(minWidth: 160)
+    }
+
+    @ViewBuilder
+    private var pregameSection: some View {
+        if case .game(let game) = content, game.state == .scheduled {
+            let facts = SportsHubPresentation.pregameFacts(for: game)
+            if !facts.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    HayReelSectionHeader(title: "Pregame")
+                    ForEach(facts, id: \.self) { fact in
+                        Text(fact)
+                            .font(.title3)
+                            .foregroundStyle(HayReelTheme.textPrimary)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                }
+                .focusSection()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var inTheTableSection: some View {
+        let matchup: (league: SportsLeague, away: String, home: String)? = {
+            switch content {
+            case .event(let event): return (event.league, event.away, event.home)
+            case .game(let game): return (game.league, game.away, game.home)
+            case .missing: return nil
+            }
+        }()
+        if let matchup,
+           let standings = session.standings,
+           standings.league == matchup.league {
+            let rows = SportsHubPresentation.matchupStandingRows(
+                in: standings,
+                away: matchup.away,
+                home: matchup.home
+            )
+            if !rows.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    HayReelSectionHeader(title: "In the Table", subtitle: standings.league.rawValue)
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(row.team.name)
+                                    .font(.headline)
+                                    .foregroundStyle(HayReelTheme.textPrimary)
+                                Text(row.group)
+                                    .font(.caption)
+                                    .foregroundStyle(HayReelTheme.textSecondary)
+                            }
+                            Spacer()
+                            Text(SportsHubPresentation.recordText(for: row.team, league: standings.league))
+                                .font(.title3.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(HayReelTheme.accent)
+                            let secondary = SportsHubPresentation.secondaryStandingText(
+                                for: row.team,
+                                league: standings.league
+                            )
+                            if !secondary.isEmpty {
+                                Text(secondary)
+                                    .font(.caption)
+                                    .foregroundStyle(HayReelTheme.textSecondary)
+                            }
+                        }
+                        .padding(20)
+                        .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                }
+                .focusSection()
+            }
+        } else if let matchup, SportsFeedMapping.supportsStandings(matchup.league) {
+            Button {
+                session.dismissSportsDetail()
+                session.setSelectedLeague(matchup.league)
+                session.selectedTab = .sports
+            } label: {
+                Label("Show \(matchup.league.rawValue) standings", systemImage: "list.number")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+                    .padding(.horizontal, 24)
+            }
+            .buttonStyle(.card)
+            .focusSection()
+        }
     }
 
     @ViewBuilder
@@ -138,7 +270,7 @@ struct HayReelSportsEventDetailView: View {
             if channels.isEmpty {
                 Button {
                     session.dismissSportsDetail()
-                    session.selectedTab = .liveTV
+                    session.openLiveTVGuide(jumpToNow: true)
                 } label: {
                     Label("Open Live TV Guide", systemImage: "tv")
                         .font(.headline)

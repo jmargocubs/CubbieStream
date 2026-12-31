@@ -126,13 +126,24 @@ final class HayReelSession {
     private(set) var recentChannelIDs: [String] = []
     private(set) var guideCategory: String?
     private(set) var guideFavoritesOnly = false
+    private(set) var guideQuery = ""
+    /// Bumped when Home / header asks the guide to jump to now (and optionally a channel).
+    private(set) var guideJumpSerial = 0
+    private(set) var guideJumpChannelID: String?
     private(set) var sportsEvents: [SportsEvent] = []
     private(set) var feedGames: [SportsFeedGame] = []
     private(set) var feedLoading = false
     private(set) var feedError: String?
     private(set) var selectedLeague: SportsLeague?
+    private(set) var selectedSoccerKey = "eng.1"
     private(set) var favoriteLeagues: Set<String> = []
     private(set) var favoriteTeams: Set<String> = []
+    private(set) var standings: SportsStandings?
+    private(set) var standingsLoading = false
+    private(set) var standingsStale = false
+    private(set) var standingsError: String?
+    /// Sticky sports watch chrome for the hub after full-screen playback dismisses.
+    private(set) var pinnedSportsWatch: (title: String, detail: String, league: String, channelID: String, eventID: String?)?
 
     private(set) var movies: [MediaItem] = []
     private(set) var series: [MediaItem] = []
@@ -164,6 +175,8 @@ final class HayReelSession {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let feed = SportsFeedClient()
     @ObservationIgnored private var feedGeneration = 0
+    @ObservationIgnored private var standingsGeneration = 0
+    @ObservationIgnored private var standingsScope: String?
     @ObservationIgnored private var downloadPumpTask: Task<Void, Never>?
     @ObservationIgnored private var requestPumpTask: Task<Void, Never>?
 
@@ -171,6 +184,7 @@ final class HayReelSession {
     private static let recentsKey = "hayreel.tv.recents"
     private static let leaguesKey = "hayreel.tv.sports.leagues"
     private static let teamsKey = "hayreel.tv.sports.teams"
+    private static let soccerKey = "hayreel.tv.sports.soccer"
     private static let libraryFavoritesKey = "hayreel.tv.library.favorites"
     private static let maxConcurrentDownloads = 2
     private static let maxRecentWatchParties = 12
@@ -182,6 +196,10 @@ final class HayReelSession {
         recentChannelIDs = defaults.stringArray(forKey: Self.recentsKey) ?? []
         favoriteLeagues = Set(defaults.stringArray(forKey: Self.leaguesKey) ?? [])
         favoriteTeams = Set(defaults.stringArray(forKey: Self.teamsKey) ?? [])
+        if let savedSoccer = defaults.string(forKey: Self.soccerKey),
+           SportsSoccerRegistry.verified.contains(where: { $0.key == savedSoccer }) {
+            selectedSoccerKey = savedSoccer
+        }
         favoriteLibraryIDs = Set(defaults.stringArray(forKey: Self.libraryFavoritesKey) ?? [])
         favoriteAudiobookIDs = Set(defaults.stringArray(forKey: HayReelAudioProgressStore.favoriteBooksKey) ?? [])
         favoritePodcastShowIDs = Set(defaults.stringArray(forKey: HayReelAudioProgressStore.favoriteShowsKey) ?? [])
@@ -207,12 +225,59 @@ final class HayReelSession {
     }
 
     var visibleChannels: [IPTVChannel] {
-        IPTVGuideCatalog(channels: channels, providerID: channels.first?.providerID)
+        let rows = IPTVGuideCatalog(channels: channels, providerID: channels.first?.providerID)
             .rows(
                 category: guideCategory,
                 favoritesOnly: guideFavoritesOnly,
                 favoriteIDs: favoriteChannelIDs
             )
+        let query = guideQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return rows }
+        return rows.filter { channel in
+            channel.name.localizedCaseInsensitiveContains(query)
+                || (channel.number?.localizedCaseInsensitiveContains(query) ?? false)
+                || channel.category.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    /// Sports hub NOW WATCHING / continue strip (active playback or last sports tune).
+    var nowWatchingSports: (title: String, detail: String, league: String?, channelID: String?, eventID: String?, isLive: Bool)? {
+        if case .sports(let eventID, let channelID) = playback {
+            if let event = sportsEvent(id: eventID) {
+                let channel = channel(id: channelID)?.name ?? "Live"
+                return (event.title, "\(event.league.rawValue) · \(channel)", event.league.rawValue, channelID, eventID, true)
+            }
+        }
+        if case .live(let channelID) = playback, let channel = channel(id: channelID),
+           let program = currentProgram(for: channel),
+           let parsed = SportsHubCatalog.parse(program.title, channel: channel) {
+            let title = "\(parsed.away) vs \(parsed.home)"
+            return (title, "\(parsed.league.rawValue) · \(channel.name)", parsed.league.rawValue, channelID, nil, true)
+        }
+        if let pinned = pinnedSportsWatch {
+            return (pinned.title, pinned.detail, pinned.league, pinned.channelID, pinned.eventID, false)
+        }
+        return nil
+    }
+
+    /// Other live feed games in the same league as the current sports watch context.
+    var sameLeagueLiveGames: [SportsFeedGame] {
+        guard let watching = nowWatchingSports,
+              let leagueName = watching.league,
+              let league = SportsLeague(rawValue: leagueName)
+        else { return [] }
+        let playingID = watching.eventID
+        return feedGames.filter { game in
+            game.league == league && game.isLive && game.id != playingID
+        }
+    }
+
+    func clearPinnedSportsWatch() {
+        pinnedSportsWatch = nil
+    }
+
+    private func pinSportsWatch(title: String, detail: String, league: SportsLeague, channelID: String, eventID: String?) {
+        pinnedSportsWatch = (title, detail, league.rawValue, channelID, eventID)
     }
 
     var favoriteChannels: [IPTVChannel] {
@@ -540,6 +605,33 @@ final class HayReelSession {
         }
     }
 
+    func setGuideQuery(_ query: String) {
+        guideQuery = query
+    }
+
+    func clearGuideFilters() {
+        guideCategory = nil
+        guideFavoritesOnly = false
+        guideQuery = ""
+    }
+
+    /// Opens Live TV, optionally clearing filters and asking the guide to jump to now.
+    func openLiveTVGuide(channelID: String? = nil, jumpToNow: Bool = true) {
+        clearGuideFilters()
+        selectedTab = .liveTV
+        guard jumpToNow else { return }
+        requestGuideJumpToNow(channelID: channelID ?? recentChannelIDs.first)
+    }
+
+    func requestGuideJumpToNow(channelID: String? = nil) {
+        guideJumpSerial += 1
+        guideJumpChannelID = channelID
+    }
+
+    func consumeGuideJump() {
+        guideJumpChannelID = nil
+    }
+
     func toggleFavorite(_ channel: IPTVChannel) {
         if !favoriteChannelIDs.insert(channel.id).inserted {
             favoriteChannelIDs.remove(channel.id)
@@ -605,6 +697,13 @@ final class HayReelSession {
     func watchSports(event: SportsEvent, channel: IPTVChannel) {
         recordRecent(channel)
         sportsDetail = nil
+        pinSportsWatch(
+            title: event.title,
+            detail: "\(event.league.rawValue) · \(channel.name)",
+            league: event.league,
+            channelID: channel.id,
+            eventID: event.id
+        )
         if SportsWatchPlan(channel: channel, event: event) != nil {
             playback = .sports(eventID: event.id, channelID: channel.id)
         } else {
@@ -619,6 +718,13 @@ final class HayReelSession {
         }
         recordRecent(channel)
         sportsDetail = nil
+        pinSportsWatch(
+            title: game.title,
+            detail: "\(game.league.rawValue) · \(channel.name)",
+            league: game.league,
+            channelID: channel.id,
+            eventID: game.id
+        )
         playback = .live(channelID: channel.id)
     }
 
@@ -1189,6 +1295,16 @@ final class HayReelSession {
 
     func setSelectedLeague(_ league: SportsLeague?) {
         selectedLeague = league
+        Task { await loadStandings() }
+    }
+
+    func setSelectedSoccerKey(_ key: String) {
+        guard SportsSoccerRegistry.verified.contains(where: { $0.key == key }) else { return }
+        selectedSoccerKey = key
+        defaults.set(key, forKey: Self.soccerKey)
+        if selectedLeague == .soccer {
+            Task { await loadStandings() }
+        }
     }
 
     func toggleFavoriteLeague(_ league: SportsLeague) {
@@ -1230,7 +1346,8 @@ final class HayReelSession {
         for league in leagues {
             if Task.isCancelled || generation != feedGeneration { break }
             do {
-                let result = try await feed.games(for: league, date: now)
+                let competitionKey = league == .soccer ? selectedSoccerKey : nil
+                let result = try await feed.games(for: league, date: now, competitionKey: competitionKey)
                 games += result.games.map {
                     $0.withChannels(SportsFeedMatcher.channels(for: $0, listings: listings))
                 }
@@ -1246,6 +1363,56 @@ final class HayReelSession {
         feedLoading = false
         refreshDerivedNotifications(now: now)
         publishTopShelf()
+        await loadStandings()
+    }
+
+    func loadStandings() async {
+        guard let league = selectedLeague else {
+            clearStandings()
+            return
+        }
+        guard SportsFeedMapping.supportsStandings(league) else {
+            clearStandings()
+            standingsError = "Standings are not available for \(league.rawValue)."
+            return
+        }
+        let scope = "\(league.rawValue)|\(league == .soccer ? selectedSoccerKey : "default")"
+        if standingsScope != scope {
+            standings = nil
+            standingsStale = false
+            standingsScope = scope
+        }
+        standingsGeneration += 1
+        let generation = standingsGeneration
+        standingsLoading = true
+        standingsError = nil
+        do {
+            let result = try await feed.standings(
+                for: league,
+                competitionKey: league == .soccer ? selectedSoccerKey : nil
+            )
+            guard generation == standingsGeneration else { return }
+            standings = result.0
+            standingsStale = result.1
+        } catch {
+            guard generation == standingsGeneration else { return }
+            if standings == nil {
+                standingsError = "Standings are unavailable from ESPN right now."
+            } else {
+                standingsStale = true
+                standingsError = "Showing saved standings; refresh failed."
+            }
+        }
+        standingsLoading = false
+    }
+
+    func clearStandings() {
+        standingsGeneration += 1
+        standings = nil
+        standingsStale = false
+        standingsError = nil
+        standingsLoading = false
+        standingsScope = nil
     }
 
     @discardableResult

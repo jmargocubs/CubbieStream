@@ -162,6 +162,22 @@ struct IPTVGuideModelTests {
         check(relaunched.restoreRequest == nil && relaunched.visibleRows.count == IPTVGuidePager.pageSize,
               "a restore is applied once")
 
+        let jumpAt = Date(timeIntervalSince1970: 1_800_000_000)
+        relaunched.requestJumpToNow(at: jumpAt)
+        check(relaunched.restoreRequest?.leadingTime == jumpAt.addingTimeInterval(-30 * 60),
+              "jump-to-now places thirty minutes of history at the leading edge")
+        check(relaunched.restoreRequest?.rowIndex == nil, "jump-to-now without a channel stays on the time axis only")
+        relaunched.consumeRestore(relaunched.restoreRequest!)
+        check(relaunched.restoreRequest == nil, "jump-to-now request is consumable")
+
+        let deepChannel = relaunched.rows[120]
+        relaunched.requestJumpToNow(at: jumpAt, channelID: deepChannel.id)
+        check(relaunched.restoreRequest?.rowIndex == 120,
+              "jump-to-now with a playing channel scrolls that row into the pager window")
+        check(relaunched.visibleRows.count > 120 + IPTVGuidePager.prefetch,
+              "pager widens to cover the playing channel")
+        relaunched.consumeRestore(relaunched.restoreRequest!)
+
         // Switching to a provider with no saved context starts unfiltered.
         service.selectProvider(id: small)
         await relaunched.rebuildCatalog(service: service)

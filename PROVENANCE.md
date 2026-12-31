@@ -52,6 +52,10 @@ Watch Together: nearby Multipeer sessions (join code, host/guest roster, play/pa
 
 Requests hub: Overseerr/Jellyseerr-compatible connect + search + queue, local drafts, Settings entry, detail Request action.
 
+### Round 13 — 2026-12-30
+
+Listen hub: audiobooks + podcasts preview catalog, continue listening, favorites, chapter/episode detail, resume progress persistence, Settings entry. Provider audio libraries plug in via `applyCatalog` later.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files.
@@ -60,4 +64,4 @@ Requests hub: Overseerr/Jellyseerr-compatible connect + search + queue, local dr
 
 ## Next
 
-Audiobooks/podcasts; then AI subtitles/Understory-style, notifications, rooms-style home. Temporary `Silo*` typealiases can be retired as call sites migrate.
+AI subtitles/Understory-style; notifications; rooms-style home; provider-backed Listen catalogs. Temporary `Silo*` typealiases can be retired as call sites migrate.

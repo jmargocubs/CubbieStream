@@ -124,6 +124,7 @@ struct CubbieStreamRootView: View {
         .environment(model.downloads)
         .environment(model.watchTogether)
         .environment(model.requests)
+        .environment(model.listen)
         .task(id: model.serviceGeneration) {
             model.downloads.resolveSource = { [weak model] item in
                 guard let model else { throw MediaServerError.unauthorized }
@@ -629,6 +630,14 @@ struct SettingsView: View {
                     HayReelRequestsHubView(store: model.requests)
                 } label: {
                     Label(model.requests.settingsLabel, systemImage: "plus.circle")
+                }
+                .buttonStyle(.bordered)
+                NavigationLink {
+                    HayReelListenHubView(store: model.listen) { source, title in
+                        playback.start(source: source, itemID: source.url.absoluteString, title: title)
+                    }
+                } label: {
+                    Label(model.listen.settingsLabel, systemImage: "headphones")
                 }
                 .buttonStyle(.bordered)
                 NavigationLink { UniversalHomeCustomization() } label: {

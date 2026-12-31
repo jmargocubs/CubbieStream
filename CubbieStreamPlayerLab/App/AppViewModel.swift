@@ -29,6 +29,7 @@ final class AppViewModel {
     let downloads = HayReelDownloadStore()
     let watchTogether = HayReelWatchTogetherStore()
     let requests = HayReelRequestStore()
+    let listen = HayReelListenStore()
     let nativeSilo = SiloNativeConnection()
 
     /// Opens Sports focused on a Home shelf game (exact id from the shared Sports Hub feed).

@@ -1,0 +1,56 @@
+name: HayReel IPA package
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        required: true
+        type: choice
+        options: [ios, tvos]
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure private AetherEngine fetch
+        env:
+          KEY: ${{ secrets.AETHER_DEPLOY_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then
+            mkdir -p ~/.ssh
+            printf '%s\n' "$KEY" > ~/.ssh/aether_key
+            chmod 600 ~/.ssh/aether_key
+            git config --global url."git@github.com:jmargocubs/AetherEngine.git".insteadOf "https://github.com/jmargocubs/AetherEngine"
+            printf 'Host github.com\n  IdentityFile ~/.ssh/aether_key\n  IdentitiesOnly yes\n' >> ~/.ssh/config
+          fi
+      - name: Build and package unsigned IPA
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          if [ "$PLATFORM" = "ios" ]; then
+            SCHEME=CubbieStreamPlayerLab; DEST='generic/platform=iOS'; CFG=Release-iphoneos
+          else
+            SCHEME=HayReelTV; DEST='generic/platform=tvOS'; CFG=Release-appletvos
+          fi
+          xcodebuild -project CubbieStreamPlayerLab.xcodeproj -scheme "$SCHEME" \
+            -configuration Release -destination "$DEST" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tail -30
+          APP=$(find "$RUNNER_TEMP/dd/Build/Products/$CFG" -maxdepth 1 -name '*.app' | head -1)
+          echo "APP=$APP"
+          test -n "$APP"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist"
+          mkdir -p "$RUNNER_TEMP/pkg/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/pkg/Payload/"
+          NAME="HayReel-${PLATFORM}-unsigned.ipa"
+          (cd "$RUNNER_TEMP/pkg" && zip -qry "$RUNNER_TEMP/$NAME" Payload)
+          ls -lh "$RUNNER_TEMP/$NAME"
+          shasum -a 256 "$RUNNER_TEMP/$NAME"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hayreel-${{ inputs.platform }}-ipa
+          path: ${{ runner.temp }}/HayReel-${{ inputs.platform }}-unsigned.ipa
+          retention-days: 7

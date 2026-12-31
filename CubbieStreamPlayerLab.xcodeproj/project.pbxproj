@@ -246,7 +246,7 @@
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Kyro X";
+				INFOPLIST_KEY_CFBundleDisplayName = HayReel;
 				INFOPLIST_KEY_NSBonjourServices = "_hayreel-wt._tcp";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "HayReel uses the local network so nearby devices can Watch Together.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -260,7 +260,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.cubbiestream.kyrox;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cubbiestream.hayreel;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -280,7 +280,7 @@
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Kyro X";
+				INFOPLIST_KEY_CFBundleDisplayName = HayReel;
 				INFOPLIST_KEY_NSBonjourServices = "_hayreel-wt._tcp";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "HayReel uses the local network so nearby devices can Watch Together.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -294,7 +294,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.cubbiestream.kyrox;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cubbiestream.hayreel;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -310,7 +310,7 @@
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.cubbiestream.kyrox.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cubbiestream.hayreel.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_VERSION = 5.0;
@@ -326,7 +326,7 @@
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.cubbiestream.kyrox.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cubbiestream.hayreel.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";

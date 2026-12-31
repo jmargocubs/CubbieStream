@@ -118,7 +118,8 @@ enum HayReelAudioDetailRoute: Equatable, Identifiable {
 }
 
 /// tvOS shell session. Owns presentation state and currently drives Live TV (classic
-/// Home/Guide/Favorites/Channels/Search modes + in-player Details/Game/Guide) / Sports
+/// Home/Guide/Favorites/Channels/Search modes + Now-row polish + failed-tune recovery +
+/// sticky NOW PLAYING while browsing + in-player Details/Game/Guide) / Sports
 /// (Live Now diagnostics board + ranked evidence + failover + manual pick + score refresh) /
 /// Library / Listen / Requests / Downloads / Watch Together / Notifications from the shared
 /// Domain and Sports catalog types.
@@ -127,7 +128,10 @@ enum HayReelAudioDetailRoute: Equatable, Identifiable {
 @Observable
 final class HayReelSession {
     var selectedTab: HayReelTab = .home
+    /// Active playback route (live may stay set while minimized to browse).
     var playback: HayReelPlaybackRoute?
+    /// Fullscreen watch cover vs mini browse-while-live (sticky NOW PLAYING).
+    private(set) var livePresentation: PlaybackPresentation = .inactive
     /// Survives channel zap / retune while the full-screen player cover stays up.
     var liveWatchChromeTab: HayReelLiveWatchChromeTab = .player
     var sportsDetail: HayReelSportsDetailRoute?
@@ -185,6 +189,10 @@ final class HayReelSession {
     private(set) var liveFailoverEnabled = false
     /// Shown while auto-advancing to the next ranked stream after a failed start.
     private(set) var liveFailoverNote: String?
+    /// Last live tune notice for Guide / Channels Retry · Try next · Dismiss banner.
+    private(set) var liveTuneNotice: HayReelLiveTVPresentation.TuneNotice?
+    /// Channel that owns `liveTuneNotice` (Retry retunes this id).
+    private(set) var liveTuneFailedChannelID: String?
 
     private(set) var movies: [MediaItem] = []
     private(set) var series: [MediaItem] = []
@@ -311,6 +319,31 @@ final class HayReelSession {
             league: league,
             excludingID: activeSportsWatchGame?.id ?? nowWatchingSports?.eventID
         )
+    }
+
+    /// Route driving the fullscreen watch cover (nil while minimized or idle).
+    var presentedWatchRoute: HayReelPlaybackRoute? {
+        livePresentation == .fullscreen ? playback : nil
+    }
+
+    /// Sticky NOW PLAYING strip while browsing Live TV with a minimized live session.
+    var showsLiveNowPlayingStrip: Bool {
+        HayReelLiveTVPresentation.showsNowPlayingStrip(
+            presentation: livePresentation,
+            hasLiveChannel: playback?.supportsChannelZap == true,
+            watchCoverPresented: livePresentation == .fullscreen
+        )
+    }
+
+    /// Live channel currently owned by a mini / fullscreen live session.
+    var activeLiveChannel: IPTVChannel? {
+        guard let playback else { return nil }
+        switch playback {
+        case .live(let channelID), .sports(_, let channelID):
+            return channel(id: channelID)
+        case .library, .audio:
+            return nil
+        }
     }
 
     /// Whether the in-player chrome should expose the Sports Game tab.
@@ -877,13 +910,14 @@ final class HayReelSession {
 
     func tune(to channel: IPTVChannel, autoFailover: Bool = true) {
         recordRecent(channel)
+        clearLiveTuneNotice()
         let context = liveFailoverContext(for: channel)
         beginLiveFailover(
             selected: channel,
             queue: context,
             enabled: autoFailover && context.count > 1
         )
-        playback = .live(channelID: channel.id)
+        presentWatch(.live(channelID: channel.id))
     }
 
     func zap(offset: Int) {
@@ -969,10 +1003,11 @@ final class HayReelSession {
         )
         let ordered = rankedSportsChannels(selected: channel, from: event.channels)
         beginLiveFailover(selected: channel, queue: ordered, enabled: autoFailover && ordered.count > 1)
+        clearLiveTuneNotice()
         if SportsWatchPlan(channel: channel, event: event) != nil {
-            playback = .sports(eventID: event.id, channelID: channel.id)
+            presentWatch(.sports(eventID: event.id, channelID: channel.id))
         } else {
-            playback = .live(channelID: channel.id)
+            presentWatch(.live(channelID: channel.id))
         }
     }
 
@@ -1008,7 +1043,8 @@ final class HayReelSession {
             from: game.streamCandidates.isEmpty ? game.channels : game.streamCandidates.map(\.channel)
         )
         beginLiveFailover(selected: channel, queue: ordered, enabled: autoFailover && ordered.count > 1)
-        playback = .live(channelID: channel.id)
+        clearLiveTuneNotice()
+        presentWatch(.live(channelID: channel.id))
     }
 
     func openSportsManualPicker(game: SportsFeedGame) {
@@ -1111,6 +1147,7 @@ final class HayReelSession {
     func advanceLiveFailover(after message: String) -> Bool {
         guard liveFailoverEnabled, !liveFailoverQueue.isEmpty else {
             liveFailoverNote = nil
+            recordLiveTuneFailure(message)
             return false
         }
         let currentID: String?
@@ -1132,19 +1169,22 @@ final class HayReelSession {
               })
         else {
             liveFailoverNote = nil
+            recordLiveTuneFailure(message)
             return false
         }
         let remaining = Array(liveFailoverQueue.suffix(from: index + 1)).filter { $0.streamURL != nil }
         guard let next = remaining.first else {
             liveFailoverEnabled = false
             liveFailoverNote = nil
+            recordLiveTuneFailure(message)
             return false
         }
         liveFailoverNote = "Trying next stream…"
+        liveTuneNotice = .failoverInProgress("Trying next stream…")
         liveFailoverQueue = Array(liveFailoverQueue.suffix(from: index))
         recordRecent(next)
         if case .sports(let eventID, _) = playback {
-            playback = .sports(eventID: eventID, channelID: next.id)
+            presentWatch(.sports(eventID: eventID, channelID: next.id), preserveFailover: true)
             if var pinned = pinnedSportsWatch {
                 pinned.channelID = next.id
                 pinned.detail = pinned.detail
@@ -1154,7 +1194,7 @@ final class HayReelSession {
                 pinnedSportsWatch = pinned
             }
         } else {
-            playback = .live(channelID: next.id)
+            presentWatch(.live(channelID: next.id), preserveFailover: true)
         }
         _ = message
         return true
@@ -1162,6 +1202,57 @@ final class HayReelSession {
 
     func clearLiveFailoverNote() {
         liveFailoverNote = nil
+    }
+
+    func clearLiveTuneNotice() {
+        liveTuneNotice = nil
+        liveTuneFailedChannelID = nil
+    }
+
+    /// Retry the channel that last failed to tune.
+    func retryFailedLiveTune() {
+        guard let id = liveTuneFailedChannelID, let channel = channel(id: id) else {
+            clearLiveTuneNotice()
+            return
+        }
+        tune(to: channel, autoFailover: true)
+    }
+
+    /// Skip to the next playable channel after a failed tune (guide / failover order).
+    @discardableResult
+    func tryNextLiveChannelAfterFailure() -> Bool {
+        let current = liveTuneFailedChannelID.flatMap { channel(id: $0) } ?? activeLiveChannel
+        guard let current else {
+            clearLiveTuneNotice()
+            return false
+        }
+        let list = liveFailoverQueue.isEmpty ? liveFailoverContext(for: current) : liveFailoverQueue
+        guard let next = HayReelLiveTVPresentation.nextPlayableChannel(after: current, in: list) else {
+            return false
+        }
+        tune(to: next, autoFailover: true)
+        return true
+    }
+
+    /// Explicit in-player "Try another stream" (Sports-style) for the active live route.
+    @discardableResult
+    func tryAnotherLiveStream(reason: String = "Trying next stream…") -> Bool {
+        if advanceLiveFailover(after: reason) {
+            return true
+        }
+        return tryNextLiveChannelAfterFailure()
+    }
+
+    func recordLiveTuneFailure(_ message: String) {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = trimmed.isEmpty ? "Playback failed" : trimmed
+        liveTuneNotice = .failed(text)
+        switch playback {
+        case .live(let id), .sports(_, let id):
+            liveTuneFailedChannelID = id
+        case .library, .audio, nil:
+            break
+        }
     }
 
     private func beginLiveFailover(selected: IPTVChannel, queue: [IPTVChannel], enabled: Bool) {
@@ -1226,7 +1317,7 @@ final class HayReelSession {
             return
         }
         libraryDetail = nil
-        playback = .library(itemID: item.id)
+        presentWatch(.library(itemID: item.id))
     }
 
     func audiobook(id: String) -> HayReelAudiobook? {
@@ -1312,7 +1403,7 @@ final class HayReelSession {
         }
         audioDetail = nil
         selectedTab = .listen
-        playback = .audio(id: chapterID)
+        presentWatch(.audio(id: chapterID))
         publishTopShelf()
     }
 
@@ -1320,7 +1411,7 @@ final class HayReelSession {
         guard podcastEpisode(id: episode.id) != nil else { return }
         audioDetail = nil
         selectedTab = .listen
-        playback = .audio(id: episode.id)
+        presentWatch(.audio(id: episode.id))
         publishTopShelf()
     }
 
@@ -1540,7 +1631,7 @@ final class HayReelSession {
         persistWatchParties()
         watchPartyDetail = nil
         libraryDetail = nil
-        playback = .library(itemID: media.id)
+        presentWatch(.library(itemID: media.id))
         publishTopShelf()
     }
 
@@ -1563,7 +1654,7 @@ final class HayReelSession {
             persistWatchParties()
         }
         watchPartyDetail = nil
-        playback = .library(itemID: party.itemID)
+        presentWatch(.library(itemID: party.itemID))
         publishTopShelf()
     }
 
@@ -1738,6 +1829,39 @@ final class HayReelSession {
         HayReelPreviewCatalog.streamURL(forItemID: id)
     }
 
+    /// Opens (or re-opens) the fullscreen watch cover for a route.
+    func presentWatch(_ route: HayReelPlaybackRoute, preserveFailover: Bool = false) {
+        playback = route
+        livePresentation = .fullscreen
+        liveWatchChromeTab = .player
+        if !preserveFailover, route.supportsChannelZap == false {
+            liveFailoverQueue = []
+            liveFailoverEnabled = false
+            liveFailoverNote = nil
+        }
+    }
+
+    /// Leave fullscreen Live TV / Sports and keep the engine running for the sticky strip.
+    func minimizeLivePlayback() {
+        guard playback?.supportsChannelZap == true else {
+            dismissPlayback()
+            return
+        }
+        liveWatchChromeTab = .player
+        livePresentation = .mini
+        if selectedTab != .liveTV && selectedTab != .sports {
+            selectedTab = .liveTV
+        }
+    }
+
+    /// Return from the sticky NOW PLAYING strip into the fullscreen watch cover.
+    func reopenLivePlayback() {
+        guard playback?.supportsChannelZap == true else { return }
+        livePresentation = .fullscreen
+        clearLiveTuneNotice()
+    }
+
+    /// Full stop: tear down the engine and clear live / VOD session state.
     func dismissPlayback() {
         if case .audio(let id) = playback {
             markAudioPlaybackProgress(forPlayableID: id)
@@ -1758,7 +1882,30 @@ final class HayReelSession {
         liveFailoverQueue = []
         liveFailoverEnabled = false
         liveFailoverNote = nil
+        livePresentation = .inactive
         playback = nil
+    }
+
+    /// Menu / cover dismiss: keep a minimized live session when possible; otherwise full stop.
+    func handleWatchCoverDismissed() {
+        // Browse / Menu may already have moved presentation to `.mini` before SwiftUI
+        // clears the cover binding — do not tear that session down a second time.
+        if livePresentation == .mini {
+            return
+        }
+        guard let playback else {
+            livePresentation = .inactive
+            return
+        }
+        if playback.supportsChannelZap,
+           player.hasPlayed || player.isPlaying || player.isBusy {
+            minimizeLivePlayback()
+        } else {
+            if playback.supportsChannelZap, case .failed(let message) = player.phase {
+                recordLiveTuneFailure(message)
+            }
+            dismissPlayback()
+        }
     }
 
     func setLiveWatchChromeTab(_ tab: HayReelLiveWatchChromeTab) {
@@ -2025,7 +2172,7 @@ final class HayReelSession {
             selectedTab = .listen
             if let value {
                 if audiobooks.contains(where: { $0.chapters.contains(where: { $0.id == value }) }) {
-                    playback = .audio(id: value)
+                    presentWatch(.audio(id: value))
                 } else if let episode = podcastEpisode(id: value) {
                     playPodcastEpisode(episode)
                 }
@@ -2239,7 +2386,7 @@ final class HayReelSession {
         switch destination {
         case .tab(let tab):
             selectedTab = hayReelTab(from: tab)
-            playback = nil
+            dismissPlayback()
             sportsDetail = nil
             libraryDetail = nil
             watchPartyDetail = nil
@@ -2266,7 +2413,7 @@ final class HayReelSession {
         case .playAudio(let audioID):
             selectedTab = .listen
             if audiobooks.contains(where: { $0.chapters.contains(where: { $0.id == audioID }) }) {
-                playback = .audio(id: audioID)
+                presentWatch(.audio(id: audioID))
             } else if let episode = podcastEpisode(id: audioID) {
                 playPodcastEpisode(episode)
             }

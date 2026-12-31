@@ -4,10 +4,14 @@ import SwiftUI
 /// Fresh focus chrome over shared `LiveTVMode` + IPTV/EPG domain types.
 struct HayReelLiveTVRootView: View {
     @Environment(HayReelSession.self) private var session
+    @State private var now = Date.now
+
+    private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     var body: some View {
         VStack(spacing: 0) {
             modeStrip
+            HayReelLiveTuneFailureBanner()
             Group {
                 switch session.liveTVMode {
                 case .home:
@@ -23,9 +27,17 @@ struct HayReelLiveTVRootView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if session.showsLiveNowPlayingStrip {
+                HayReelLiveNowPlayingStrip(now: now)
+                    .padding(.horizontal, 60)
+                    .padding(.bottom, 24)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
         .background(HayReelBackdrop())
         .navigationTitle("Live TV")
+        .onReceive(clock) { now = $0 }
+        .animation(.easeInOut(duration: 0.25), value: session.showsLiveNowPlayingStrip)
     }
 
     private var modeStrip: some View {

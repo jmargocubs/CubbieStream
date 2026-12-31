@@ -25,7 +25,7 @@ struct HayReelSettingsView: View {
 
                 infoCard(
                     title: "Live TV",
-                    detail: "Mode \(session.liveTVMode.rawValue) · \(session.channels.count) channels · \(session.favoriteChannelIDs.count) favorites · \(session.recentChannelIDs.count) recent · guide search \(session.guideQuery.isEmpty ? "off" : "on") · live search \(session.liveSearchQuery.isEmpty ? "off" : "on")"
+                    detail: "Mode \(session.liveTVMode.rawValue) · \(session.channels.count) channels · \(session.favoriteChannelIDs.count) favorites · \(session.recentChannelIDs.count) recent · presentation \(String(describing: session.livePresentation)) · tune notice \(session.liveTuneNotice == nil ? "none" : "active") · guide search \(session.guideQuery.isEmpty ? "off" : "on") · live search \(session.liveSearchQuery.isEmpty ? "off" : "on")"
                 )
 
                 infoCard(

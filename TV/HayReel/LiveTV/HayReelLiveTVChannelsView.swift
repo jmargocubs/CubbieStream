@@ -200,12 +200,18 @@ struct HayReelLiveTVChannelsView: View {
                 }
                 .frame(minWidth: 280, maxWidth: 360, alignment: .leading)
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     if let current {
-                        Text("NOW · \(current.title)")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(HayReelTheme.textPrimary)
-                            .lineLimit(1)
+                        let remaining = IPTVGuideProgramText.remaining(current, at: now)
+                        Text(
+                            "NOW · \(HayReelLiveTVPresentation.nowCaption(title: current.title, remaining: remaining))"
+                        )
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(HayReelTheme.textPrimary)
+                        .lineLimit(1)
+                        ProgressView(value: IPTVGuideProgramText.progress(current, at: now))
+                            .tint(HayReelTheme.live)
+                            .frame(maxWidth: 420)
                     } else {
                         Text("No current listing")
                             .font(.body)

@@ -143,10 +143,18 @@ struct HayReelLiveTVHomeView: View {
                 .foregroundStyle(HayReelTheme.textPrimary)
                 .lineLimit(2)
             if let current = card.current {
-                Text(current.title)
-                    .font(.subheadline)
-                    .foregroundStyle(HayReelTheme.textSecondary)
-                    .lineLimit(2)
+                let remaining = IPTVGuideProgramText.remaining(current, at: now)
+                Text(
+                    HayReelLiveTVPresentation.nowCaption(
+                        title: current.title,
+                        remaining: remaining
+                    )
+                )
+                .font(.subheadline)
+                .foregroundStyle(HayReelTheme.textSecondary)
+                .lineLimit(2)
+                ProgressView(value: IPTVGuideProgramText.progress(current, at: now))
+                    .tint(HayReelTheme.live)
             } else if let next = card.next {
                 Text("Up next · \(next.title)")
                     .font(.subheadline)

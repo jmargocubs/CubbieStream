@@ -3,6 +3,17 @@ import SwiftUI
 struct HayReelRootView: View {
     @Environment(HayReelSession.self) private var session
 
+    private var presentedWatchBinding: Binding<HayReelPlaybackRoute?> {
+        Binding(
+            get: { session.presentedWatchRoute },
+            set: { route in
+                if route == nil {
+                    session.handleWatchCoverDismissed()
+                }
+            }
+        )
+    }
+
     var body: some View {
         @Bindable var session = session
         TabView(selection: $session.selectedTab) {
@@ -13,7 +24,7 @@ struct HayReelRootView: View {
             }
         }
         .tint(HayReelTheme.accent)
-        .fullScreenCover(item: $session.playback) { route in
+        .fullScreenCover(item: presentedWatchBinding) { route in
             HayReelPlaybackView(route: route)
         }
         .fullScreenCover(item: $session.sportsDetail) { route in

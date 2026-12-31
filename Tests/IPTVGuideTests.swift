@@ -98,7 +98,8 @@ struct IPTVGuideTests {
         check(abs(IPTVGuideProgramText.progress(b, at: b.startDate.addingTimeInterval(900)) - 0.5) < 0.0001, "half way")
         check(IPTVGuideProgramText.progress(b, at: b.endDate.addingTimeInterval(900)) == 1, "progress clamps")
         check(IPTVGuideProgramText.status(.past, program: b, now: now) == "Ended", "past status")
-        check(IPTVGuideProgramText.status(.current, program: b, now: now) == "On now", "current status")
+        check(IPTVGuideProgramText.status(.current, program: b, now: now) == "On now · 0 min left",
+              "current status includes remaining")
         let soon = program("soon", now.addingTimeInterval(600), minutes: 30)
         check(IPTVGuideProgramText.status(.upcoming, program: soon, now: now) == "Starts in 10 min", "upcoming minutes")
     }

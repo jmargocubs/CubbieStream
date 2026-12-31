@@ -112,10 +112,18 @@ struct HayReelLiveTVGuideView: View {
                                         .foregroundStyle(HayReelTheme.textPrimary)
                                         .lineLimit(1)
                                     if let program = session.currentProgram(for: channel, at: now) {
-                                        Text(program.title)
-                                            .font(.caption)
-                                            .foregroundStyle(HayReelTheme.textSecondary)
-                                            .lineLimit(1)
+                                        let remaining = IPTVGuideProgramText.remaining(program, at: now)
+                                        Text(
+                                            HayReelLiveTVPresentation.nowCaption(
+                                                title: program.title,
+                                                remaining: remaining
+                                            )
+                                        )
+                                        .font(.caption)
+                                        .foregroundStyle(HayReelTheme.textSecondary)
+                                        .lineLimit(1)
+                                        ProgressView(value: IPTVGuideProgramText.progress(program, at: now))
+                                            .tint(HayReelTheme.live)
                                     }
                                 }
                                 .padding(.horizontal, 18)
@@ -270,25 +278,42 @@ struct HayReelLiveTVGuideView: View {
 
     private func channelLabel(_ channel: IPTVChannel) -> some View {
         let focused = focusedChannelID == channel.id
+        let current = session.currentProgram(for: channel, at: now)
+        let remaining = current.map { IPTVGuideProgramText.remaining($0, at: now) }
+        let caption = current.map {
+            HayReelLiveTVPresentation.nowCaption(title: $0.title, remaining: remaining)
+        }
+        let progress = current.map { IPTVGuideProgramText.progress($0, at: now) } ?? 0
         return Button {
             session.tune(to: channel)
         } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(channel.number ?? "—")
-                        .font(.caption.monospacedDigit().weight(.bold))
-                        .foregroundStyle(HayReelTheme.accent)
+                    HStack(spacing: 8) {
+                        Text(channel.number ?? "—")
+                            .font(.caption.monospacedDigit().weight(.bold))
+                            .foregroundStyle(HayReelTheme.accent)
+                        if session.isFavorite(channel) {
+                            Image(systemName: "star.fill")
+                                .foregroundStyle(HayReelTheme.highlight)
+                                .font(.caption2)
+                        }
+                    }
                     Text(channel.name)
                         .font(.headline)
                         .foregroundStyle(HayReelTheme.textPrimary)
                         .lineLimit(1)
+                    if let caption {
+                        Text(caption)
+                            .font(.caption2)
+                            .foregroundStyle(HayReelTheme.live)
+                            .lineLimit(1)
+                        ProgressView(value: progress)
+                            .tint(HayReelTheme.live)
+                            .frame(maxWidth: 140)
+                    }
                 }
                 Spacer(minLength: 0)
-                if session.isFavorite(channel) {
-                    Image(systemName: "star.fill")
-                        .foregroundStyle(HayReelTheme.highlight)
-                        .font(.caption)
-                }
             }
             .padding(.horizontal, 16)
             .frame(width: HayReelTheme.guideChannelWidth, height: HayReelTheme.guideRowHeight, alignment: .leading)

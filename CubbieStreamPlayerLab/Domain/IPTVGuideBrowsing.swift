@@ -191,7 +191,8 @@ enum IPTVGuideProgramText {
     static func status(_ state: IPTVGuideProgramState, program: EPGProgram, now: Date) -> String {
         switch state {
         case .past: return "Ended"
-        case .current: return "On now"
+        case .current:
+            return "On now · \(remaining(program, at: now))"
         case .upcoming:
             let minutes = Int((program.startDate.timeIntervalSince(now) / 60).rounded(.up))
             if minutes < 60 { return "Starts in \(max(1, minutes)) min" }
@@ -204,5 +205,10 @@ enum IPTVGuideProgramText {
         let length = program.endDate.timeIntervalSince(program.startDate)
         guard length > 0 else { return 0 }
         return min(1, max(0, now.timeIntervalSince(program.startDate) / length))
+    }
+
+    /// Time remaining on a current programme ("12 min left").
+    static func remaining(_ program: EPGProgram, at now: Date) -> String {
+        HayReelLiveTVPresentation.remainingText(for: program, at: now)
     }
 }

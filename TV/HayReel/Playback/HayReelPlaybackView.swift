@@ -131,7 +131,7 @@ struct HayReelPlaybackView: View {
                 session.setLiveWatchChromeTab(.player)
                 revealChrome()
             } else if chromeVisible {
-                session.dismissPlayback()
+                leaveWatchCover()
             } else {
                 revealChrome()
             }
@@ -285,7 +285,7 @@ struct HayReelPlaybackView: View {
             },
             onOpenFullGuide: {
                 let channelID = liveChannelID
-                session.dismissPlayback()
+                session.minimizeLivePlayback()
                 session.openLiveTVGuide(channelID: channelID, jumpToNow: true)
             }
         )
@@ -416,6 +416,20 @@ struct HayReelPlaybackView: View {
                     .padding(.vertical, 14)
                     .background(HayReelTheme.surface.opacity(0.92), in: Capsule())
                     .padding(.bottom, 20)
+            } else if let notice = session.liveTuneNotice, notice.isFailure, route.supportsChannelZap {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(HayReelLiveTVPresentation.failedTuneBannerTitle(channelName: title))
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(HayReelTheme.live)
+                    Text(notice.text)
+                        .font(.callout)
+                        .foregroundStyle(HayReelTheme.textSecondary)
+                        .lineLimit(2)
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 14)
+                .background(HayReelTheme.surface.opacity(0.94), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.bottom, 20)
             } else if session.player.isBusy || hasFailure {
                 Text(session.player.statusText)
                     .font(.headline)
@@ -451,6 +465,18 @@ struct HayReelPlaybackView: View {
             }
             .buttonStyle(.borderedProminent)
 
+            if route.supportsChannelZap, hasFailure || session.liveTuneNotice?.isFailure == true {
+                Button {
+                    if !session.tryAnotherLiveStream() {
+                        session.recordLiveTuneFailure(session.player.statusText)
+                    }
+                    revealChrome()
+                } label: {
+                    Label("Try another stream", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .buttonStyle(.bordered)
+            }
+
             if route.supportsChannelZap {
                 Button {
                     session.setLiveWatchChromeTab(.details)
@@ -481,13 +507,20 @@ struct HayReelPlaybackView: View {
             }
 
             Button {
-                session.dismissPlayback()
+                leaveWatchCover()
             } label: {
-                Label("Close", systemImage: "xmark")
+                Label(route.supportsChannelZap ? "Browse" : "Close", systemImage: "xmark")
             }
             .buttonStyle(.bordered)
 
             if route.supportsChannelZap {
+                Button {
+                    session.dismissPlayback()
+                } label: {
+                    Label("Stop", systemImage: "stop.fill")
+                }
+                .buttonStyle(.bordered)
+
                 Button {
                     session.zap(offset: 1)
                     revealChrome()
@@ -498,6 +531,14 @@ struct HayReelPlaybackView: View {
             }
         }
         .focusSection()
+    }
+
+    private func leaveWatchCover() {
+        if route.supportsChannelZap {
+            session.minimizeLivePlayback()
+        } else {
+            session.dismissPlayback()
+        }
     }
 
     @ViewBuilder
@@ -571,10 +612,19 @@ struct HayReelPlaybackView: View {
                 return
             }
             guard let url = channel.streamURL else {
-                if session.advanceLiveFailover(after: "This channel has no playable stream.") {
+                let message = "This channel has no playable stream."
+                if session.advanceLiveFailover(after: message) {
                     return
                 }
-                session.player.fail("This channel has no playable stream.")
+                session.recordLiveTuneFailure(message)
+                session.player.fail(message)
+                return
+            }
+            // Reopening from the sticky NOW PLAYING strip must not restart a healthy stream.
+            if session.player.activeURL == url,
+               session.player.hasPlayed || session.player.isPlaying,
+               !hasFailure {
+                session.clearLiveFailoverNote()
                 return
             }
             // Preview catalog uses a finite public HLS sample; treat real IPTV as live.
@@ -584,6 +634,7 @@ struct HayReelPlaybackView: View {
                 if session.advanceLiveFailover(after: message) {
                     return
                 }
+                session.recordLiveTuneFailure(message)
             }
 
         case .library(let itemID):

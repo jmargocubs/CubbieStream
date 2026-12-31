@@ -22,10 +22,22 @@ struct HayReelChannelZapBar: View {
                     Text(channel?.name ?? "No channel")
                         .font(.headline)
                         .foregroundStyle(HayReelTheme.textPrimary)
-                    Text(program?.title ?? "Select a channel to tune")
+                    if let program {
+                        Text(
+                            HayReelLiveTVPresentation.nowCaption(
+                                title: program.title,
+                                remaining: HayReelLiveTVPresentation.remainingText(for: program, at: .now)
+                            )
+                        )
                         .font(.subheadline)
                         .foregroundStyle(HayReelTheme.textSecondary)
                         .lineLimit(1)
+                    } else {
+                        Text("Select a channel to tune")
+                            .font(.subheadline)
+                            .foregroundStyle(HayReelTheme.textSecondary)
+                            .lineLimit(1)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 8)

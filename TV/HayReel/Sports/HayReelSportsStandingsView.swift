@@ -54,7 +54,7 @@ struct HayReelSportsStandingsSection: View {
                 let groups = SportsHubPresentation.filteredStandingGroups(
                     standings,
                     favoriteTeamKeys: session.favoriteTeams,
-                    teamKey: SportsHubStore.teamKey,
+                    teamKey: Self.teamKey,
                     favoritesOnly: standingsFavoritesOnly
                 )
                 if groups.isEmpty, standingsFavoritesOnly {
@@ -92,7 +92,7 @@ struct HayReelSportsStandingsSection: View {
         return SportsHubPresentation.standingFavoriteTeamCount(
             in: standings,
             favoriteTeamKeys: session.favoriteTeams,
-            teamKey: SportsHubStore.teamKey
+            teamKey: Self.teamKey
         )
     }
 
@@ -113,7 +113,7 @@ struct HayReelSportsStandingsSection: View {
                 let shown = SportsHubPresentation.filteredStandingGroups(
                     standings,
                     favoriteTeamKeys: session.favoriteTeams,
-                    teamKey: SportsHubStore.teamKey,
+                    teamKey: Self.teamKey,
                     favoritesOnly: true
                 ).reduce(0) { $0 + $1.teams.count }
                 if shown == 0 {
@@ -201,7 +201,7 @@ struct HayReelSportsStandingsSection: View {
             group: fullGroup,
             league: league,
             favoriteTeamKeys: session.favoriteTeams,
-            teamKey: SportsHubStore.teamKey
+            teamKey: Self.teamKey
         )
         return VStack(alignment: .leading, spacing: 12) {
             Button {
@@ -324,7 +324,7 @@ struct HayReelSportsStandingsSection: View {
         let expanded = SportsHubPresentation.initiallyExpandedStandingGroupIDs(
             in: standings,
             favoriteTeamKeys: session.favoriteTeams,
-            teamKey: SportsHubStore.teamKey
+            teamKey: Self.teamKey
         )
         collapsedGroups = Set(standings.groups.map(\.id)).subtracting(expanded)
         seededStandingsID = seedID

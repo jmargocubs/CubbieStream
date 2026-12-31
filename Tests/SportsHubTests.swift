@@ -124,6 +124,31 @@ struct SportsHubTests {
         let matches = SportsFeedMatcher.channels(for: live, listings: crossProvider, now: now)
         precondition(Set(matches.map(\.providerID)) == [firstProvider, secondProvider])
 
+        // Live Now confidence: guide parse > channel-name parse > weak substring.
+        let guideExact = SportsListing(
+            channel: channel("guide-high", name: "NBA League Pass"),
+            programs: [program("NBA: Boston Celtics at Los Angeles Lakers")])
+        let channelExact = SportsListing(
+            channel: channel("channel-med", name: "NBA: Boston Celtics at Los Angeles Lakers"),
+            programs: [])
+        let weakName = SportsListing(
+            channel: channel("weak-low", name: "Boston Celtics Los Angeles Lakers Extra"),
+            programs: [])
+        let replay = SportsListing(
+            channel: channel("replay", name: "NBA: Boston Celtics at Los Angeles Lakers Replay"),
+            programs: [])
+        let ranked = SportsFeedMatcher.candidates(
+            for: live, listings: [weakName, channelExact, guideExact, replay], now: now)
+        precondition(ranked.map(\.channel.id) == ["guide-high", "channel-med", "weak-low"],
+                     "confidence order must be high then medium then low; replays excluded")
+        precondition(ranked[0].confidence == .high && ranked[1].confidence == .medium
+                        && ranked[2].confidence == .low)
+        precondition(SportsHubPresentation.liveNowMatchLine(
+            for: live.withStreamCandidates(ranked))?.contains("High match") == true)
+        let failoverOrder = [ranked[0].channel] + ranked.dropFirst().map(\.channel)
+        precondition(failoverOrder.map(\.id) == ["guide-high", "channel-med", "weak-low"],
+                     "Watch failover walks confidence order")
+
         precondition(SportsHubPresentation.countdown(until: now.addingTimeInterval(90), now: now) == "Starts in 1 min")
         precondition(SportsHubPresentation.countdown(until: now.addingTimeInterval(3_700), now: now) == "Starts in 1 hr 1 min")
         precondition(SportsHubPresentation.countdown(until: now.addingTimeInterval(-10), now: now) == nil)

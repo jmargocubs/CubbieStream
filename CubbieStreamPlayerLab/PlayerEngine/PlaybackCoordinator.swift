@@ -83,16 +83,43 @@ final class PlaybackCoordinator {
         PlaybackStartupTrace.event("coordinator_start_requested")
     }
 
-    func startLive(channel: IPTVChannel, channels: [IPTVChannel], inline: Bool = true) {
+    func startLive(
+        channel: IPTVChannel,
+        channels: [IPTVChannel],
+        inline: Bool = true,
+        autoFailover: Bool = false,
+        onStartupFailed: (@MainActor (String) -> Void)? = nil
+    ) {
         preparingItem = nil
         guard let url = channel.streamURL else {
             pictureInPictureMessage = "This channel has no playable stream."
+            onStartupFailed?("This channel has no playable stream.")
             return
         }
         currentLiveChannel = channel
         liveChannels = channels.filter { $0.streamURL != nil }
-        startSession(source: .live(url: url), itemID: channel.id, title: channel.name,
-                     item: nil, presentation: inline ? .inline : .fullscreen)
+        let ordered = liveChannels
+        let inlinePresentation = inline
+        startSession(
+            source: .live(url: url), itemID: channel.id, title: channel.name,
+            item: nil, presentation: inline ? .inline : .fullscreen,
+            onStartupFailed: { [weak self] err in
+                guard let self else { return }
+                if autoFailover,
+                   let current = self.currentLiveChannel,
+                   let index = ordered.firstIndex(where: { $0.id == current.id && $0.providerID == current.providerID }) {
+                    let remaining = Array(ordered.suffix(from: index + 1))
+                    if let next = remaining.first {
+                        self.startLive(
+                            channel: next, channels: ordered, inline: inlinePresentation,
+                            autoFailover: true, onStartupFailed: onStartupFailed)
+                        // Set after startLive so startSession's nil clear does not wipe it.
+                        self.pictureInPictureMessage = "Trying next stream…"
+                        return
+                    }
+                }
+                onStartupFailed?(err)
+            })
     }
 
     func beginSourcePreparation(for item: MediaItem) {

@@ -709,7 +709,7 @@ struct HomeView: View {
     private func playLive(_ channel: IPTVChannel) {
         iptv.markWatched(channel)
         let context = iptv.channels.filter { $0.providerID == channel.providerID }
-        playback.startLive(channel: channel, channels: context, inline: false)
+        playback.startLive(channel: channel, channels: context, inline: false, autoFailover: true)
     }
 
 

@@ -76,6 +76,10 @@ Retired temporary `Silo*` UI typealiases / font migration aliases; call sites us
 
 Sports watching chrome: Watch / Game / Stats / News tabs (Kyro X Feed/Game/Stats/News behavior), pregame/key-player leaders, tennis set lines on score cards. Live TV guide: Recently Watched quick-tune rail with Now title + progress alongside Favorites.
 
+### Round 19 — 2026-12-30
+
+Sports Live Now match confidence (high/medium/low evidence ranking, Watch captions, score-card match line) + automatic stream failover on startup failure. Live TV Home/guide tune uses the same failover within the current route. Feature parity moved: Sports Live Now matching/playback recovery; Live TV failed-tune recovery.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files. 0 temporary `Silo*` UI typealiases.
@@ -84,4 +88,4 @@ Sports watching chrome: Watch / Game / Stats / News tabs (Kyro X Feed/Game/Stats
 
 ## Next
 
-Sports Live Now match confidence / failover; provider-backed Listen catalogs; remote AI Understory provider.
+Sports Live Now diagnostics panel / pinned-score refresh during watch; provider-backed Listen catalogs; remote AI Understory provider.

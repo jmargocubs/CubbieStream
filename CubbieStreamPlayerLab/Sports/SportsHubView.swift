@@ -384,7 +384,7 @@ struct SportsHubView: View {
         boxScoreTeam = .all
         if !store.feedStale, let event = game.watchEvent(now: now),
            let channel = event.channels.first(where: { $0.streamURL != nil }) {
-            watch(channel, in: event)
+            watch(channel, in: event, failover: true)
         } else if playback.presentation == .inline {
             playback.minimize()
         }
@@ -433,7 +433,11 @@ struct SportsHubView: View {
                             .font(.system(size: 9, weight: .bold))
                         Text(game.channels.isEmpty ? "Find stream" : "Watch")
                             .font(.caption2.weight(.semibold))
-                        if !game.channels.isEmpty {
+                        if let best = game.bestStreamConfidence {
+                            Text("· \(best.label)")
+                                .font(.caption2)
+                                .foregroundStyle(HayReelColor.secondaryText)
+                        } else if !game.channels.isEmpty {
                             Text("· \(game.channels.count)")
                                 .font(.caption2)
                                 .foregroundStyle(HayReelColor.secondaryText)
@@ -547,10 +551,10 @@ struct SportsHubView: View {
                         .foregroundStyle(HayReelColor.secondaryText)
                         .lineLimit(1)
                 }
-                if game.isLive && !store.feedStale {
-                    Text(game.channels.isEmpty ? "No verified event stream in your guide" : "\(game.channels.count) matching stream(s)")
+                if game.isLive && !store.feedStale, let matchLine = SportsHubPresentation.liveNowMatchLine(for: game) {
+                    Text(matchLine)
                         .font(.caption)
-                        .foregroundStyle(HayReelColor.secondaryText)
+                        .foregroundStyle(game.bestStreamConfidence == .high ? Color.red.opacity(0.9) : HayReelColor.secondaryText)
                 } else if game.state == .scheduled, let broadcast = game.broadcast {
                     Text("Listed: \(broadcast)")
                         .font(.caption)
@@ -645,9 +649,16 @@ struct SportsHubView: View {
         }
         if let event = (manualEvent?.id == game.id ? manualEvent : game.watchEvent(now: now)), !store.feedStale {
             inlinePlayer(for: event)
-            ForEach(event.channels, id: \.sportsIdentity) { channel in
-                Button { watch(channel, in: event) } label: {
-                    Label("Watch on \(channel.name)", systemImage: "play.fill")
+            let candidates = rankedCandidates(for: game, event: event)
+            ForEach(candidates) { candidate in
+                Button { watch(candidate.channel, in: event, failover: true) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Watch on \(candidate.channel.name)", systemImage: "play.fill")
+                        Text(SportsHubPresentation.confidenceCaption(for: candidate))
+                            .font(.caption2)
+                            .foregroundStyle(HayReelColor.secondaryText)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.borderedProminent).tint(HayReelColor.onSurface)
             }
@@ -1205,8 +1216,10 @@ struct SportsHubView: View {
                     VStack(spacing: 10) {
                         Text(error).font(.caption).multilineTextAlignment(.center)
                         if let current = playback.currentLiveChannel,
-                           let next = event.channels.first(where: { $0.id != current.id && $0.streamURL != nil }) {
-                            Button("Try another stream") { watch(next, in: event) }
+                           let next = event.channels.first(where: {
+                               ($0.id != current.id || $0.providerID != current.providerID) && $0.streamURL != nil
+                           }) {
+                            Button("Try another stream") { watch(next, in: event, failover: true) }
                                 .buttonStyle(.borderedProminent).tint(HayReelColor.onSurface)
                         } else {
                             Button("Retry") { Task { await session.retry() } }
@@ -1214,6 +1227,13 @@ struct SportsHubView: View {
                         }
                     }
                     .foregroundStyle(.white).padding(16).background(.black.opacity(0.78))
+                } else if let note = playback.pictureInPictureMessage,
+                          note.localizedCaseInsensitiveContains("Trying next stream") {
+                    Text(note)
+                        .font(.caption2)
+                        .foregroundStyle(.white)
+                        .padding(8)
+                        .background(.black.opacity(0.65))
                 }
             } else {
                 VStack(spacing: 8) {
@@ -1258,17 +1278,40 @@ struct SportsHubView: View {
     private func select(_ event: SportsEvent) {
         selectedEventID = event.id
         if event.isLive(at: now), let channel = event.channels.first(where: { $0.streamURL != nil }) {
-            watch(channel, in: event)
+            watch(channel, in: event, failover: true)
         } else if playback.presentation == .inline {
             playback.minimize()
         }
     }
 
-    private func watch(_ channel: IPTVChannel, in event: SportsEvent) {
+    private func rankedCandidates(for game: SportsFeedGame, event: SportsEvent) -> [SportsStreamCandidate] {
+        if !game.streamCandidates.isEmpty {
+            return game.streamCandidates.filter { candidate in
+                event.channels.contains { $0.id == candidate.channel.id && $0.providerID == candidate.channel.providerID }
+            }
+        }
+        // Manual picks and guide-only events: treat listed streams as medium until re-scored.
+        return event.channels.filter { $0.streamURL != nil }.map {
+            SportsStreamCandidate(
+                channel: $0,
+                confidence: manualEvent?.id == game.id ? .low : .medium,
+                evidence: manualEvent?.id == game.id
+                    ? "Manual pick — contents not verified as this event"
+                    : "Listed event stream")
+        }
+    }
+
+    private func watch(_ channel: IPTVChannel, in event: SportsEvent, failover: Bool = false) {
         guard let plan = SportsWatchPlan(channel: channel, event: event, now: now) else { return }
         if selectedFeedID == nil { selectedEventID = event.id }
         service.markWatched(channel)
-        playback.startLive(channel: plan.channel, channels: plan.channels, inline: plan.inline)
+        // Prefer the selected channel first, then remaining plan channels for failover order.
+        let ordered = [plan.channel] + plan.channels.filter {
+            $0.id != plan.channel.id || $0.providerID != plan.channel.providerID
+        }
+        playback.startLive(
+            channel: plan.channel, channels: ordered, inline: plan.inline,
+            autoFailover: failover)
     }
 }
 

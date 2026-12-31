@@ -1085,7 +1085,8 @@ struct IPTVChannelDetailView: View {
         service.markWatched(value)
         let context = LiveTVPlaybackContext.channels(for: value, route: channelList,
                                                      providerChannels: service.visibleChannels)
-        playback.startLive(channel: value, channels: context, inline: true)
+        // On startup failure, advance within this route (guide/list/favorites order).
+        playback.startLive(channel: value, channels: context, inline: true, autoFailover: true)
         showControls()
     }
 

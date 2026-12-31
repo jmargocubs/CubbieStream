@@ -48,6 +48,10 @@ Downloads hub (queue/store, Settings hub, detail Download action, local playback
 
 Watch Together: nearby Multipeer sessions (join code, host/guest roster, play/pause/seek sync), Settings hub, detail Together action, fullscreen chrome.
 
+### Round 12 — 2026-12-30
+
+Requests hub: Overseerr/Jellyseerr-compatible connect + search + queue, local drafts, Settings entry, detail Request action.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files.
@@ -56,4 +60,4 @@ Watch Together: nearby Multipeer sessions (join code, host/guest roster, play/pa
 
 ## Next
 
-Requests hub; then audiobooks/podcasts, AI subtitles/Understory-style, notifications, rooms-style home. Temporary `Silo*` typealiases can be retired as call sites migrate.
+Audiobooks/podcasts; then AI subtitles/Understory-style, notifications, rooms-style home. Temporary `Silo*` typealiases can be retired as call sites migrate.

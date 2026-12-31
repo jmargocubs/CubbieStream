@@ -19,6 +19,7 @@ struct MediaDetailView: View {
     @Environment(PlaybackCoordinator.self) private var playback
     @Environment(HayReelDownloadStore.self) private var downloads
     @Environment(HayReelWatchTogetherStore.self) private var watchTogether
+    @Environment(HayReelRequestStore.self) private var requests
     @Environment(ProfileSession.self) private var profiles
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var seasons: [MediaItem] = []
@@ -316,6 +317,13 @@ struct MediaDetailView: View {
                         startWatchTogether(for: playable)
                     }
                 }
+                if HayReelRequestPresentation.canRequest(kind: item.kind), item.tmdbID != nil {
+                    HayReelLabeledAction(icon: requestActionIcon,
+                                         label: requestActionLabel,
+                                         accessibilityLabelOverride: requestActionAccessibility) {
+                        Task { await submitRequest() }
+                    }
+                }
                 if item.kind == .series {
                     HayReelLabeledAction(icon: "list.bullet.rectangle", label: "Episodes") {
                         withAnimation(reduceMotion ? nil : .easeInOut) { proxy.scrollTo(DetailAnchor.episodes, anchor: .top) }
@@ -468,6 +476,52 @@ struct MediaDetailView: View {
         let session = watchTogether.host(
             item: playable, providerScope: service.artworkScope, displayName: name)
         hostedWatchTogether = session
+    }
+
+    private var requestRecordForItem: HayReelRequestRecord? {
+        if let tmdbID = item.tmdbID,
+           let kind = HayReelRequestPresentation.mediaKind(for: item.kind) {
+            return requests.record(forTMDB: tmdbID, kind: kind)
+        }
+        return requests.record(forMediaID: item.id)
+    }
+
+    private var requestActionIcon: String {
+        switch requestRecordForItem?.status {
+        case .available: return "checkmark.circle.fill"
+        case .pending, .approved, .processing, .draft: return "clock.fill"
+        case .failed, .declined: return "exclamationmark.circle"
+        default: return "plus.circle"
+        }
+    }
+
+    private var requestActionLabel: String {
+        switch requestRecordForItem?.status {
+        case .available: return "Available"
+        case .pending, .approved, .processing: return "Requested"
+        case .draft: return "Draft"
+        case .failed: return "Retry"
+        case .declined: return "Declined"
+        default: return "Request"
+        }
+    }
+
+    private var requestActionAccessibility: String {
+        switch requestRecordForItem?.status {
+        case .available: return "Already available in the request service"
+        case .pending, .approved, .processing: return "Request already submitted"
+        case .draft: return "Draft request saved locally"
+        case .failed: return "Retry media request"
+        case .declined: return "Request was declined"
+        default: return "Request this title for your library"
+        }
+    }
+
+    private func submitRequest() async {
+        if let existing = requestRecordForItem, existing.status.isOpen, existing.status != .failed {
+            return
+        }
+        _ = await requests.requestLibraryItem(item, providerScope: service.artworkScope)
     }
 
     private func downloadActionIcon(for playable: MediaItem) -> String {

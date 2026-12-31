@@ -28,6 +28,7 @@ final class AppViewModel {
     var homeSports: UniversalHomeSportsSnapshot { sports.homeSnapshot() }
     let downloads = HayReelDownloadStore()
     let watchTogether = HayReelWatchTogetherStore()
+    let requests = HayReelRequestStore()
     let nativeSilo = SiloNativeConnection()
 
     /// Opens Sports focused on a Home shelf game (exact id from the shared Sports Hub feed).

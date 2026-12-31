@@ -10,6 +10,7 @@ struct HayReelSportsHubView: View {
             VStack(alignment: .leading, spacing: 32) {
                 header
                 nowWatchingStrip
+                scheduleDayStrip
                 leagueFilters
                 myTeamsShelf
                 myLeaguesShelf
@@ -40,13 +41,59 @@ struct HayReelSportsHubView: View {
             Text("Sports Hub")
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(HayReelTheme.textPrimary)
-            Text("Scores, standings, schedules, and guide matchups. Open a card for streams and My Teams picks.")
+            Text(scheduleSubtitle)
                 .font(.title3)
                 .foregroundStyle(HayReelTheme.textSecondary)
             if let feedError = session.feedError {
                 Text(feedError)
                     .font(.callout)
                     .foregroundStyle(HayReelTheme.live)
+            }
+        }
+        .focusSection()
+    }
+
+    private var scheduleSubtitle: String {
+        let day = session.selectedSportsDay.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
+        if session.isSportsDayToday {
+            return "Scores, standings, and schedules for today (\(day)). Open a card for streams and My Teams."
+        }
+        return "Schedule for \(day). Pick another day below, then open a card for streams."
+    }
+
+    private var scheduleDayStrip: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HayReelSectionHeader(
+                title: "Schedule",
+                subtitle: session.feedLoading ? "Loading scoreboard…" : nil
+            )
+            ScrollView(.horizontal) {
+                HStack(spacing: 16) {
+                    ForEach(session.sportsDayOptions, id: \.timeIntervalSince1970) { day in
+                        let selected = Calendar.current.isDate(day, inSameDayAs: session.selectedSportsDay)
+                        Button {
+                            session.setSelectedSportsDay(day)
+                        } label: {
+                            VStack(spacing: 6) {
+                                Text(day.formatted(.dateTime.weekday(.abbreviated)))
+                                    .font(.caption.weight(.bold))
+                                Text(day.formatted(.dateTime.month(.abbreviated).day()))
+                                    .font(.headline)
+                                if Calendar.current.isDateInToday(day) {
+                                    Text("TODAY")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(HayReelTheme.live)
+                                }
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 14)
+                            .frame(minWidth: 110)
+                        }
+                        .buttonStyle(.card)
+                        .tint(selected ? HayReelTheme.accent : HayReelTheme.textSecondary)
+                    }
+                }
+                .padding(.vertical, 8)
             }
         }
         .focusSection()
@@ -232,9 +279,14 @@ struct HayReelSportsHubView: View {
     }
 
     private var feedShelf: some View {
-        HayReelSportsShelf(
+        let dayLabel = session.isSportsDayToday
+            ? "Today"
+            : session.selectedSportsDay.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        return HayReelSportsShelf(
             title: "Scores & Schedule",
-            subtitle: session.feedLoading ? "Loading feeds…" : nil
+            subtitle: session.feedLoading
+                ? "Loading \(dayLabel)…"
+                : (session.visibleFeedGames.isEmpty ? "No games listed for \(dayLabel)." : dayLabel)
         ) {
             ForEach(session.visibleFeedGames.prefix(24)) { game in
                 HayReelSportsEventCard(

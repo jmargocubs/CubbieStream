@@ -136,6 +136,8 @@ final class HayReelSession {
     private(set) var feedError: String?
     private(set) var selectedLeague: SportsLeague?
     private(set) var selectedSoccerKey = "eng.1"
+    /// Local calendar day used for Sports scoreboard / schedule browsing.
+    private(set) var selectedSportsDay = Calendar.current.startOfDay(for: .now)
     private(set) var favoriteLeagues: Set<String> = []
     private(set) var favoriteTeams: Set<String> = []
     private(set) var standings: SportsStandings?
@@ -288,6 +290,32 @@ final class HayReelSession {
     var recentChannels: [IPTVChannel] {
         let catalog = IPTVGuideCatalog(channels: channels, providerID: channels.first?.providerID)
         return catalog.channels(for: recentChannelIDs)
+    }
+
+    /// Bounded Live TV Home rails (continue / recents / favorites / Up Next) over shared EPG helpers.
+    func liveTVHomeSections(now: Date = .now) -> IPTVHomeSections {
+        IPTVHomeSections.build(
+            providerID: channels.first?.providerID,
+            recents: recentChannels,
+            favorites: favoriteChannels,
+            now: now
+        ) { channel in
+            programs(for: channel)
+        }
+    }
+
+    var liveTVUpNext: [IPTVHomeUpNext] {
+        liveTVHomeSections().upNext
+    }
+
+    var sportsDayOptions: [Date] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        return (-1...2).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+    }
+
+    var isSportsDayToday: Bool {
+        Calendar.current.isDateInToday(selectedSportsDay)
     }
 
     var liveSportsEvents: [SportsEvent] {
@@ -510,6 +538,7 @@ final class HayReelSession {
         let previewChannels = HayReelPreviewCatalog.channels(now: now)
         let previewPrograms = HayReelPreviewCatalog.programs(for: previewChannels, now: now)
         apply(channels: previewChannels, programs: previewPrograms, preview: true, now: now)
+        seedPreviewLiveTVRailsIfNeeded(channels: previewChannels)
         applyLibrary(
             movies: HayReelPreviewCatalog.movies(),
             series: HayReelPreviewCatalog.series(),
@@ -1298,6 +1327,13 @@ final class HayReelSession {
         Task { await loadStandings() }
     }
 
+    func setSelectedSportsDay(_ day: Date) {
+        let start = Calendar.current.startOfDay(for: day)
+        guard start != selectedSportsDay else { return }
+        selectedSportsDay = start
+        Task { await refreshSportsFeed() }
+    }
+
     func setSelectedSoccerKey(_ key: String) {
         guard SportsSoccerRegistry.verified.contains(where: { $0.key == key }) else { return }
         selectedSoccerKey = key
@@ -1339,6 +1375,7 @@ final class HayReelSession {
         let generation = feedGeneration
         feedLoading = true
         feedError = nil
+        let day = Calendar.current.startOfDay(for: selectedSportsDay)
         let listings = channels.map { SportsListing(channel: $0, programs: programs(for: $0)) }
         let leagues = selectedLeague.map { [$0] } ?? (SportsFeedMapping.paths.map(\.0) + [.soccer])
         var games: [SportsFeedGame] = []
@@ -1347,7 +1384,7 @@ final class HayReelSession {
             if Task.isCancelled || generation != feedGeneration { break }
             do {
                 let competitionKey = league == .soccer ? selectedSoccerKey : nil
-                let result = try await feed.games(for: league, date: now, competitionKey: competitionKey)
+                let result = try await feed.games(for: league, date: day, competitionKey: competitionKey)
                 games += result.games.map {
                     $0.withChannels(SportsFeedMatcher.channels(for: $0, listings: listings))
                 }
@@ -1875,6 +1912,20 @@ final class HayReelSession {
             }
         }
         return downloads.contains(where: { $0.status == .downloading })
+    }
+
+    /// Seed Favorites + Recents so Home Up Next / Live TV rails demonstrate without a provider.
+    private func seedPreviewLiveTVRailsIfNeeded(channels: [IPTVChannel]) {
+        guard usingPreviewCatalog else { return }
+        if favoriteChannelIDs.isEmpty {
+            let seeds = channels.filter { $0.category == "Sports" || $0.category == "News" }.prefix(6)
+            favoriteChannelIDs = Set(seeds.map(\.id))
+            defaults.set(Array(favoriteChannelIDs).sorted(), forKey: Self.favoritesKey)
+        }
+        if recentChannelIDs.isEmpty {
+            recentChannelIDs = Array(channels.prefix(5).map(\.id))
+            defaults.set(recentChannelIDs, forKey: Self.recentsKey)
+        }
     }
 
     private func seedPreviewDownloadsIfNeeded() {

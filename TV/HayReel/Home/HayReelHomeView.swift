@@ -13,6 +13,7 @@ struct HayReelHomeView: View {
                 if !session.favoriteChannels.isEmpty {
                     channelShelf(title: "Favorite Live TV Channels", channels: session.favoriteChannels)
                 }
+                liveTVUpNextShelf
                 sportsToday
                 myTeams
                 myLeagues
@@ -171,6 +172,68 @@ struct HayReelHomeView: View {
                 .padding(.vertical, 8)
             }
             .focusSection()
+        }
+    }
+
+    private var liveTVUpNextShelf: some View {
+        let items = session.liveTVUpNext
+        return VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: "Up Next on Live TV",
+                subtitle: items.isEmpty
+                    ? "Favorite channels show their next guide listings here."
+                    : "\(items.count) upcoming from favorites"
+            )
+            if items.isEmpty {
+                Button {
+                    session.openLiveTVGuide(jumpToNow: true)
+                } label: {
+                    Text("Browse Guide")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 72)
+                }
+                .buttonStyle(.bordered)
+                .focusSection()
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 24) {
+                        ForEach(items.prefix(8)) { item in
+                            Button {
+                                session.tune(to: item.channel)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack {
+                                        Text(item.channel.number.map { "#\($0)" } ?? item.channel.name)
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(HayReelTheme.accent)
+                                        Spacer()
+                                        Text("UP NEXT")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(HayReelTheme.highlight)
+                                    }
+                                    Text(item.program.title)
+                                        .font(.headline)
+                                        .foregroundStyle(HayReelTheme.textPrimary)
+                                        .lineLimit(2)
+                                    Text(item.program.startDate.formatted(date: .omitted, time: .shortened))
+                                        .font(.subheadline)
+                                        .foregroundStyle(HayReelTheme.textSecondary)
+                                    Text(item.channel.name)
+                                        .font(.caption)
+                                        .foregroundStyle(HayReelTheme.textSecondary)
+                                        .lineLimit(1)
+                                }
+                                .padding(24)
+                                .frame(width: HayReelTheme.shelfCardWidth, height: HayReelTheme.shelfCardHeight, alignment: .topLeading)
+                                .background(HayReelTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            }
+                            .buttonStyle(.card)
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+                .focusSection()
+            }
         }
     }
 

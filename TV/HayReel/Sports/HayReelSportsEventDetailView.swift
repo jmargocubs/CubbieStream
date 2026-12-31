@@ -1,0 +1,245 @@
+import SwiftUI
+
+/// Focus-first sports event / scoreboard detail for Apple TV.
+/// Stream choices always route through the shared Live TV channel + AetherEngine session.
+struct HayReelSportsEventDetailView: View {
+    @Environment(HayReelSession.self) private var session
+    let route: HayReelSportsDetailRoute
+
+    var body: some View {
+        ZStack {
+            HayReelBackdrop()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 32) {
+                    header
+                    favoriteRow
+                    streamSection
+                    closeRow
+                }
+                .padding(60)
+            }
+        }
+        .onExitCommand {
+            session.dismissSportsDetail()
+        }
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        switch content {
+        case .event(let event):
+            detailHeader(
+                league: event.league.rawValue,
+                title: event.title,
+                detail: event.isLive(at: .now)
+                    ? "Live now · \(event.channels.count) stream\(event.channels.count == 1 ? "" : "s")"
+                    : event.start.formatted(date: .abbreviated, time: .shortened),
+                badge: event.isLive(at: .now) ? "LIVE" : nil
+            )
+        case .game(let game):
+            detailHeader(
+                league: game.league.rawValue,
+                title: game.title,
+                detail: scoreLine(for: game),
+                badge: game.isLive ? "LIVE" : game.state == .final ? "FINAL" : nil
+            )
+        case .missing:
+            Text("This matchup is no longer available.")
+                .font(.title2)
+                .foregroundStyle(HayReelTheme.textSecondary)
+        }
+    }
+
+    private func detailHeader(league: String, title: String, detail: String, badge: String?) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 16) {
+                Text(league)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(HayReelTheme.accent)
+                if let badge {
+                    Text(badge)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(badge == "LIVE" ? HayReelTheme.live : HayReelTheme.textSecondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(HayReelTheme.surfaceElevated, in: Capsule())
+                }
+            }
+            Text(title)
+                .font(.largeTitle.weight(.bold))
+                .foregroundStyle(HayReelTheme.textPrimary)
+            Text(detail)
+                .font(.title3)
+                .foregroundStyle(HayReelTheme.textSecondary)
+        }
+        .focusSection()
+    }
+
+    @ViewBuilder
+    private var favoriteRow: some View {
+        switch content {
+        case .event(let event):
+            favorites(for: event.away, home: event.home, league: event.league)
+        case .game(let game):
+            favorites(for: game.away, home: game.home, league: game.league)
+        case .missing:
+            EmptyView()
+        }
+    }
+
+    private func favorites(for away: String, home: String, league: SportsLeague) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(title: "Follow", subtitle: "My Teams and My Leagues shelves use these picks.")
+            HStack(spacing: 20) {
+                favoriteChip(
+                    title: away,
+                    selected: session.isFavoriteTeam(away, league: league)
+                ) {
+                    session.toggleFavoriteTeam(away, league: league)
+                }
+                favoriteChip(
+                    title: home,
+                    selected: session.isFavoriteTeam(home, league: league)
+                ) {
+                    session.toggleFavoriteTeam(home, league: league)
+                }
+                favoriteChip(
+                    title: league.rawValue,
+                    selected: session.isFavoriteLeague(league)
+                ) {
+                    session.toggleFavoriteLeague(league)
+                }
+            }
+        }
+        .focusSection()
+    }
+
+    private func favoriteChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: selected ? "star.fill" : "star")
+                .font(.headline)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 14)
+        }
+        .buttonStyle(.card)
+        .tint(selected ? HayReelTheme.highlight : HayReelTheme.textSecondary)
+    }
+
+    @ViewBuilder
+    private var streamSection: some View {
+        let channels = streamChannels
+        VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: "Watch",
+                subtitle: channels.isEmpty
+                    ? "No matched Live TV streams yet. Open the guide or wait for a feed match."
+                    : "Choosing a channel tunes through AetherEngine."
+            )
+            if channels.isEmpty {
+                Button {
+                    session.dismissSportsDetail()
+                    session.selectedTab = .liveTV
+                } label: {
+                    Label("Open Live TV Guide", systemImage: "tv")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
+                        .padding(.horizontal, 24)
+                }
+                .buttonStyle(.card)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 24)], spacing: 24) {
+                    ForEach(channels) { channel in
+                        Button {
+                            watch(channel)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(channel.number.map { "#\($0)" } ?? "LIVE")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(HayReelTheme.live)
+                                Text(channel.name)
+                                    .font(.headline)
+                                    .foregroundStyle(HayReelTheme.textPrimary)
+                                    .lineLimit(2)
+                                if let program = session.currentProgram(for: channel) {
+                                    Text(program.title)
+                                        .font(.subheadline)
+                                        .foregroundStyle(HayReelTheme.textSecondary)
+                                        .lineLimit(2)
+                                }
+                            }
+                            .padding(24)
+                            .frame(maxWidth: .infinity, minHeight: 140, alignment: .topLeading)
+                            .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        }
+                        .buttonStyle(.card)
+                    }
+                }
+            }
+        }
+        .focusSection()
+    }
+
+    private var closeRow: some View {
+        Button {
+            session.dismissSportsDetail()
+        } label: {
+            Label("Back to Sports", systemImage: "chevron.backward")
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+                .padding(.horizontal, 24)
+        }
+        .buttonStyle(.bordered)
+        .focusSection()
+    }
+
+    private enum Content {
+        case event(SportsEvent)
+        case game(SportsFeedGame)
+        case missing
+    }
+
+    private var content: Content {
+        switch route {
+        case .guide(let eventID):
+            if let event = session.sportsEvent(id: eventID) { return .event(event) }
+            return .missing
+        case .feed(let gameID):
+            if let game = session.feedGame(id: gameID) { return .game(game) }
+            return .missing
+        }
+    }
+
+    private var streamChannels: [IPTVChannel] {
+        switch content {
+        case .event(let event):
+            return event.channels.filter { $0.streamURL != nil }
+        case .game(let game):
+            return game.channels.filter { $0.streamURL != nil }
+        case .missing:
+            return []
+        }
+    }
+
+    private func watch(_ channel: IPTVChannel) {
+        switch content {
+        case .event(let event):
+            session.watchSports(event: event, channel: channel)
+        case .game(let game):
+            session.watchSports(game: game, channel: channel)
+        case .missing:
+            break
+        }
+    }
+
+    private func scoreLine(for game: SportsFeedGame) -> String {
+        let score: String
+        if let away = game.awayScore, let home = game.homeScore {
+            score = "\(away) – \(home)"
+        } else {
+            score = game.start.formatted(date: .abbreviated, time: .shortened)
+        }
+        let status = game.status
+            ?? (game.state == .live ? "In progress" : (game.broadcast ?? game.venue ?? ""))
+        return [score, status].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}

@@ -1,17 +1,17 @@
 import SwiftUI
 
-/// Sports hub for tvOS: league filters, live/upcoming shelves, scoreboard feed,
-/// and guide-backed matchups. Fresh focus UI over shared Sports catalog + feed types.
+/// Sports hub for tvOS: league filters, My Teams / My Leagues, live/upcoming shelves,
+/// scoreboard feed, and guide-backed matchups. Fresh focus UI over shared Sports types.
 struct HayReelSportsHubView: View {
     @Environment(HayReelSession.self) private var session
-    @State private var selectedEventID: String?
-    @State private var selectedGameID: String?
 
     var body: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 32) {
                 header
                 leagueFilters
+                myTeamsShelf
+                myLeaguesShelf
                 liveShelf
                 feedShelf
                 guideShelf
@@ -34,7 +34,7 @@ struct HayReelSportsHubView: View {
             Text("Sports Hub")
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(HayReelTheme.textPrimary)
-            Text("Scores, schedules, and guide matchups. Watching always uses the shared Live TV channel.")
+            Text("Scores, schedules, and guide matchups. Open a card for streams and My Teams picks.")
                 .font(.title3)
                 .foregroundStyle(HayReelTheme.textSecondary)
             if let feedError = session.feedError {
@@ -53,8 +53,22 @@ struct HayReelSportsHubView: View {
                     session.setSelectedLeague(nil)
                 }
                 ForEach(SportsLeague.allCases.filter { $0 != .other }) { league in
-                    filterChip(title: league.rawValue, selected: session.selectedLeague == league) {
+                    filterChip(
+                        title: league.rawValue,
+                        selected: session.selectedLeague == league,
+                        favorited: session.isFavoriteLeague(league)
+                    ) {
                         session.setSelectedLeague(session.selectedLeague == league ? nil : league)
+                    }
+                    .contextMenu {
+                        Button {
+                            session.toggleFavoriteLeague(league)
+                        } label: {
+                            Label(
+                                session.isFavoriteLeague(league) ? "Remove League" : "Follow League",
+                                systemImage: session.isFavoriteLeague(league) ? "star.slash" : "star"
+                            )
+                        }
                     }
                 }
             }
@@ -63,34 +77,67 @@ struct HayReelSportsHubView: View {
         .focusSection()
     }
 
-    private func filterChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func filterChip(
+        title: String,
+        selected: Bool,
+        favorited: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.headline)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
+            HStack(spacing: 8) {
+                if favorited {
+                    Image(systemName: "star.fill")
+                        .font(.caption)
+                }
+                Text(title)
+                    .font(.headline)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
         .buttonStyle(.card)
         .tint(selected ? HayReelTheme.accent : HayReelTheme.textSecondary)
     }
 
+    private var myTeamsShelf: some View {
+        HayReelSportsShelf(
+            title: "My Teams",
+            subtitle: session.favoriteTeams.isEmpty
+                ? "Follow teams from a matchup detail to fill this shelf."
+                : nil
+        ) {
+            ForEach(myTeamsCards.prefix(16)) { card in
+                sportsCard(card)
+            }
+        }
+    }
+
+    private var myLeaguesShelf: some View {
+        HayReelSportsShelf(
+            title: "My Leagues",
+            subtitle: session.favoriteLeagues.isEmpty
+                ? "Follow a league from the filter strip or matchup detail."
+                : nil
+        ) {
+            ForEach(myLeaguesCards.prefix(16)) { card in
+                sportsCard(card)
+            }
+        }
+    }
+
     private var liveShelf: some View {
         HayReelSportsShelf(
             title: "Live Now",
-            subtitle: session.liveSportsEvents.isEmpty ? "No live guide matchups" : nil
+            subtitle: filteredLiveEvents.isEmpty ? "No live guide matchups" : nil
         ) {
             ForEach(filteredLiveEvents) { event in
                 HayReelSportsEventCard(
                     league: event.league.rawValue,
                     title: event.title,
                     detail: "\(event.channels.count) channel\(event.channels.count == 1 ? "" : "s")",
-                    badge: "LIVE",
-                    isSelected: selectedEventID == event.id
+                    badge: "LIVE"
                 ) {
-                    selectedEventID = event.id
-                    if let channel = event.channels.first(where: { $0.streamURL != nil }) {
-                        session.watchSports(event: event, channel: channel)
-                    }
+                    session.openSportsDetail(event: event)
                 }
             }
         }
@@ -106,13 +153,9 @@ struct HayReelSportsHubView: View {
                     league: game.league.rawValue,
                     title: game.title,
                     detail: scoreLine(for: game),
-                    badge: game.isLive ? "LIVE" : game.state == .final ? "FINAL" : nil,
-                    isSelected: selectedGameID == game.id
+                    badge: game.isLive ? "LIVE" : game.state == .final ? "FINAL" : nil
                 ) {
-                    selectedGameID = game.id
-                    if let event = game.watchEvent(), let channel = event.channels.first {
-                        session.watchSports(event: event, channel: channel)
-                    }
+                    session.openSportsDetail(game: game)
                 }
             }
         }
@@ -121,7 +164,7 @@ struct HayReelSportsHubView: View {
     private var guideShelf: some View {
         HayReelSportsShelf(
             title: "From Your Guide",
-            subtitle: session.upcomingSportsEvents.isEmpty && session.liveSportsEvents.isEmpty
+            subtitle: filteredGuideEvents.isEmpty
                 ? "Guide-backed games appear when EPG titles match known leagues."
                 : nil
         ) {
@@ -130,11 +173,9 @@ struct HayReelSportsHubView: View {
                     league: event.league.rawValue,
                     title: event.title,
                     detail: event.start.formatted(date: .abbreviated, time: .shortened),
-                    badge: event.isLive(at: .now) ? "LIVE" : nil,
-                    isSelected: selectedEventID == event.id
+                    badge: event.isLive(at: .now) ? "LIVE" : nil
                 ) {
-                    selectedEventID = event.id
-                    session.selectedTab = .liveTV
+                    session.openSportsDetail(event: event)
                 }
             }
         }
@@ -149,6 +190,78 @@ struct HayReelSportsHubView: View {
         let events = session.liveSportsEvents + session.upcomingSportsEvents
         guard let selectedLeague = session.selectedLeague else { return events }
         return events.filter { $0.league == selectedLeague }
+    }
+
+    private struct ShelfCard: Identifiable {
+        let id: String
+        let league: String
+        let title: String
+        let detail: String
+        let badge: String?
+        let open: () -> Void
+    }
+
+    private var myTeamsCards: [ShelfCard] {
+        let games = session.myTeamsGames.map { game in
+            ShelfCard(
+                id: "game|\(game.id)",
+                league: game.league.rawValue,
+                title: game.title,
+                detail: scoreLine(for: game),
+                badge: game.isLive ? "LIVE" : game.state == .final ? "FINAL" : nil,
+                open: { session.openSportsDetail(game: game) }
+            )
+        }
+        let events = session.myTeamsEvents.map { event in
+            ShelfCard(
+                id: "event|\(event.id)",
+                league: event.league.rawValue,
+                title: event.title,
+                detail: event.start.formatted(date: .abbreviated, time: .shortened),
+                badge: event.isLive(at: .now) ? "LIVE" : nil,
+                open: { session.openSportsDetail(event: event) }
+            )
+        }
+        return uniqueCards(games + events)
+    }
+
+    private var myLeaguesCards: [ShelfCard] {
+        let games = session.myLeaguesGames.map { game in
+            ShelfCard(
+                id: "game|\(game.id)",
+                league: game.league.rawValue,
+                title: game.title,
+                detail: scoreLine(for: game),
+                badge: game.isLive ? "LIVE" : game.state == .final ? "FINAL" : nil,
+                open: { session.openSportsDetail(game: game) }
+            )
+        }
+        let events = session.myLeaguesEvents.map { event in
+            ShelfCard(
+                id: "event|\(event.id)",
+                league: event.league.rawValue,
+                title: event.title,
+                detail: event.start.formatted(date: .abbreviated, time: .shortened),
+                badge: event.isLive(at: .now) ? "LIVE" : nil,
+                open: { session.openSportsDetail(event: event) }
+            )
+        }
+        return uniqueCards(games + events)
+    }
+
+    private func uniqueCards(_ cards: [ShelfCard]) -> [ShelfCard] {
+        var seen = Set<String>()
+        return cards.filter { seen.insert($0.id).inserted }
+    }
+
+    private func sportsCard(_ card: ShelfCard) -> some View {
+        HayReelSportsEventCard(
+            league: card.league,
+            title: card.title,
+            detail: card.detail,
+            badge: card.badge,
+            action: card.open
+        )
     }
 
     private func scoreLine(for game: SportsFeedGame) -> String {

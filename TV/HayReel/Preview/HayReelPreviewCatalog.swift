@@ -45,10 +45,18 @@ enum HayReelPreviewCatalog {
     }
 
     static func programs(for channels: [IPTVChannel], now: Date = .now) -> [EPGProgram] {
+        // League prefixes so SportsHubCatalog.parse can classify guide matchups
+        // the same way a real EPG with "NBA: …" / "NFL: …" titles does.
         let titles: [String: [String]] = [
             "Sports": [
-                "Lakers vs Celtics", "Chiefs vs Bills", "NHL Tonight",
-                "Premier League: Arsenal vs Chelsea", "SportsCenter"
+                "NBA: Lakers vs Celtics",
+                "NFL: Chiefs vs Bills",
+                "NHL: Rangers vs Bruins",
+                "MLB: Yankees vs Red Sox",
+                "Premier League: Arsenal vs Chelsea",
+                "NBA: Warriors vs Suns",
+                "NFL: Eagles vs Cowboys",
+                "SportsCenter",
             ],
             "News": ["Evening News", "World Report", "Politics Now", "Market Watch"],
             "Premium": ["Feature Presentation", "Original Series", "Documentary Special"],

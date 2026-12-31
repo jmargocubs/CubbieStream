@@ -64,8 +64,18 @@ struct HayReelLiveTVGuideView: View {
     private var categoryStrip: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 16) {
-                categoryChip(title: "All", selected: session.guideCategory == nil) {
+                categoryChip(
+                    title: "All",
+                    selected: session.guideCategory == nil && !session.guideFavoritesOnly
+                ) {
+                    session.setGuideFavoritesOnly(false)
                     session.setGuideCategory(nil)
+                }
+                categoryChip(
+                    title: "Favorites",
+                    selected: session.guideFavoritesOnly
+                ) {
+                    session.setGuideFavoritesOnly(!session.guideFavoritesOnly)
                 }
                 ForEach(session.categories) { category in
                     categoryChip(
@@ -97,14 +107,35 @@ struct HayReelLiveTVGuideView: View {
 
     private var guideBody: some View {
         GeometryReader { geo in
-            ScrollView([.vertical, .horizontal]) {
-                HStack(alignment: .top, spacing: 0) {
-                    channelColumn
-                    programGrid(viewportWidth: max(0, geo.size.width - HayReelTheme.guideChannelWidth))
+            if session.visibleChannels.isEmpty {
+                emptyGuide
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView([.vertical, .horizontal]) {
+                    HStack(alignment: .top, spacing: 0) {
+                        channelColumn
+                        programGrid(viewportWidth: max(0, geo.size.width - HayReelTheme.guideChannelWidth))
+                    }
                 }
+                .focusSection()
             }
-            .focusSection()
         }
+    }
+
+    private var emptyGuide: some View {
+        VStack(spacing: 16) {
+            Image(systemName: session.guideFavoritesOnly ? "star" : "tv")
+                .font(.largeTitle)
+                .foregroundStyle(HayReelTheme.accent)
+            Text(session.guideFavoritesOnly
+                 ? "No favorite channels yet. Star a channel from the guide or zap bar."
+                 : "No channels in this category.")
+                .font(.title3)
+                .foregroundStyle(HayReelTheme.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(60)
+        .focusSection()
     }
 
     private var channelColumn: some View {
@@ -204,20 +235,21 @@ struct HayReelLiveTVGuideView: View {
     }
 
     private var zapBar: some View {
-        HayReelChannelZapBar(
-            channel: session.visibleChannels.first { $0.id == focusedChannelID },
-            program: session.visibleChannels
-                .first { $0.id == focusedChannelID }
-                .flatMap { session.currentProgram(for: $0, at: now) },
+        let focused = session.channels.first { $0.id == focusedChannelID }
+            ?? session.visibleChannels.first { $0.id == focusedChannelID }
+        return HayReelChannelZapBar(
+            channel: focused,
+            program: focused.flatMap { session.currentProgram(for: $0, at: now) },
+            isFavorite: focused.map(session.isFavorite) ?? false,
             onPrevious: { session.zap(offset: -1) },
             onTune: {
-                if let channel = session.visibleChannels.first(where: { $0.id == focusedChannelID }) {
+                if let channel = focused {
                     session.tune(to: channel)
                 }
             },
             onNext: { session.zap(offset: 1) },
             onFavorite: {
-                if let channel = session.visibleChannels.first(where: { $0.id == focusedChannelID }) {
+                if let channel = focused {
                     session.toggleFavorite(channel)
                 }
             }

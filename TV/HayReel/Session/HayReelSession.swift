@@ -39,6 +39,19 @@ enum HayReelPlaybackRoute: Equatable, Identifiable {
     }
 }
 
+/// Focus destination for the Sports hub detail surface (guide event or feed game).
+enum HayReelSportsDetailRoute: Equatable, Identifiable {
+    case guide(eventID: String)
+    case feed(gameID: String)
+
+    var id: String {
+        switch self {
+        case .guide(let eventID): "guide|\(eventID)"
+        case .feed(let gameID): "feed|\(gameID)"
+        }
+    }
+}
+
 /// tvOS shell session. Owns presentation state and currently drives Live TV / Sports
 /// from the shared Domain and Sports catalog types. Full `IPTVService` wiring lands
 /// in a later round once the provider stack is compiled into this target.
@@ -47,6 +60,7 @@ enum HayReelPlaybackRoute: Equatable, Identifiable {
 final class HayReelSession {
     var selectedTab: HayReelTab = .home
     var playback: HayReelPlaybackRoute?
+    var sportsDetail: HayReelSportsDetailRoute?
 
     /// Shared AetherEngine host so channel zap reuses one engine across tunes.
     let player = HayReelPlayerController()
@@ -56,6 +70,7 @@ final class HayReelSession {
     private(set) var favoriteChannelIDs: Set<String> = []
     private(set) var recentChannelIDs: [String] = []
     private(set) var guideCategory: String?
+    private(set) var guideFavoritesOnly = false
     private(set) var sportsEvents: [SportsEvent] = []
     private(set) var feedGames: [SportsFeedGame] = []
     private(set) var feedLoading = false
@@ -90,7 +105,11 @@ final class HayReelSession {
 
     var visibleChannels: [IPTVChannel] {
         IPTVGuideCatalog(channels: channels, providerID: channels.first?.providerID)
-            .rows(category: guideCategory, favoritesOnly: false, favoriteIDs: favoriteChannelIDs)
+            .rows(
+                category: guideCategory,
+                favoritesOnly: guideFavoritesOnly,
+                favoriteIDs: favoriteChannelIDs
+            )
     }
 
     var favoriteChannels: [IPTVChannel] {
@@ -115,6 +134,38 @@ final class HayReelSession {
     var visibleFeedGames: [SportsFeedGame] {
         guard let selectedLeague else { return feedGames }
         return feedGames.filter { $0.league == selectedLeague }
+    }
+
+    /// Feed games involving favorited teams (Home / Sports "My Teams").
+    var myTeamsGames: [SportsFeedGame] {
+        feedGames.filter { game in
+            isFavoriteTeam(game.away, league: game.league)
+                || isFavoriteTeam(game.home, league: game.league)
+        }
+    }
+
+    /// Feed games in favorited leagues (Home / Sports "My Leagues").
+    var myLeaguesGames: [SportsFeedGame] {
+        feedGames.filter { favoriteLeagues.contains($0.league.rawValue) }
+    }
+
+    var myTeamsEvents: [SportsEvent] {
+        sportsEvents.filter { event in
+            isFavoriteTeam(event.away, league: event.league)
+                || isFavoriteTeam(event.home, league: event.league)
+        }
+    }
+
+    var myLeaguesEvents: [SportsEvent] {
+        sportsEvents.filter { favoriteLeagues.contains($0.league.rawValue) }
+    }
+
+    func sportsEvent(id: String) -> SportsEvent? {
+        sportsEvents.first { $0.id == id }
+    }
+
+    func feedGame(id: String) -> SportsFeedGame? {
+        feedGames.first { $0.id == id }
     }
 
     func programs(for channel: IPTVChannel) -> [EPGProgram] {
@@ -154,6 +205,16 @@ final class HayReelSession {
 
     func setGuideCategory(_ category: String?) {
         guideCategory = category
+        if category != nil {
+            guideFavoritesOnly = false
+        }
+    }
+
+    func setGuideFavoritesOnly(_ favoritesOnly: Bool) {
+        guideFavoritesOnly = favoritesOnly
+        if favoritesOnly {
+            guideCategory = nil
+        }
     }
 
     func toggleFavorite(_ channel: IPTVChannel) {
@@ -189,19 +250,50 @@ final class HayReelSession {
         case nil:
             channelID = nil
         }
+        // Zap walks the full catalog order so favorites-only guide filtering
+        // does not strand the living-room remote on a one-channel list.
+        let zapList = IPTVGuideCatalog(channels: channels, providerID: channels.first?.providerID)
+            .rows(category: guideCategory, favoritesOnly: false, favoriteIDs: favoriteChannelIDs)
         guard let channelID,
-              let index = visibleChannels.firstIndex(where: { $0.id == channelID })
+              let index = zapList.firstIndex(where: { $0.id == channelID })
         else { return }
-        let count = visibleChannels.count
+        let count = zapList.count
         guard count > 0 else { return }
         let next = (index + offset + count) % count
-        tune(to: visibleChannels[next])
+        tune(to: zapList[next])
     }
 
+    func openSportsDetail(event: SportsEvent) {
+        sportsDetail = .guide(eventID: event.id)
+    }
+
+    func openSportsDetail(game: SportsFeedGame) {
+        sportsDetail = .feed(gameID: game.id)
+    }
+
+    func dismissSportsDetail() {
+        sportsDetail = nil
+    }
+
+    /// Live matchups use the sports playback route; otherwise tune the channel as Live TV.
     func watchSports(event: SportsEvent, channel: IPTVChannel) {
-        guard let plan = SportsWatchPlan(channel: channel, event: event) else { return }
-        recordRecent(plan.channel)
-        playback = .sports(eventID: event.id, channelID: plan.channel.id)
+        recordRecent(channel)
+        sportsDetail = nil
+        if SportsWatchPlan(channel: channel, event: event) != nil {
+            playback = .sports(eventID: event.id, channelID: channel.id)
+        } else {
+            playback = .live(channelID: channel.id)
+        }
+    }
+
+    func watchSports(game: SportsFeedGame, channel: IPTVChannel) {
+        if let event = game.watchEvent() {
+            watchSports(event: event, channel: channel)
+            return
+        }
+        recordRecent(channel)
+        sportsDetail = nil
+        playback = .live(channelID: channel.id)
     }
 
     func dismissPlayback() {
@@ -224,12 +316,20 @@ final class HayReelSession {
         defaults.set(Array(favoriteLeagues).sorted(), forKey: Self.leaguesKey)
     }
 
+    func isFavoriteLeague(_ league: SportsLeague) -> Bool {
+        favoriteLeagues.contains(league.rawValue)
+    }
+
     func toggleFavoriteTeam(_ name: String, league: SportsLeague) {
         let key = Self.teamKey(name, league: league)
         if !favoriteTeams.insert(key).inserted {
             favoriteTeams.remove(key)
         }
         defaults.set(Array(favoriteTeams).sorted(), forKey: Self.teamsKey)
+    }
+
+    func isFavoriteTeam(_ name: String, league: SportsLeague) -> Bool {
+        favoriteTeams.contains(Self.teamKey(name, league: league))
     }
 
     static func teamKey(_ name: String, league: SportsLeague) -> String {

@@ -8,7 +8,7 @@ struct HayReelSettingsView: View {
             VStack(alignment: .leading, spacing: 28) {
                 HayReelSectionHeader(
                     title: "Settings",
-                    subtitle: "HayReel on Apple TV. Providers, profiles, and Top Shelf follow in later rounds."
+                    subtitle: "HayReel on Apple TV. Library detail, providers, and Top Shelf follow in later rounds."
                 )
 
                 infoCard(
@@ -20,7 +20,12 @@ struct HayReelSettingsView: View {
 
                 infoCard(
                     title: "Sports",
-                    detail: "\(session.sportsEvents.count) guide matchups · \(session.feedGames.count) feed games"
+                    detail: "\(session.sportsEvents.count) guide matchups · \(session.feedGames.count) feed games · \(session.favoriteTeams.count) teams · \(session.favoriteLeagues.count) leagues"
+                )
+
+                infoCard(
+                    title: "Live TV",
+                    detail: "\(session.channels.count) channels · \(session.favoriteChannelIDs.count) favorites · \(session.recentChannelIDs.count) recent"
                 )
 
                 Button {

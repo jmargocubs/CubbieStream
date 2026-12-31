@@ -169,7 +169,8 @@ struct HayReelPlaybackView: View {
             }
             return "Live channel"
         case .sports(let eventID, _):
-            return session.sportsEvents.first { $0.id == eventID }?.title
+            return session.sportsEvent(id: eventID)?.title
+                ?? session.feedGame(id: eventID)?.title
                 ?? "Sports event"
         }
     }

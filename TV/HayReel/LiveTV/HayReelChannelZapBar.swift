@@ -3,6 +3,7 @@ import SwiftUI
 struct HayReelChannelZapBar: View {
     let channel: IPTVChannel?
     let program: EPGProgram?
+    var isFavorite: Bool = false
     let onPrevious: () -> Void
     let onTune: () -> Void
     let onNext: () -> Void
@@ -32,7 +33,8 @@ struct HayReelChannelZapBar: View {
             .buttonStyle(.plain)
 
             Button(action: onFavorite) {
-                Image(systemName: "star")
+                Image(systemName: isFavorite ? "star.fill" : "star")
+                    .foregroundStyle(isFavorite ? HayReelTheme.highlight : HayReelTheme.textPrimary)
             }
             .buttonStyle(.bordered)
 

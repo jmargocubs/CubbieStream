@@ -14,6 +14,8 @@ struct HayReelHomeView: View {
                     channelShelf(title: "Favorite Live TV Channels", channels: session.favoriteChannels)
                 }
                 sportsToday
+                myTeams
+                myLeagues
                 upcomingSports
                 libraryPlaceholder
             }
@@ -22,6 +24,11 @@ struct HayReelHomeView: View {
         }
         .background(HayReelBackdrop())
         .navigationTitle("HayReel")
+        .task {
+            if session.feedGames.isEmpty {
+                await session.refreshSportsFeed()
+            }
+        }
     }
 
     private var header: some View {
@@ -30,7 +37,7 @@ struct HayReelHomeView: View {
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(HayReelTheme.textPrimary)
             Text(session.usingPreviewCatalog
-                 ? "Preview catalog — tune a channel to play through AetherEngine. IPTV connects in a later round."
+                 ? "Preview catalog — Live TV, Sports hub, and AetherEngine playback are ready."
                  : "Your movies, shows, live TV, and sports.")
                 .font(.title3)
                 .foregroundStyle(HayReelTheme.textSecondary)
@@ -85,12 +92,69 @@ struct HayReelHomeView: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 24) {
                         ForEach(session.liveSportsEvents.prefix(10)) { event in
-                            sportsCard(event)
+                            sportsEventCard(event)
                         }
                     }
                     .padding(.vertical, 8)
                 }
                 .focusSection()
+            }
+        }
+    }
+
+    private var myTeams: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: "My Teams",
+                subtitle: session.favoriteTeams.isEmpty
+                    ? "Follow teams from Sports matchup details."
+                    : nil
+            )
+            if !session.myTeamsGames.isEmpty || !session.myTeamsEvents.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 24) {
+                        ForEach(session.myTeamsGames.prefix(8)) { game in
+                            sportsGameCard(game)
+                        }
+                        ForEach(session.myTeamsEvents.prefix(8)) { event in
+                            sportsEventCard(event)
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+                .focusSection()
+            } else {
+                jumpToSportsButton
+            }
+        }
+    }
+
+    private var myLeagues: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: "My Leagues",
+                subtitle: session.favoriteLeagues.isEmpty
+                    ? "Follow leagues from the Sports hub filters."
+                    : nil
+            )
+            if !session.myLeaguesGames.isEmpty || !session.myLeaguesEvents.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 24) {
+                        ForEach(session.myLeaguesGames.prefix(8)) { game in
+                            sportsGameCard(game)
+                        }
+                        ForEach(session.myLeaguesEvents.prefix(8)) { event in
+                            sportsEventCard(event)
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+                .focusSection()
+            } else if !session.favoriteLeagues.isEmpty {
+                Text("No games for followed leagues in the current window.")
+                    .foregroundStyle(HayReelTheme.textSecondary)
+            } else {
+                jumpToSportsButton
             }
         }
     }
@@ -105,7 +169,7 @@ struct HayReelHomeView: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 24) {
                         ForEach(session.upcomingSportsEvents.prefix(10)) { event in
-                            sportsCard(event)
+                            sportsEventCard(event)
                         }
                     }
                     .padding(.vertical, 8)
@@ -115,9 +179,21 @@ struct HayReelHomeView: View {
         }
     }
 
-    private func sportsCard(_ event: SportsEvent) -> some View {
+    private var jumpToSportsButton: some View {
         Button {
             session.selectedTab = .sports
+        } label: {
+            Text("Open Sports Hub")
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 72)
+        }
+        .buttonStyle(.bordered)
+        .focusSection()
+    }
+
+    private func sportsEventCard(_ event: SportsEvent) -> some View {
+        Button {
+            session.openSportsDetail(event: event)
         } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -147,6 +223,45 @@ struct HayReelHomeView: View {
             .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.card)
+    }
+
+    private func sportsGameCard(_ game: SportsFeedGame) -> some View {
+        Button {
+            session.openSportsDetail(game: game)
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(game.league.rawValue)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(HayReelTheme.accent)
+                    Spacer()
+                    if game.isLive {
+                        Text("LIVE")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(HayReelTheme.live)
+                    }
+                }
+                Text(game.title)
+                    .font(.headline)
+                    .foregroundStyle(HayReelTheme.textPrimary)
+                    .lineLimit(2)
+                Text(scoreLine(for: game))
+                    .font(.subheadline)
+                    .foregroundStyle(HayReelTheme.textSecondary)
+                    .lineLimit(2)
+            }
+            .padding(24)
+            .frame(width: HayReelTheme.shelfCardWidth, height: HayReelTheme.shelfCardHeight, alignment: .topLeading)
+            .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(.card)
+    }
+
+    private func scoreLine(for game: SportsFeedGame) -> String {
+        if let away = game.awayScore, let home = game.homeScore {
+            return "\(away) – \(home)"
+        }
+        return game.start.formatted(date: .abbreviated, time: .shortened)
     }
 
     private var libraryPlaceholder: some View {

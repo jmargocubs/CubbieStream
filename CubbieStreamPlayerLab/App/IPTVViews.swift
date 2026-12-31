@@ -1206,9 +1206,16 @@ struct IPTVChannelDetailView: View {
     @State private var hasOpenedGuide = false
     @State private var controlsVisible = true
     @State private var controlsTask: Task<Void, Never>?
+    @State private var channelZapPeek: HayReelLiveTVPresentation.ChannelZapPeek?
+    @State private var channelZapPeekProgress: Double = 0
+    @State private var channelZapSettleTask: Task<Void, Never>?
 
     private var activeChannel: IPTVChannel {
         playback.currentLiveChannel ?? channel
+    }
+
+    private var liveZapRoute: [IPTVChannel] {
+        playback.liveChannels.isEmpty ? channelList : playback.liveChannels
     }
     var body: some View {
         VStack(spacing: 0) {
@@ -1310,10 +1317,14 @@ struct IPTVChannelDetailView: View {
 
                             HStack {
                                 if playback.liveChannels.count > 1 {
-                                    Button { playback.previousLiveChannel(); markActiveWatchedSoon(); showControls() } label: {
+                                    Button {
+                                        zapLiveChannel(offset: -1)
+                                    } label: {
                                         Image(systemName: "backward.end.fill")
                                     }.accessibilityLabel("Previous channel")
-                                    Button { playback.nextLiveChannel(); markActiveWatchedSoon(); showControls() } label: {
+                                    Button {
+                                        zapLiveChannel(offset: 1)
+                                    } label: {
                                         Image(systemName: "forward.end.fill")
                                     }.accessibilityLabel("Next channel")
                                 }
@@ -1329,6 +1340,13 @@ struct IPTVChannelDetailView: View {
                         .background(.black.opacity(0.62))
                     }
                     .transition(.opacity)
+                }
+                if let peek = channelZapPeek {
+                    liveChannelZapPeekCard(peek, progress: max(channelZapPeekProgress, 0.55))
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                        .allowsHitTesting(false)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
                 Button { playback.close(); dismiss() } label: {
                     Image(systemName: "xmark")
@@ -1348,9 +1366,55 @@ struct IPTVChannelDetailView: View {
             .simultaneousGesture(channelZapGesture)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(hud.accessibilityLabel)
+            .animation(.easeOut(duration: 0.16), value: channelZapPeek?.channelName)
         }
         .onChange(of: playback.session?.isPlaying) { _, _ in showControls() }
         .onAppear { showControls() }
+        .onDisappear {
+            channelZapSettleTask?.cancel()
+            channelZapPeek = nil
+            channelZapPeekProgress = 0
+        }
+    }
+
+    private func liveChannelZapPeekCard(
+        _ peek: HayReelLiveTVPresentation.ChannelZapPeek,
+        progress: Double
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(peek.direction.eyebrow)
+                .font(.caption2.weight(.heavy))
+                .tracking(0.7)
+                .foregroundStyle(.white.opacity(0.85))
+            Text(peek.channelName)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Text(peek.subtitle)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.9))
+                .lineLimit(2)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.22))
+                    Capsule()
+                        .fill(.white)
+                        .frame(width: max(4, geo.size.width * min(1, max(0, progress))))
+                }
+            }
+            .frame(height: 3)
+            .accessibilityHidden(true)
+        }
+        .padding(14)
+        .frame(maxWidth: 320, alignment: .leading)
+        .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(.white.opacity(0.18), lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(peek.accessibilityLabel)
+        .accessibilityIdentifier("iptv.live.zapPeek")
     }
 
     private func liveWatchHUD(_ hud: HayReelLiveTVPresentation.WatchHUD) -> some View {
@@ -1403,27 +1467,97 @@ struct IPTVChannelDetailView: View {
 
     private var channelZapGesture: some Gesture {
         DragGesture(minimumDistance: 24)
+            .onChanged { value in
+                guard abs(value.translation.height) > abs(value.translation.width) else {
+                    clearChannelZapPeek(animated: false)
+                    return
+                }
+                let translation = Double(value.translation.height)
+                let progress = HayReelLiveTVPresentation.channelZapDragProgress(
+                    translationY: translation)
+                guard progress > 0.22 else {
+                    clearChannelZapPeek(animated: false)
+                    return
+                }
+                let offset = translation < 0 ? 1 : -1
+                channelZapSettleTask?.cancel()
+                channelZapPeekProgress = progress
+                channelZapPeek = HayReelLiveTVPresentation.channelZapPeek(
+                    offset: offset,
+                    current: activeChannel,
+                    channels: liveZapRoute,
+                    programs: { service.programs(for: $0) },
+                    at: .now)
+            }
             .onEnded { value in
                 guard abs(value.translation.height) > abs(value.translation.width) else {
+                    clearChannelZapPeek(animated: true)
                     showControls()
                     return
                 }
                 guard let offset = HayReelLiveTVPresentation.channelZapOffset(
                     translationY: Double(value.translation.height)
                 ) else {
+                    clearChannelZapPeek(animated: true)
                     showControls()
                     return
                 }
-                if offset < 0 {
-                    playback.previousLiveChannel()
-                } else {
-                    playback.nextLiveChannel()
-                }
-                markActiveWatchedSoon()
-                showControls()
+                zapLiveChannel(offset: offset)
             }
     }
 
+    private func zapLiveChannel(offset: Int) {
+        let direction = HayReelLiveTVPresentation.ChannelZapPeek.Direction(offset: offset)
+        let before = activeChannel
+        if offset < 0 {
+            playback.previousLiveChannel()
+        } else {
+            playback.nextLiveChannel()
+        }
+        markActiveWatchedSoon()
+        showControls()
+        Task { @MainActor in
+            await Task.yield()
+            let tuned = playback.currentLiveChannel ?? before
+            guard tuned.id != before.id || tuned.providerID != before.providerID else {
+                clearChannelZapPeek(animated: true)
+                return
+            }
+            presentChannelZapSettle(
+                HayReelLiveTVPresentation.channelZapSettledPeek(
+                    channel: tuned,
+                    programs: service.programs(for: tuned),
+                    direction: direction,
+                    at: .now))
+        }
+    }
+
+    private func presentChannelZapSettle(_ peek: HayReelLiveTVPresentation.ChannelZapPeek) {
+        channelZapSettleTask?.cancel()
+        withAnimation(.easeOut(duration: 0.16)) {
+            channelZapPeek = peek
+            channelZapPeekProgress = 1
+        }
+        channelZapSettleTask = Task { @MainActor in
+            try? await Task.sleep(
+                for: .seconds(HayReelLiveTVPresentation.channelZapSettleSeconds))
+            guard !Task.isCancelled else { return }
+            clearChannelZapPeek(animated: true)
+        }
+    }
+
+    private func clearChannelZapPeek(animated: Bool) {
+        channelZapSettleTask?.cancel()
+        if animated {
+            withAnimation(.easeIn(duration: 0.18)) {
+                channelZapPeek = nil
+                channelZapPeekProgress = 0
+            }
+        } else {
+            channelZapPeek = nil
+            channelZapPeekProgress = 0
+        }
+    }
 
     private func play(_ value: IPTVChannel) {
         // Favorites can span providers; the embedded guide must show the provider that

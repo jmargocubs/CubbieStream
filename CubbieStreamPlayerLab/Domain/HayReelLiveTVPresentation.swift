@@ -267,11 +267,102 @@ enum HayReelLiveTVPresentation {
     /// Minimum vertical drag (points) that zaps to an adjacent channel.
     static var channelZapSwipeThreshold: Double { 56 }
 
+    /// How long the post-zap channel card stays visible after a successful change.
+    static var channelZapSettleSeconds: Double { 1.35 }
+
     /// Swipe up → next (+1); swipe down → previous (−1). Nil when below threshold.
     static func channelZapOffset(translationY: Double, threshold: Double = channelZapSwipeThreshold) -> Int? {
         if translationY <= -threshold { return 1 }
         if translationY >= threshold { return -1 }
         return nil
+    }
+
+    /// 0…1 progress toward a zap commit for the current drag (0 when horizontal / idle).
+    static func channelZapDragProgress(
+        translationY: Double,
+        threshold: Double = channelZapSwipeThreshold
+    ) -> Double {
+        let distance = abs(translationY)
+        guard threshold > 0, distance > 0 else { return 0 }
+        return min(1, distance / threshold)
+    }
+
+    /// Adjacent-channel chrome shown while dragging or briefly after a zap.
+    struct ChannelZapPeek: Equatable, Sendable {
+        enum Direction: Equatable, Sendable {
+            case previous, next
+
+            var eyebrow: String {
+                switch self {
+                case .previous: return "PREVIOUS CHANNEL"
+                case .next: return "NEXT CHANNEL"
+                }
+            }
+
+            var accessibilityVerb: String {
+                switch self {
+                case .previous: return "Previous channel"
+                case .next: return "Next channel"
+                }
+            }
+
+            init(offset: Int) {
+                self = offset < 0 ? .previous : .next
+            }
+        }
+
+        let direction: Direction
+        let channelName: String
+        let programTitle: String?
+        let remaining: String?
+
+        var subtitle: String {
+            HayReelLiveTVPresentation.nowPlayingStripSubtitle(
+                programTitle: programTitle, remaining: remaining)
+        }
+
+        var accessibilityLabel: String {
+            "\(direction.accessibilityVerb). \(channelName). \(subtitle)"
+        }
+    }
+
+    /// Peek for a committed or in-progress zap offset (−1 previous, +1 next).
+    static func channelZapPeek(
+        offset: Int,
+        current: IPTVChannel,
+        channels: [IPTVChannel],
+        programs: (IPTVChannel) -> [EPGProgram],
+        at now: Date
+    ) -> ChannelZapPeek? {
+        guard offset == -1 || offset == 1 else { return nil }
+        let target: IPTVChannel?
+        if offset < 0 {
+            target = previousPlayableChannel(before: current, in: channels)
+        } else {
+            target = nextPlayableChannel(after: current, in: channels)
+        }
+        guard let target else { return nil }
+        let cue = guideNowCue(programs: programs(target), at: now)
+        return ChannelZapPeek(
+            direction: ChannelZapPeek.Direction(offset: offset),
+            channelName: target.name,
+            programTitle: cue.nowTitle,
+            remaining: cue.remaining(at: now))
+    }
+
+    /// Peek for the channel that just became active after a zap (settle card).
+    static func channelZapSettledPeek(
+        channel: IPTVChannel,
+        programs: [EPGProgram],
+        direction: ChannelZapPeek.Direction,
+        at now: Date
+    ) -> ChannelZapPeek {
+        let cue = guideNowCue(programs: programs, at: now)
+        return ChannelZapPeek(
+            direction: direction,
+            channelName: channel.name,
+            programTitle: cue.nowTitle,
+            remaining: cue.remaining(at: now))
     }
 
     static func failedTuneBannerTitle(channelName: String?) -> String {

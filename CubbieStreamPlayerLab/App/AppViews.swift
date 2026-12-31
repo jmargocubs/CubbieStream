@@ -1046,6 +1046,9 @@ struct FullScreenPlaybackView: View {
     @State private var adjustmentRejected = false
     @State private var brightnessSession = BrightnessSession()
     @State private var brightnessLevel = 1.0
+    @State private var liveChannelZapPeek: HayReelLiveTVPresentation.ChannelZapPeek?
+    @State private var liveChannelZapPeekProgress: Double = 0
+    @State private var liveChannelZapSettleTask: Task<Void, Never>?
     @State private var nextEpisodeItem: MediaItem?
     @State private var nextEpisodeLookupFailed = false
     @State private var nextEpisodeTriggerRetryUsed = false
@@ -1253,6 +1256,16 @@ struct FullScreenPlaybackView: View {
                     .padding(.horizontal, 28)
                 }
 
+                if let liveChannelZapPeek {
+                    liveChannelZapPeekCard(
+                        liveChannelZapPeek,
+                        progress: max(liveChannelZapPeekProgress, 0.55))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                        .allowsHitTesting(false)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        .zIndex(6)
+                }
+
                 // Brightness indicator. The system shows its own volume indicator.
                 if let indicatorSide, geometry.size.width > geometry.size.height {
                     adjustmentIndicator(for: indicatorSide)
@@ -1297,6 +1310,7 @@ struct FullScreenPlaybackView: View {
             }
             .animation(.easeOut(duration: 0.22), value: controls.isVisible)
             .animation(.easeOut(duration: 0.2), value: indicatorSide)
+            .animation(.easeOut(duration: 0.16), value: liveChannelZapPeek?.channelName)
             .animation(.easeInOut(duration: 0.25), value: showSettings)
         }
         .onChange(of: model.diagnostics.currentTime) { _, newValue in
@@ -1434,6 +1448,9 @@ struct FullScreenPlaybackView: View {
             upNextTransitionTask?.cancel()
             controls.cancelTimer()
             indicatorTask?.cancel()
+            liveChannelZapSettleTask?.cancel()
+            liveChannelZapPeek = nil
+            liveChannelZapPeekProgress = 0
             if let original = brightnessSession.end() {
                 UIScreen.main.brightness = CGFloat(original)
             }
@@ -1539,7 +1556,7 @@ struct FullScreenPlaybackView: View {
         HStack(spacing: 64) {
             Button {
                 controls.activity()
-                if model.source.isLive { playback.previousLiveChannel() }
+                if model.source.isLive { zapFullscreenLiveChannel(offset: -1) }
                 else {
                     Task { await model.skip(by: -10) }
                 }
@@ -1555,13 +1572,126 @@ struct FullScreenPlaybackView: View {
 
             Button {
                 controls.activity()
-                if model.source.isLive { playback.nextLiveChannel() }
+                if model.source.isLive { zapFullscreenLiveChannel(offset: 1) }
                 else {
                     Task { await model.skip(by: 10) }
                 }
             } label: { playerIcon(model.source.isLive ? "forward.end.fill" : "goforward.10", size: 28).frame(width: 64, height: 64) }
             .accessibilityLabel(model.source.isLive ? "Next channel" : "Forward 10 seconds")
         }
+    }
+
+    private func liveChannelZapPeekCard(
+        _ peek: HayReelLiveTVPresentation.ChannelZapPeek,
+        progress: Double
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(peek.direction.eyebrow)
+                .font(.caption2.weight(.heavy))
+                .tracking(0.8)
+                .foregroundStyle(.white.opacity(0.85))
+            Text(peek.channelName)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Text(peek.subtitle)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.9))
+                .lineLimit(2)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.22))
+                    Capsule()
+                        .fill(.white)
+                        .frame(width: max(4, geo.size.width * min(1, max(0, progress))))
+                }
+            }
+            .frame(height: 3)
+            .accessibilityHidden(true)
+        }
+        .padding(16)
+        .frame(maxWidth: 340, alignment: .leading)
+        .background(.black.opacity(0.74), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(.white.opacity(0.18), lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(peek.accessibilityLabel)
+        .accessibilityIdentifier("player.live.zapPeek")
+    }
+
+    private func zapFullscreenLiveChannel(offset: Int) {
+        guard let before = playback.currentLiveChannel else { return }
+        let direction = HayReelLiveTVPresentation.ChannelZapPeek.Direction(offset: offset)
+        if offset < 0 {
+            playback.previousLiveChannel()
+        } else {
+            playback.nextLiveChannel()
+        }
+        Task { @MainActor in
+            await Task.yield()
+            guard let tuned = playback.currentLiveChannel,
+                  tuned.id != before.id || tuned.providerID != before.providerID else {
+                clearFullscreenLiveZapPeek(animated: true)
+                return
+            }
+            let programs = playback.liveProgramSurface?.programs(for: tuned) ?? []
+            presentFullscreenLiveZapSettle(
+                HayReelLiveTVPresentation.channelZapSettledPeek(
+                    channel: tuned,
+                    programs: programs,
+                    direction: direction,
+                    at: .now))
+        }
+    }
+
+    private func presentFullscreenLiveZapSettle(_ peek: HayReelLiveTVPresentation.ChannelZapPeek) {
+        liveChannelZapSettleTask?.cancel()
+        withAnimation(.easeOut(duration: 0.16)) {
+            liveChannelZapPeek = peek
+            liveChannelZapPeekProgress = 1
+        }
+        liveChannelZapSettleTask = Task { @MainActor in
+            try? await Task.sleep(
+                for: .seconds(HayReelLiveTVPresentation.channelZapSettleSeconds))
+            guard !Task.isCancelled else { return }
+            clearFullscreenLiveZapPeek(animated: true)
+        }
+    }
+
+    private func clearFullscreenLiveZapPeek(animated: Bool) {
+        liveChannelZapSettleTask?.cancel()
+        if animated {
+            withAnimation(.easeIn(duration: 0.18)) {
+                liveChannelZapPeek = nil
+                liveChannelZapPeekProgress = 0
+            }
+        } else {
+            liveChannelZapPeek = nil
+            liveChannelZapPeekProgress = 0
+        }
+    }
+
+    private func updateFullscreenLiveZapPeek(translationY: Double) {
+        guard let current = playback.currentLiveChannel else {
+            clearFullscreenLiveZapPeek(animated: false)
+            return
+        }
+        let progress = HayReelLiveTVPresentation.channelZapDragProgress(translationY: translationY)
+        guard progress > 0.22 else {
+            clearFullscreenLiveZapPeek(animated: false)
+            return
+        }
+        let offset = translationY < 0 ? 1 : -1
+        liveChannelZapSettleTask?.cancel()
+        liveChannelZapPeekProgress = progress
+        liveChannelZapPeek = HayReelLiveTVPresentation.channelZapPeek(
+            offset: offset,
+            current: current,
+            channels: playback.liveChannels,
+            programs: { playback.liveProgramSurface?.programs(for: $0) ?? [] },
+            at: .now)
     }
 
     @ViewBuilder
@@ -2308,6 +2438,18 @@ struct FullScreenPlaybackView: View {
     private func verticalGesture(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 12).onChanged { value in
             guard model.engine != nil, !controls.isLocked, !adjustmentRejected else { return }
+            if model.source.isLive {
+                // Live TV: vertical swipe peeks / zaps channels; brightness stays on VOD.
+                if abs(value.translation.width) >= 12
+                    && abs(value.translation.width) >= abs(value.translation.height) {
+                    clearFullscreenLiveZapPeek(animated: false)
+                    adjustmentRejected = true
+                    return
+                }
+                controls.setVerticalDragging(true)
+                updateFullscreenLiveZapPeek(translationY: Double(value.translation.height))
+                return
+            }
             if adjustmentSide == nil {
                 let landscape = size.width > size.height
                 if !landscape || value.startLocation.y < 50 {
@@ -2334,7 +2476,22 @@ struct FullScreenPlaybackView: View {
                     from: adjustmentStart, translation: value.translation.height, height: size.height)
                 UIScreen.main.brightness = CGFloat(brightnessLevel)
             }
-        }.onEnded { _ in
+        }.onEnded { value in
+            if model.source.isLive {
+                let wasDragging = controls.isVerticalDragging
+                if wasDragging { controls.setVerticalDragging(false) }
+                adjustmentRejected = false
+                if wasDragging,
+                   abs(value.translation.height) > abs(value.translation.width),
+                   let offset = HayReelLiveTVPresentation.channelZapOffset(
+                    translationY: Double(value.translation.height)) {
+                    controls.activity()
+                    zapFullscreenLiveChannel(offset: offset)
+                } else {
+                    clearFullscreenLiveZapPeek(animated: true)
+                }
+                return
+            }
             adjustmentSide = nil
             adjustmentStart = nil
             adjustmentRejected = false

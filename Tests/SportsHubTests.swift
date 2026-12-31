@@ -388,6 +388,62 @@ struct SportsHubTests {
             preconditionFailure("league news mapping failed: \(error)")
         }
 
+        let favoriteNames = SportsHubPresentation.favoriteTeamNames(
+            from: [
+                SportsHubStore.teamKey("Miami Heat", league: .nba),
+                SportsHubStore.teamKey("Boston Celtics", league: .nba),
+                SportsHubStore.teamKey("Bruins", league: .nhl),
+                "NBA|",
+            ],
+            league: .nba)
+        precondition(favoriteNames == ["Boston Celtics", "Miami Heat"])
+        let heatStory = SportsFeedDetail.Article(
+            title: "Miami Heat extend win streak",
+            summary: "East race tightens.",
+            byline: "Wire")
+        let genericStory = SportsFeedDetail.Article(
+            title: "Trade deadline watch",
+            summary: "Teams circle options.")
+        let celticsStory = SportsFeedDetail.Article(
+            title: "Celtics rest stars",
+            summary: "Boston Celtics manage minutes.")
+        precondition(
+            SportsHubPresentation.articleMentionsFavorite(
+                heatStory, teamNames: favoriteNames))
+        precondition(
+            !SportsHubPresentation.articleMentionsFavorite(
+                genericStory, teamNames: favoriteNames))
+        let prioritized = SportsHubPresentation.prioritizedLeagueNews(
+            [genericStory, heatStory, celticsStory],
+            favoriteTeamNames: favoriteNames,
+            favoritesOnly: false,
+            limit: 6)
+        precondition(prioritized.map(\.title) == [
+            "Miami Heat extend win streak",
+            "Celtics rest stars",
+            "Trade deadline watch",
+        ])
+        let favoritesOnly = SportsHubPresentation.prioritizedLeagueNews(
+            [genericStory, heatStory, celticsStory],
+            favoriteTeamNames: favoriteNames,
+            favoritesOnly: true,
+            limit: 6)
+        precondition(favoritesOnly.map(\.title) == [
+            "Miami Heat extend win streak",
+            "Celtics rest stars",
+        ])
+        precondition(
+            SportsHubPresentation.prioritizedLeagueNews(
+                [genericStory], favoriteTeamNames: favoriteNames,
+                favoritesOnly: true, limit: 6).isEmpty)
+        precondition(SportsHubPresentation.leagueNewsFavoriteBadgeTitle(matchCount: 0) == nil)
+        precondition(
+            SportsHubPresentation.leagueNewsFavoriteBadgeTitle(matchCount: 1)
+                == "1 FOR YOUR TEAMS")
+        precondition(
+            SportsHubPresentation.leagueNewsFavoriteBadgeTitle(matchCount: 3)
+                == "3 FOR YOUR TEAMS")
+
         print("SportsHubTests passed")
     }
 }

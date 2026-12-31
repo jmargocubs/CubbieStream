@@ -112,6 +112,10 @@ Live TV guide Up Next cues: shared `GuideNowCue` / timed `upNextCaption` helpers
 
 Live TV guide Then cues: `thenProgram` / `thenCaption` + `GuideNowCue.then`; On Now program cells show Then; UP NEXT / THEN badges on upcoming cells; channel column, quick-tune rails, list rows, NOW PLAYING strip, and watch HUDs (inline + fullscreen) include Then. Sports Hub league news shelf: ESPN `/news` fetch + mapping, store load/stale/error, league-scoped shelf under Standings. Feature parity moved: Live TV guide Then browsing; Sports league headlines shelf.
 
+### Round 28 — 2026-12-31
+
+Live TV channel zap HUD peek: drag progress + adjacent-channel card (NEXT/PREVIOUS + On Now) on inline watch; settle card after swipe or prev/next; fullscreen live vertical swipe zaps with the same peek (brightness gesture stays on VOD). Sports Hub league news: favorite-team name extract + mention match, prioritize favorites, All / My teams filter chips, YOUR TEAM card badge. Feature parity moved: Live TV zap chrome; Sports favorite-team headlines.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files. 0 temporary `Silo*` UI typealiases.
@@ -120,4 +124,4 @@ Live TV guide Then cues: `thenProgram` / `thenCaption` + `GuideNowCue.then`; On 
 
 ## Next
 
-Provider-backed Listen catalogs; remote AI Understory provider; Live TV channel zap HUD peek; Sports Hub favorite-team news filter.
+Provider-backed Listen catalogs; remote AI Understory provider; Live TV zap number entry / OSD; Sports Hub team-specific news deep link from Home.

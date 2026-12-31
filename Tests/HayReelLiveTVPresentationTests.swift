@@ -120,6 +120,51 @@ struct HayReelLiveTVPresentationTests {
         precondition(HayReelLiveTVPresentation.channelZapOffset(translationY: 60) == -1)
         precondition(HayReelLiveTVPresentation.channelZapOffset(translationY: -20) == nil)
         precondition(HayReelLiveTVPresentation.channelZapOffset(translationY: 20) == nil)
+        precondition(HayReelLiveTVPresentation.channelZapDragProgress(translationY: 0) == 0)
+        precondition(HayReelLiveTVPresentation.channelZapDragProgress(translationY: -28) == 0.5)
+        precondition(HayReelLiveTVPresentation.channelZapDragProgress(translationY: 112) == 1)
+        precondition(HayReelLiveTVPresentation.channelZapSettleSeconds > 0)
+        let nextPeek = HayReelLiveTVPresentation.channelZapPeek(
+            offset: 1,
+            current: a,
+            channels: [a, dead, b, c],
+            programs: { ch in
+                ch.id == "b"
+                    ? [EPGProgram(
+                        id: "b-now", channelID: "b", title: "Evening News",
+                        startDate: now.addingTimeInterval(-600),
+                        endDate: now.addingTimeInterval(1_800), synopsis: nil)]
+                    : []
+            },
+            at: now)
+        precondition(nextPeek?.direction == .next)
+        precondition(nextPeek?.channelName == "B")
+        precondition(nextPeek?.programTitle == "Evening News")
+        precondition(nextPeek?.direction.eyebrow == "NEXT CHANNEL")
+        precondition(nextPeek?.accessibilityLabel.contains("Next channel") == true)
+        precondition(nextPeek?.accessibilityLabel.contains("Evening News") == true)
+        let prevPeek = HayReelLiveTVPresentation.channelZapPeek(
+            offset: -1,
+            current: c,
+            channels: [a, b, c],
+            programs: { _ in [] },
+            at: now)
+        precondition(prevPeek?.direction == .previous)
+        precondition(prevPeek?.channelName == "B")
+        precondition(prevPeek?.subtitle == "Live")
+        precondition(prevPeek?.direction.eyebrow == "PREVIOUS CHANNEL")
+        precondition(
+            HayReelLiveTVPresentation.channelZapPeek(
+                offset: 1, current: c, channels: [a, b, c],
+                programs: { _ in [] }, at: now) == nil)
+        let settled = HayReelLiveTVPresentation.channelZapSettledPeek(
+            channel: channel("espn"),
+            programs: [program],
+            direction: .next,
+            at: now)
+        precondition(settled.channelName == "ESPN")
+        precondition(settled.programTitle == "SportsCenter")
+        precondition(settled.direction == .next)
         precondition(
             HayReelLiveTVPresentation.failedTuneBannerTitle(channelName: "ESPN")
                 == "Couldn't play ESPN")

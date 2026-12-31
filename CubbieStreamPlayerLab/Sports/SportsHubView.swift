@@ -20,6 +20,8 @@ struct SportsHubView: View {
     @State private var channelQuery = ""
     @State private var now = Date.now
     @State private var expandedStandingGroups: Set<String> = []
+    /// When true and the selected league has favorite teams, league news shows only matching headlines.
+    @State private var leagueNewsFavoritesOnly = false
 
     private var selectedEvent: SportsEvent? { store.events.first { $0.id == selectedEventID } }
     private var selectedFeedGame: SportsFeedGame? { store.feedGames.first { $0.id == selectedFeedID } }
@@ -202,8 +204,44 @@ struct SportsHubView: View {
     @ViewBuilder
     private var leagueNewsSection: some View {
         if let league = store.selectedLeague {
+            let favoriteNames = SportsHubPresentation.favoriteTeamNames(
+                from: store.favoriteTeams, league: league)
+            let prioritized = SportsHubPresentation.prioritizedLeagueNews(
+                store.leagueNews,
+                favoriteTeamNames: favoriteNames,
+                favoritesOnly: leagueNewsFavoritesOnly,
+                limit: 6)
+            let favoriteMatchCount = store.leagueNews.filter {
+                SportsHubPresentation.articleMentionsFavorite($0, teamNames: favoriteNames)
+            }.count
             VStack(alignment: .leading, spacing: 12) {
-                shelfTitle(SportsHubPresentation.leagueNewsShelfTitle(for: league))
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    shelfTitle(SportsHubPresentation.leagueNewsShelfTitle(for: league))
+                    if let badge = SportsHubPresentation.leagueNewsFavoriteBadgeTitle(
+                        matchCount: favoriteMatchCount
+                    ) {
+                        Text(badge)
+                            .font(.caption2.weight(.bold))
+                            .tracking(0.4)
+                            .foregroundStyle(HayReelColor.secondaryText)
+                    }
+                }
+                if !favoriteNames.isEmpty, SportsFeedMapping.supportsLeagueNews(league) {
+                    HStack(spacing: 8) {
+                        leagueNewsFilterChip(
+                            title: "All",
+                            selected: !leagueNewsFavoritesOnly) {
+                            leagueNewsFavoritesOnly = false
+                        }
+                        leagueNewsFilterChip(
+                            title: "My teams",
+                            selected: leagueNewsFavoritesOnly) {
+                            leagueNewsFavoritesOnly = true
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("sports.leagueNews.filter")
+                }
                 if !SportsFeedMapping.supportsLeagueNews(league) {
                     Text("Headlines are not published for \(league.rawValue) on this feed.")
                         .font(.subheadline)
@@ -216,17 +254,49 @@ struct SportsHubView: View {
                     Text("No league headlines right now.")
                         .font(.subheadline)
                         .foregroundStyle(HayReelColor.secondaryText)
+                } else if prioritized.isEmpty, leagueNewsFavoritesOnly {
+                    Text("No headlines mention your favorite teams right now.")
+                        .font(.subheadline)
+                        .foregroundStyle(HayReelColor.secondaryText)
                 } else {
                     if store.leagueNewsStale {
                         Label("Saved headlines; feed may have changed", systemImage: "clock.arrow.circlepath")
                             .font(.caption).foregroundStyle(HayReelColor.secondaryText)
                     }
-                    ForEach(Array(store.leagueNews.prefix(6).enumerated()), id: \.offset) { _, article in
-                        newsArticleCard(article)
+                    ForEach(Array(prioritized.enumerated()), id: \.offset) { _, article in
+                        newsArticleCard(
+                            article,
+                            highlightFavorite: SportsHubPresentation.articleMentionsFavorite(
+                                article, teamNames: favoriteNames))
                     }
                 }
             }
+            .onChange(of: league.rawValue) { _, _ in
+                leagueNewsFavoritesOnly = false
+            }
         }
+    }
+
+    private func leagueNewsFilterChip(
+        title: String,
+        selected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(selected ? HayReelColor.background : HayReelColor.onSurface)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule().fill(selected ? HayReelColor.onSurface : HayReelColor.surface)
+                )
+                .overlay(
+                    Capsule().stroke(HayReelColor.outline.opacity(0.7), lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var standingsSection: some View {
@@ -927,11 +997,20 @@ struct SportsHubView: View {
     }
 
     @ViewBuilder
-    private func newsArticleCard(_ article: SportsFeedDetail.Article) -> some View {
+    private func newsArticleCard(
+        _ article: SportsFeedDetail.Article,
+        highlightFavorite: Bool = false
+    ) -> some View {
         let linked = article.url != nil
         let body = VStack(alignment: .leading, spacing: 4) {
+            if highlightFavorite {
+                Text("YOUR TEAM")
+                    .font(.caption2.weight(.heavy))
+                    .tracking(0.5)
+                    .foregroundStyle(HayReelColor.secondaryText)
+            }
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "newspaper")
+                Image(systemName: highlightFavorite ? "star.fill" : "newspaper")
                     .font(.subheadline)
                     .foregroundStyle(HayReelColor.secondaryText)
                     .padding(.top, 2)
@@ -970,19 +1049,27 @@ struct SportsHubView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(HayReelColor.outline.opacity(0.7), lineWidth: 1)
+                .stroke(
+                    highlightFavorite
+                        ? HayReelColor.onSurface.opacity(0.35)
+                        : HayReelColor.outline.opacity(0.7),
+                    lineWidth: highlightFavorite ? 1.5 : 1)
         )
 
+        let a11y = highlightFavorite
+            ? "Your team. \(SportsHubPresentation.newsAccessibilityLabel(for: article, now: now))"
+            : SportsHubPresentation.newsAccessibilityLabel(for: article, now: now)
         if let url = article.url {
             Link(destination: url) { body }
-                .accessibilityLabel(SportsHubPresentation.newsAccessibilityLabel(for: article, now: now))
+                .accessibilityLabel(a11y)
                 .accessibilityHint("Opens in Safari")
         } else {
             body
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel(SportsHubPresentation.newsAccessibilityLabel(for: article, now: now))
+                .accessibilityLabel(a11y)
         }
     }
+
 
     private func boxScoreTable(
         players: [SportsFeedDetail.Player],

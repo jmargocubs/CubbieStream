@@ -58,7 +58,7 @@ Listen hub: audiobooks + podcasts preview catalog, continue listening, favorites
 
 ### Round 14 — 2026-12-30
 
-Understory: on-device AI-style story captions during playback (density/style/language/spoiler-safe prefs), Settings hub + player chrome + Subtitles panel toggles. Remote AI cue providers can replace generated cues via `replaceCues`.
+Story captions (formerly labeled with Silo's Understory name): placeholder generated cues only, no real provider. User-visible entry points hidden in build 24 until a real HayReel implementation exists; dormant code retained, no Silo code.
 
 ### Round 15 — 2026-12-30
 
@@ -124,4 +124,4 @@ Live TV channel zap HUD peek: drag progress + adjacent-channel card (NEXT/PREVIO
 
 ## Next
 
-Provider-backed Listen catalogs; remote AI Understory provider; Live TV zap number entry / OSD; Sports Hub team-specific news deep link from Home.
+Provider-backed Listen catalogs; real HayReel story-caption provider (hidden until then); Live TV zap number entry / OSD; Sports Hub team-specific news deep link from Home.

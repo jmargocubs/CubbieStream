@@ -223,8 +223,20 @@ final class AetherPlaybackEngine: StreamPlaybackEngine {
     func load(_ source: PlaybackSource, startPosition: TimeInterval? = nil) async throws {
         diagnostics.state = .loading
         publish()
+        // Server HLS (remux/transcode) must bypass the FFmpeg probe and play
+        // natively, matching the known-good Kyro route; probing an m3u8 as a
+        // media file crashes before any segment fetch. Host owns transport,
+        // so autoplay stays off and PlaybackViewModel calls play() itself.
+        let container = source.container.lowercased()
+        let isHLS = container == "hls" || container == "m3u8"
+            || source.url.pathExtension.lowercased() == "m3u8"
+            || source.mode == .transcoding
+        PlaybackStartupTrace.event("aether_load_route_\(isHLS ? "native_hls" : "probe")_\(container)")
         try await player.load(url: source.url, startPosition: startPosition,
-                              options: .init(httpHeaders: source.httpHeaders))
+                              options: .init(httpHeaders: source.httpHeaders,
+                                             isLive: source.isLive,
+                                             nativeRemoteHLS: isHLS,
+                                             autoplay: false))
     }
 
     func play() { player.play() }

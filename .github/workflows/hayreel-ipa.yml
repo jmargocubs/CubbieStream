@@ -26,12 +26,12 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$PLATFORM" = "ios" ]; then
-            SCHEME=CubbieStreamPlayerLab; DEST='generic/platform=iOS'; CFG=Debug-iphoneos
+            SCHEME=CubbieStreamPlayerLab; DEST='generic/platform=iOS'; CFG=Release-iphoneos
           else
-            SCHEME=HayReelTV; DEST='generic/platform=tvOS'; CFG=Debug-appletvos
+            SCHEME=HayReelTV; DEST='generic/platform=tvOS'; CFG=Release-appletvos
           fi
           xcodebuild -project CubbieStreamPlayerLab.xcodeproj -scheme "$SCHEME" \
-            -configuration Debug -destination "$DEST" \
+            -configuration Release -destination "$DEST" \
             -derivedDataPath "$RUNNER_TEMP/dd" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tail -30
           APP=$(find "$RUNNER_TEMP/dd/Build/Products/$CFG" -maxdepth 1 -name '*.app' | head -1)
@@ -51,4 +51,4 @@ jobs:
           name: hayreel-ios-ipa
           path: ${{ runner.temp }}/HayReel-ios-unsigned.ipa
           retention-days: 7
-# trigger IPA rebuild build 23
+# trigger IPA rebuild build 24

@@ -50,7 +50,7 @@ struct UniversalHomeRail<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: HomeFeedMetrics.headerGap) {
-            SiloFeedSectionHeader(title: title, icon: nil)
+            HayReelFeedSectionHeader(title: title, icon: nil)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: HomeFeedMetrics.cardSpacing, content: content)
                     .padding(.horizontal, HomeFeedMetrics.gutter)
@@ -72,9 +72,9 @@ struct HomeServiceLogo: View {
             .frame(width: 64, height: 64)
             .background(AppPalette.surface)
             .clipShape(RoundedRectangle(cornerRadius: HomeFeedMetrics.posterRadius))
-            Text(service.name).font(.siloCaption).multilineTextAlignment(.center)
+            Text(service.name).font(.hayCaption).multilineTextAlignment(.center)
         }
-        .foregroundStyle(SiloColor.onSurface)
+        .foregroundStyle(HayReelColor.onSurface)
         .frame(width: 90)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(service.name)

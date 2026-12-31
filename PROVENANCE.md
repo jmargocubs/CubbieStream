@@ -1,6 +1,6 @@
 # HayReel provenance (iOS clean-room)
 
-Status: replacing Silo-adapted UI with original HayReel components. Behavior/API contracts only — no Silo or Kyro X fork code copied.
+Status: Silo-adapted UI Swift sources replaced with original HayReel components. Behavior/API contracts only — no Silo or Kyro X fork code copied.
 
 ## Done
 
@@ -18,28 +18,24 @@ Foundation tokens, artwork plan, browse/detail presentation, home card + series 
 
 ### Round 4 — 2026-12-30 (`ccac3fe`)
 
-Series episode chrome + detail screens moved onto HayReel (`SeriesDetailViews`, `MediaDetailView`, `IPTVVODViews`, `TrendingDetailView`).
+Series episode chrome + detail screens (`SeriesDetailViews`, `MediaDetailView`, `IPTVVODViews`, `TrendingDetailView`).
 
-### Round 5 — 2026-12-30
+### Round 5 — 2026-12-30 (`edc5fa1`)
 
-Browse / Movies / catalog source clean-room + Sports Hub favorites:
+Browse / Movies / catalog source (`HomeFeedViews` → `HayReelBrowseViews`, `MoviesTabView`, `MediaCatalogSourceView`). Sports MY TEAMS / MY LEAGUES.
 
-| Removed / cleared adapted file | HayReel replacement / status |
-|---|---|
-| `App/HomeFeedViews.swift` | `App/HayReelUI/HayReelBrowseViews.swift` |
-| `App/MoviesTabView.swift` | rewritten on HayReel chrome (playback/catalog logic kept) |
-| `App/MediaCatalogSourceView.swift` | rewritten on HayReel library chrome |
+### Round 6 — 2026-12-30
 
-Feature parity: Sports Hub MY TEAMS / MY LEAGUES shelves, LIVE Watch CTA, HayReel chrome throughout Sports Hub.
+HomeView extracted to `HayReelHomeView.swift` (HayReel chrome, Universal Home data pipeline kept). `AppViews.swift` Silo notice removed. Zero Swift files retain `Adapted from Silo`.
+
+Feature parity: Home sports shelf cards + header chips on HayReel chrome; Sports Hub favorites from Round 5.
 
 ## Remaining adapted (`Adapted from Silo`)
 
-1 file, ~3633 lines (HomeView slice only inside a larger player file):
+0 Swift files.
 
-`App/AppViews.swift` (HomeView donor-derived; player views are Kyro X original).
-
-Legal notices under `Legal/Silo/` stay until HomeView is replaced.
+`Legal/Silo/` notices retained for prior-build AGPL obligations until counsel clears removal.
 
 ## Next
 
-HomeView slice inside AppViews → HayReel home chrome (Universal Home shelves already Kyro X / HayReel).
+Live TV guide/grid polish; ports by behavior (downloads, Watch Together, requests, …). Temporary `Silo*` typealiases can be retired as call sites migrate.

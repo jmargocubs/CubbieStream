@@ -73,6 +73,19 @@ enum HayReelSportsDetailRoute: Equatable, Identifiable {
     }
 }
 
+/// Focus destination for the Sports manual IPTV channel picker (unverified stream).
+enum HayReelSportsManualPickerRoute: Equatable, Identifiable {
+    case guide(eventID: String)
+    case feed(gameID: String)
+
+    var id: String {
+        switch self {
+        case .guide(let eventID): "manual-guide|\(eventID)"
+        case .feed(let gameID): "manual-feed|\(gameID)"
+        }
+    }
+}
+
 /// Focus destination for Library title / collection detail.
 enum HayReelLibraryDetailRoute: Equatable, Identifiable {
     case item(id: String)
@@ -106,8 +119,9 @@ enum HayReelAudioDetailRoute: Equatable, Identifiable {
 
 /// tvOS shell session. Owns presentation state and currently drives Live TV (classic
 /// Home/Guide/Favorites/Channels/Search modes + in-player Details/Game/Guide) / Sports
-/// (Live Now confidence + ranked stream failover) / Library / Listen / Requests /
-/// Downloads / Watch Together / Notifications from the shared Domain and Sports catalog types.
+/// (Live Now confidence + ranked stream failover + manual channel pick + live score refresh) /
+/// Library / Listen / Requests / Downloads / Watch Together / Notifications from the shared
+/// Domain and Sports catalog types.
 /// Full provider wiring lands in a later round once the adapter stack is compiled into this target.
 @MainActor
 @Observable
@@ -117,6 +131,8 @@ final class HayReelSession {
     /// Survives channel zap / retune while the full-screen player cover stays up.
     var liveWatchChromeTab: HayReelLiveWatchChromeTab = .player
     var sportsDetail: HayReelSportsDetailRoute?
+    /// Unverified IPTV channel search for a live Sports matchup.
+    var sportsManualPicker: HayReelSportsManualPickerRoute?
     var libraryDetail: HayReelLibraryDetailRoute?
     var watchPartyDetail: HayReelWatchPartyRoute?
     var audioDetail: HayReelAudioDetailRoute?
@@ -142,7 +158,11 @@ final class HayReelSession {
     private(set) var sportsEvents: [SportsEvent] = []
     private(set) var feedGames: [SportsFeedGame] = []
     private(set) var feedLoading = false
+    /// True when the last scoreboard refresh failed and no fresh games replaced it.
+    private(set) var feedStale = false
     private(set) var feedError: String?
+    /// Last successful (or retained) Sports feed load used to throttle in-player refresh.
+    @ObservationIgnored private var lastSportsFeedRefreshAt: Date?
     private(set) var selectedLeague: SportsLeague?
     private(set) var selectedSoccerKey = "eng.1"
     /// Local calendar day used for Sports scoreboard / schedule browsing.
@@ -199,6 +219,7 @@ final class HayReelSession {
     @ObservationIgnored private var standingsGeneration = 0
     @ObservationIgnored private var standingsScope: String?
     @ObservationIgnored private var sportsGameDetailGeneration = 0
+    @ObservationIgnored private var sportsFeedRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var downloadPumpTask: Task<Void, Never>?
     @ObservationIgnored private var requestPumpTask: Task<Void, Never>?
 
@@ -931,6 +952,7 @@ final class HayReelSession {
     func watchSports(event: SportsEvent, channel: IPTVChannel, autoFailover: Bool = true) {
         recordRecent(channel)
         sportsDetail = nil
+        sportsManualPicker = nil
         pinSportsWatch(
             title: event.title,
             detail: "\(event.league.rawValue) · \(channel.name)",
@@ -966,6 +988,7 @@ final class HayReelSession {
         }
         recordRecent(channel)
         sportsDetail = nil
+        sportsManualPicker = nil
         pinSportsWatch(
             title: game.title,
             detail: "\(game.league.rawValue) · \(channel.name)",
@@ -979,6 +1002,100 @@ final class HayReelSession {
         )
         beginLiveFailover(selected: channel, queue: ordered, enabled: autoFailover && ordered.count > 1)
         playback = .live(channelID: channel.id)
+    }
+
+    func openSportsManualPicker(game: SportsFeedGame) {
+        guard SportsHubPresentation.allowsManualChannelPick(isLive: game.isLive, feedStale: feedStale) else {
+            return
+        }
+        sportsManualPicker = .feed(gameID: game.id)
+    }
+
+    func openSportsManualPicker(event: SportsEvent, now: Date = .now) {
+        guard SportsHubPresentation.allowsManualChannelPick(
+            isLive: event.isLive(at: now),
+            feedStale: false
+        ) else {
+            return
+        }
+        sportsManualPicker = .guide(eventID: event.id)
+    }
+
+    func dismissSportsManualPicker() {
+        sportsManualPicker = nil
+    }
+
+    /// Playable IPTV channels for the manual Sports picker (unverified contents).
+    func manualSportsChannels(
+        query: String,
+        excludingMatchedFrom matched: [IPTVChannel] = [],
+        limit: Int = 100
+    ) -> [IPTVChannel] {
+        let excluded = Set(matched.flatMap { ["\($0.providerID.uuidString)|\($0.id)", $0.id] })
+        return SportsHubPresentation.manualChannelCandidates(
+            from: channels,
+            query: query,
+            excludingIDs: excluded,
+            limit: limit
+        )
+    }
+
+    /// Explicit unverified IPTV pick for a live scoreboard game. No ranked failover.
+    func watchSportsManually(game: SportsFeedGame, channel: IPTVChannel, now: Date = .now) {
+        guard SportsHubPresentation.allowsManualChannelPick(isLive: game.isLive, feedStale: feedStale),
+              channel.streamURL != nil else { return }
+        let event = SportsHubPresentation.manualWatchEvent(for: game, channel: channel, now: now)
+        sportsManualPicker = nil
+        watchSports(event: event, channel: channel, autoFailover: false)
+        if var pinned = pinnedSportsWatch {
+            pinned.detail = "\(game.league.rawValue) · Manual · \(channel.name)"
+            pinnedSportsWatch = pinned
+        }
+    }
+
+    /// Explicit unverified IPTV pick for a guide-backed Sports event. No ranked failover.
+    func watchSportsManually(event: SportsEvent, channel: IPTVChannel, now: Date = .now) {
+        guard SportsHubPresentation.allowsManualChannelPick(
+            isLive: event.isLive(at: now),
+            feedStale: false
+        ), channel.streamURL != nil else { return }
+        let manual = SportsEvent(
+            id: event.id,
+            league: event.league,
+            title: event.title,
+            away: event.away,
+            home: event.home,
+            start: now.addingTimeInterval(-60),
+            end: now.addingTimeInterval(4 * 3600),
+            channels: [channel]
+        )
+        sportsManualPicker = nil
+        watchSports(event: manual, channel: channel, autoFailover: false)
+        if var pinned = pinnedSportsWatch {
+            pinned.detail = "\(event.league.rawValue) · Manual · \(channel.name)"
+            pinnedSportsWatch = pinned
+        }
+    }
+
+    /// Throttled scoreboard refresh while a Sports live session is open.
+    /// Returns true when a refresh was started.
+    @discardableResult
+    func refreshSportsFeedWhileWatching(
+        now: Date = .now,
+        minimumInterval: TimeInterval = SportsHubPresentation.liveScoreRefreshInterval
+    ) -> Bool {
+        guard showsSportsWatchChrome else { return false }
+        if let last = lastSportsFeedRefreshAt, now.timeIntervalSince(last) < minimumInterval {
+            return false
+        }
+        if feedLoading { return false }
+        sportsFeedRefreshTask?.cancel()
+        sportsFeedRefreshTask = Task { [weak self] in
+            await self?.refreshSportsFeed(now: now)
+            guard let self, let game = self.activeSportsWatchGame else { return }
+            await self.loadSportsGameDetail(for: game)
+        }
+        return true
     }
 
     /// Advance to the next ranked stream after a failed live/sports startup.
@@ -1718,6 +1835,11 @@ final class HayReelSession {
         guard generation == feedGeneration else { return }
         if !games.isEmpty || failures == 0 {
             feedGames = games.sorted { $0.start < $1.start }
+            feedStale = false
+            lastSportsFeedRefreshAt = now
+        } else if failures > 0 {
+            // Keep prior scores on screen but mark them stale so manual Watch stays locked.
+            feedStale = !feedGames.isEmpty
         }
         feedError = failures > 0 ? "Some sports feeds are unavailable." : nil
         feedLoading = false

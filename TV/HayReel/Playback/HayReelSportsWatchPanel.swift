@@ -20,6 +20,9 @@ struct HayReelSportsWatchPanel: View {
     let onToggleHome: () -> Void
     let onToggleLeague: () -> Void
     let onRetryDetail: () -> Void
+    let canChooseManually: Bool
+    let feedStale: Bool
+    let onChooseManually: () -> Void
     let onWatchLiveGame: (SportsFeedGame) -> Void
     let onOpenMatchup: (SportsFeedGame) -> Void
     let onOpenFullSports: () -> Void
@@ -29,6 +32,19 @@ struct HayReelSportsWatchPanel: View {
             VStack(alignment: .leading, spacing: 22) {
                 header
                 followRow
+                if canChooseManually {
+                    Button(action: onChooseManually) {
+                        Label("Choose channel manually", systemImage: "magnifyingglass")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                            .padding(.horizontal, 20)
+                    }
+                    .buttonStyle(.card)
+                } else if feedStale, game?.isLive == true {
+                    Text("Scoreboard data is stale — scores will refresh, then manual pick unlocks.")
+                        .font(.callout)
+                        .foregroundStyle(HayReelTheme.textSecondary)
+                }
                 if !sameLeagueLive.isEmpty {
                     alsoLiveSection
                 }

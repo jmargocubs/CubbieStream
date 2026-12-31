@@ -25,6 +25,7 @@ struct HayReelPlaybackView: View {
     }
 
     var body: some View {
+        @Bindable var session = session
         ZStack {
             playerSurface
 
@@ -110,6 +111,20 @@ struct HayReelPlaybackView: View {
         }
         .onReceive(clock) { date in
             now = date
+            if showsGameChrome {
+                _ = session.refreshSportsFeedWhileWatching(now: date)
+            }
+        }
+        .task(id: showsGameChrome) {
+            guard showsGameChrome else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(SportsHubPresentation.liveScoreRefreshInterval))
+                if Task.isCancelled { break }
+                _ = session.refreshSportsFeedWhileWatching(now: .now, minimumInterval: 0)
+            }
+        }
+        .fullScreenCover(item: $session.sportsManualPicker) { pickerRoute in
+            HayReelSportsManualChannelPicker(route: pickerRoute)
         }
         .onExitCommand {
             if watchTab != .player {
@@ -314,6 +329,18 @@ struct HayReelPlaybackView: View {
             },
             onRetryDetail: {
                 refreshSportsGameDetailIfNeeded(force: true)
+            },
+            canChooseManually: game.map {
+                SportsHubPresentation.allowsManualChannelPick(
+                    isLive: $0.isLive,
+                    feedStale: session.feedStale
+                )
+            } ?? false,
+            feedStale: session.feedStale,
+            onChooseManually: {
+                guard let game else { return }
+                session.openSportsManualPicker(game: game)
+                revealChrome()
             },
             onWatchLiveGame: { liveGame in
                 guard let channel = liveGame.channels.first else { return }

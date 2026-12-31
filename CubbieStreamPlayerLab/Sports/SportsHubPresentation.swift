@@ -26,6 +26,66 @@ enum SportsHubPresentation {
         "\(candidate.confidence.label) — \(candidate.evidence)"
     }
 
+    /// Manual IPTV picks are allowed only for a source-reported live game (or live guide event).
+    /// Stale scoreboard data must not open an unverified stream as if it were current.
+    static func allowsManualChannelPick(isLive: Bool, feedStale: Bool) -> Bool {
+        isLive && !feedStale
+    }
+
+    static let manualSelectionNotice =
+        "Manual selection — channel contents are not verified as this event."
+
+    /// Searchable IPTV lineup for an unverified Sports pick. Matched event streams can be
+    /// excluded so the list focuses on alternate channels.
+    static func manualChannelCandidates(
+        from channels: [IPTVChannel],
+        query: String,
+        excludingIDs: Set<String> = [],
+        limit: Int = 100
+    ) -> [IPTVChannel] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var rows: [IPTVChannel] = []
+        rows.reserveCapacity(min(limit, channels.count))
+        for channel in channels where channel.streamURL != nil {
+            let key = "\(channel.providerID.uuidString)|\(channel.id)"
+            if excludingIDs.contains(channel.id) || excludingIDs.contains(key) { continue }
+            if !needle.isEmpty {
+                let haystack = [channel.name, channel.number, channel.category]
+                    .compactMap { $0 }
+                    .joined(separator: " ")
+                guard haystack.range(
+                    of: needle,
+                    options: [.caseInsensitive, .diacriticInsensitive]
+                ) != nil else { continue }
+            }
+            rows.append(channel)
+            if rows.count >= limit { break }
+        }
+        return rows
+    }
+
+    /// Builds a one-channel Sports watch event for an explicit manual pick.
+    /// Failover stays disabled because the user chose this channel alone.
+    static func manualWatchEvent(
+        for game: SportsFeedGame,
+        channel: IPTVChannel,
+        now: Date = .now
+    ) -> SportsEvent {
+        SportsEvent(
+            id: game.id,
+            league: game.league,
+            title: game.title,
+            away: game.away,
+            home: game.home,
+            start: now.addingTimeInterval(-60),
+            end: now.addingTimeInterval(4 * 3600),
+            channels: [channel]
+        )
+    }
+
+    /// Minimum gap between in-player Sports scoreboard refreshes while a live game is open.
+    static let liveScoreRefreshInterval: TimeInterval = 120
+
     /// Relative start label for scheduled games (nil when already started or final).
     static func countdown(until start: Date, now: Date = .now) -> String? {
         let seconds = start.timeIntervalSince(now)

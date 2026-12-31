@@ -7,6 +7,7 @@ struct HayReelSportsEventDetailView: View {
     let route: HayReelSportsDetailRoute
 
     var body: some View {
+        @Bindable var session = session
         ZStack {
             HayReelBackdrop()
             ScrollView {
@@ -27,6 +28,9 @@ struct HayReelSportsEventDetailView: View {
         }
         .onExitCommand {
             session.dismissSportsDetail()
+        }
+        .fullScreenCover(item: $session.sportsManualPicker) { pickerRoute in
+            HayReelSportsManualChannelPicker(route: pickerRoute)
         }
     }
 
@@ -283,9 +287,24 @@ struct HayReelSportsEventDetailView: View {
             HayReelSectionHeader(
                 title: "Watch",
                 subtitle: channels.isEmpty
-                    ? "No matched Live TV streams yet. Open the guide or wait for a feed match."
+                    ? "No matched Live TV streams yet. Choose a channel manually or open the guide."
                     : "Streams are ranked by match confidence. Startup failures try the next stream."
             )
+            if canChooseManually {
+                Button {
+                    openManualPicker()
+                } label: {
+                    Label("Choose channel manually", systemImage: "magnifyingglass")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+                        .padding(.horizontal, 24)
+                }
+                .buttonStyle(.card)
+            } else if session.feedStale, case .game(let game) = content, game.isLive {
+                Text("Scoreboard data is stale — refresh Sports before picking an unverified channel.")
+                    .font(.callout)
+                    .foregroundStyle(HayReelTheme.textSecondary)
+            }
             if channels.isEmpty {
                 Button {
                     session.dismissSportsDetail()
@@ -342,6 +361,34 @@ struct HayReelSportsEventDetailView: View {
             }
         }
         .focusSection()
+    }
+
+    private var canChooseManually: Bool {
+        switch content {
+        case .game(let game):
+            return SportsHubPresentation.allowsManualChannelPick(
+                isLive: game.isLive,
+                feedStale: session.feedStale
+            )
+        case .event(let event):
+            return SportsHubPresentation.allowsManualChannelPick(
+                isLive: event.isLive(at: .now),
+                feedStale: false
+            )
+        case .missing:
+            return false
+        }
+    }
+
+    private func openManualPicker() {
+        switch content {
+        case .game(let game):
+            session.openSportsManualPicker(game: game)
+        case .event(let event):
+            session.openSportsManualPicker(event: event)
+        case .missing:
+            break
+        }
     }
 
     private var closeRow: some View {

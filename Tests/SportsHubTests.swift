@@ -257,6 +257,30 @@ struct SportsHubTests {
         )
         precondition(alsoLive.map(\.id) == [otherLive.id], "same-league live excludes active game")
 
+        precondition(SportsHubPresentation.allowsManualChannelPick(isLive: true, feedStale: false))
+        precondition(!SportsHubPresentation.allowsManualChannelPick(isLive: true, feedStale: true),
+                     "stale scoreboard must not unlock manual Watch")
+        precondition(!SportsHubPresentation.allowsManualChannelPick(isLive: false, feedStale: false),
+                     "scheduled games do not offer manual Watch")
+        let alt = channel("alt-espn", name: "ESPN Deportes")
+        let news = channel("news", name: "CNN HD")
+        let noURL = IPTVChannel(
+            id: "dead", providerID: firstProvider, guideID: nil, name: "Dead Feed",
+            streamURL: nil, logoURL: nil, category: "Sports", number: "9")
+        let manualRows = SportsHubPresentation.manualChannelCandidates(
+            from: [ranked[0].channel, alt, news, noURL],
+            query: "espn",
+            excludingIDs: [ranked[0].channel.id],
+            limit: 100
+        )
+        precondition(manualRows.map(\.id) == ["alt-espn"],
+                     "manual search filters by name and skips matched / non-playable rows")
+        let manualEvent = SportsHubPresentation.manualWatchEvent(
+            for: live, channel: alt, now: now)
+        precondition(manualEvent.channels.map(\.id) == ["alt-espn"])
+        precondition(manualEvent.id == live.id && manualEvent.isLive(at: now))
+        precondition(SportsHubPresentation.liveScoreRefreshInterval == 120)
+
         print("SportsHubTests passed")
     }
 }

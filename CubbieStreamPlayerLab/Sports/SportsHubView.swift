@@ -819,11 +819,16 @@ struct SportsHubView: View {
                     Text("No players listed for this team filter.")
                         .font(.caption).foregroundStyle(HayReelColor.secondaryText)
                 } else {
-                    ForEach(Array(players.enumerated()), id: \.offset) { _, player in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(player.name) · \(player.team)").font(.subheadline)
-                            Text(player.line).font(.caption).foregroundStyle(HayReelColor.secondaryText)
+                    let columns = SportsHubPresentation.boxScoreColumnLabels(from: players)
+                    if columns.isEmpty {
+                        ForEach(Array(players.enumerated()), id: \.offset) { _, player in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(player.name) · \(player.team)").font(.subheadline)
+                                Text(player.line).font(.caption).foregroundStyle(HayReelColor.secondaryText)
+                            }
                         }
+                    } else {
+                        boxScoreTable(players: players, columns: columns)
                     }
                 }
             }
@@ -857,23 +862,120 @@ struct SportsHubView: View {
             } else {
                 Text("HEADLINES").font(.headline)
                 ForEach(detail.news.indices, id: \.self) { index in
-                    let article = detail.news[index]
-                    if let url = article.url {
-                        Link(destination: url) {
-                            Label(article.title, systemImage: "newspaper")
-                                .font(.subheadline)
-                                .multilineTextAlignment(.leading)
-                        }
-                    } else {
-                        Label(article.title, systemImage: "newspaper")
-                            .font(.subheadline)
-                    }
+                    newsArticleCard(detail.news[index])
                 }
             }
         } else if !store.detailLoading, store.detailError == nil {
             Text("News is unavailable for this game.")
                 .font(.caption).foregroundStyle(HayReelColor.secondaryText)
         }
+    }
+
+    @ViewBuilder
+    private func newsArticleCard(_ article: SportsFeedDetail.Article) -> some View {
+        let body = VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "newspaper")
+                    .font(.subheadline)
+                    .foregroundStyle(HayReelColor.secondaryText)
+                    .padding(.top, 2)
+                Text(article.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(HayReelColor.onSurface)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let meta = SportsHubPresentation.newsMetaLine(for: article, now: now) {
+                Text(meta)
+                    .font(.caption2)
+                    .foregroundStyle(HayReelColor.secondaryText)
+                    .padding(.leading, 28)
+            }
+            if let summary = article.summary, !summary.isEmpty {
+                Text(summary)
+                    .font(.caption)
+                    .foregroundStyle(HayReelColor.secondaryText)
+                    .lineLimit(3)
+                    .padding(.leading, 28)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(HayReelColor.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(HayReelColor.outline.opacity(0.7), lineWidth: 1)
+        )
+
+        if let url = article.url {
+            Link(destination: url) { body }
+                .accessibilityLabel(article.title)
+        } else {
+            body
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(article.title)
+        }
+    }
+
+    private func boxScoreTable(
+        players: [SportsFeedDetail.Player],
+        columns: [String]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("Player")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(HayReelColor.secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                ForEach(columns, id: \.self) { label in
+                    Text(label)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(HayReelColor.secondaryText)
+                        .frame(width: 36, alignment: .trailing)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            }
+            ForEach(Array(players.enumerated()), id: \.offset) { _, player in
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(player.name)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(HayReelColor.onSurface)
+                            .lineLimit(1)
+                        if !player.team.isEmpty {
+                            Text(player.team)
+                                .font(.caption2)
+                                .foregroundStyle(HayReelColor.secondaryText)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    ForEach(columns, id: \.self) { label in
+                        Text(SportsHubPresentation.boxScoreValue(for: player, label: label))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(HayReelColor.onSurface)
+                            .frame(width: 36, alignment: .trailing)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(player.name). \(player.line)")
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(HayReelColor.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(HayReelColor.outline.opacity(0.7), lineWidth: 1)
+        )
     }
 
     @ViewBuilder

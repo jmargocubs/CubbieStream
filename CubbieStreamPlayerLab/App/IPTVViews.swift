@@ -1333,6 +1333,12 @@ struct IPTVChannelDetailView: View {
                 .frame(height: 3)
                 .accessibilityHidden(true)
             }
+            if let upNext = hud.upNextCaption {
+                Text(upNext)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)

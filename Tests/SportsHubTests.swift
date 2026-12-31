@@ -240,6 +240,79 @@ struct SportsHubTests {
         precondition(!SportsHubPresentation.showsJumpToLive(selectedDay: now, now: now))
         precondition(SportsHubPresentation.isSameScheduleDay(now, SportsHubPresentation.startOfScheduleDay(now)))
 
+        let columnPlayers: [SportsFeedDetail.Player] = [
+            .init(name: "Tatum", team: "Boston Celtics", line: "28 PTS · 8 REB", columns: [
+                .init(label: "MIN", value: "36"),
+                .init(label: "PTS", value: "28"),
+                .init(label: "REB", value: "8"),
+                .init(label: "AST", value: "5")
+            ]),
+            .init(name: "Brown", team: "Boston Celtics", line: "22 PTS · 4 REB", columns: [
+                .init(label: "MIN", value: "34"),
+                .init(label: "PTS", value: "22"),
+                .init(label: "REB", value: "4"),
+                .init(label: "AST", value: "3"),
+                .init(label: "STL", value: "1")
+            ])
+        ]
+        precondition(
+            SportsHubPresentation.boxScoreColumnLabels(from: columnPlayers, limit: 4)
+                == ["MIN", "PTS", "REB", "AST"])
+        precondition(
+            SportsHubPresentation.boxScoreColumnLabels(from: columnPlayers, limit: 6)
+                == ["MIN", "PTS", "REB", "AST", "STL"])
+        precondition(SportsHubPresentation.boxScoreValue(for: columnPlayers[0], label: "PTS") == "28")
+        precondition(SportsHubPresentation.boxScoreValue(for: columnPlayers[0], label: "STL") == "—")
+
+        let summaryJSON = Data(#"""
+        {
+          "header": { "id": "fixture.detail" },
+          "boxscore": {
+            "players": [{
+              "team": { "displayName": "Boston Celtics" },
+              "statistics": [{
+                "names": ["MIN", "PTS", "REB"],
+                "athletes": [{
+                  "athlete": { "displayName": "Tatum" },
+                  "stats": ["36", "28", "8"]
+                }]
+              }]
+            }]
+          },
+          "news": {
+            "articles": [{
+              "headline": "Celtics hold on",
+              "description": "Boston closes it out.",
+              "published": "2026-12-30T20:15:00Z",
+              "byline": "ESPN",
+              "links": { "web": { "href": "https://www.espn.com/example" } }
+            }]
+          }
+        }
+        """#.utf8)
+        do {
+            let mapped = try SportsFeedMapping.detail(summaryJSON, expectedID: "fixture.detail")
+            precondition(mapped.players.count == 1)
+            precondition(mapped.players[0].columns.map(\.label) == ["MIN", "PTS", "REB"])
+            precondition(mapped.players[0].columns.map(\.value) == ["36", "28", "8"])
+            precondition(mapped.players[0].line.contains("28 PTS"))
+            precondition(mapped.news.count == 1)
+            precondition(mapped.news[0].summary == "Boston closes it out.")
+            precondition(mapped.news[0].byline == "ESPN")
+            precondition(mapped.news[0].publishedAt != nil)
+            precondition(mapped.news[0].url?.host == "www.espn.com")
+            let published = mapped.news[0].publishedAt!
+            let meta = SportsHubPresentation.newsMetaLine(
+                for: mapped.news[0],
+                now: published.addingTimeInterval(3_600))
+            precondition(meta == "ESPN · 1 hr ago")
+        } catch {
+            preconditionFailure("detail mapping failed: \(error)")
+        }
+        precondition(
+            SportsHubPresentation.relativePublished(
+                now.addingTimeInterval(-90), now: now) == "1 min ago")
+
         print("SportsHubTests passed")
     }
 }

@@ -236,6 +236,74 @@ enum SportsHubPresentation {
         return Array(awayPlayers.prefix(limitPerTeam)) + Array(homePlayers.prefix(limitPerTeam))
     }
 
+    /// Column labels for a compact box-score table, preserving ESPN section order.
+    static func boxScoreColumnLabels(
+        from players: [SportsFeedDetail.Player],
+        limit: Int = 6
+    ) -> [String] {
+        guard limit > 0 else { return [] }
+        var seen = Set<String>()
+        var labels: [String] = []
+        for player in players {
+            for column in player.columns {
+                let key = column.label.lowercased()
+                guard !seen.contains(key) else { continue }
+                seen.insert(key)
+                labels.append(column.label)
+                if labels.count >= limit { return labels }
+            }
+        }
+        return labels
+    }
+
+    /// Cell value for a box-score column; "—" when that label was not published for the player.
+    static func boxScoreValue(
+        for player: SportsFeedDetail.Player,
+        label: String
+    ) -> String {
+        let expected = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !expected.isEmpty else { return "—" }
+        if let match = player.columns.first(where: {
+            $0.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == expected
+        }) {
+            return match.value
+        }
+        return "—"
+    }
+
+    /// Byline · relative publish time for a news card (nil when neither is available).
+    static func newsMetaLine(
+        for article: SportsFeedDetail.Article,
+        now: Date = .now
+    ) -> String? {
+        var parts: [String] = []
+        if let byline = article.byline?.trimmingCharacters(in: .whitespacesAndNewlines), !byline.isEmpty {
+            parts.append(byline)
+        }
+        if let published = article.publishedAt {
+            parts.append(relativePublished(published, now: now))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    static func relativePublished(_ date: Date, now: Date = .now) -> String {
+        let seconds = Int(now.timeIntervalSince(date))
+        if seconds < 60 { return "Just now" }
+        if seconds < 3_600 {
+            let minutes = max(1, seconds / 60)
+            return minutes == 1 ? "1 min ago" : "\(minutes) min ago"
+        }
+        if seconds < 86_400 {
+            let hours = max(1, seconds / 3_600)
+            return hours == 1 ? "1 hr ago" : "\(hours) hr ago"
+        }
+        if seconds < 86_400 * 7 {
+            let days = max(1, seconds / 86_400)
+            return days == 1 ? "Yesterday" : "\(days) days ago"
+        }
+        return date.formatted(date: .abbreviated, time: .omitted)
+    }
+
     private static func teamMatches(_ team: String, expected: String) -> Bool {
         let left = team.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let right = expected.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

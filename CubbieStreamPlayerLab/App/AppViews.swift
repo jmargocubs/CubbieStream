@@ -1772,6 +1772,12 @@ struct FullScreenPlaybackView: View {
                         .frame(height: 4)
                         .accessibilityHidden(true)
                     }
+                    if let upNext = hud.upNextCaption {
+                        Text(upNext)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .lineLimit(2)
+                    }
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(hud.accessibilityLabel)

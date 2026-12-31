@@ -100,6 +100,10 @@ Live TV watch HUD (LIVE badge, channel, ON NOW title/remaining, progress) on the
 
 Fullscreen Live TV HUD via `LiveTVProgramSurface` on `PlaybackCoordinator` (IPTVService pushes EPG; player chrome reads it). Fullscreen shows LIVE + channel + ON NOW/remaining + progress; system Now Playing prefers programme title. Feature parity moved: Live TV fullscreen playback chrome.
 
+### Round 25 — 2026-12-31
+
+Sports Hub News cards (summary / byline / relative publish time) + structured player box-score table from ESPN section names. Live TV watch HUD (inline + fullscreen) shows UP NEXT from the program surface. Feature parity moved: Sports news/box-score depth; Live TV playback Up Next chrome.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files. 0 temporary `Silo*` UI typealiases.
@@ -108,4 +112,4 @@ Fullscreen Live TV HUD via `LiveTVProgramSurface` on `PlaybackCoordinator` (IPTV
 
 ## Next
 
-Provider-backed Listen catalogs; remote AI Understory provider; Sports Hub deeper polish (news tab content, box-score depth).
+Provider-backed Listen catalogs; remote AI Understory provider; Sports Hub news deep-links / standings polish; Live TV guide cell Up Next cues.

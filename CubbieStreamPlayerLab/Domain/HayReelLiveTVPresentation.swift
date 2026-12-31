@@ -83,18 +83,33 @@ enum HayReelLiveTVPresentation {
         let programTitle: String?
         let remaining: String?
         let progress: Double?
+        /// Next programme title after the current window (nil when unknown).
+        let upNextTitle: String?
 
         var subtitle: String {
             HayReelLiveTVPresentation.nowPlayingStripSubtitle(
                 programTitle: programTitle, remaining: remaining)
         }
 
+        var upNextCaption: String? {
+            guard let upNextTitle else { return nil }
+            let trimmed = upNextTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            return "Up next · \(trimmed)"
+        }
+
         var accessibilityLabel: String {
+            var base: String
             if let programTitle, !programTitle.isEmpty {
                 let rest = remaining.map { " · \($0)" } ?? ""
-                return "\(channelName). On now \(programTitle)\(rest)"
+                base = "\(channelName). On now \(programTitle)\(rest)"
+            } else {
+                base = "\(channelName). Live"
             }
-            return "\(channelName). Live"
+            if let upNextCaption {
+                return "\(base). \(upNextCaption)"
+            }
+            return base
         }
     }
 
@@ -126,7 +141,21 @@ enum HayReelLiveTVPresentation {
             channelName: channel.name,
             programTitle: current?.title,
             remaining: current.map { remainingText(for: $0, at: now) },
-            progress: current.map { IPTVGuideProgramText.progress($0, at: now) })
+            progress: current.map { IPTVGuideProgramText.progress($0, at: now) },
+            upNextTitle: upNextProgram(after: current, in: programs, at: now)?.title)
+    }
+
+    /// Next scheduled programme after the current window (or after `now` when nothing is current).
+    static func upNextProgram(
+        after current: EPGProgram?,
+        in programs: [EPGProgram],
+        at now: Date
+    ) -> EPGProgram? {
+        let threshold = current?.endDate ?? now
+        return programs
+            .filter { $0.startDate >= threshold && $0.endDate > now }
+            .sorted { $0.startDate < $1.startDate }
+            .first
     }
 
     static func watchHUD(channel: IPTVChannel, surface: ProgramSurface?, at now: Date) -> WatchHUD {

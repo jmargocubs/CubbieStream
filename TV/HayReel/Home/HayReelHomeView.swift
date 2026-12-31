@@ -30,7 +30,7 @@ struct HayReelHomeView: View {
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(HayReelTheme.textPrimary)
             Text(session.usingPreviewCatalog
-                 ? "Preview catalog — connect IPTV in Settings to use your channels."
+                 ? "Preview catalog — tune a channel to play through AetherEngine. IPTV connects in a later round."
                  : "Your movies, shows, live TV, and sports.")
                 .font(.title3)
                 .foregroundStyle(HayReelTheme.textSecondary)

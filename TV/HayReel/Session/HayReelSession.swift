@@ -48,6 +48,9 @@ final class HayReelSession {
     var selectedTab: HayReelTab = .home
     var playback: HayReelPlaybackRoute?
 
+    /// Shared AetherEngine host so channel zap reuses one engine across tunes.
+    let player = HayReelPlayerController()
+
     private(set) var channels: [IPTVChannel] = []
     private(set) var programsByChannelID: [String: [EPGProgram]] = [:]
     private(set) var favoriteChannelIDs: Set<String> = []
@@ -177,7 +180,16 @@ final class HayReelSession {
     }
 
     func zap(offset: Int) {
-        guard case .live(let channelID) = playback,
+        let channelID: String?
+        switch playback {
+        case .live(let id):
+            channelID = id
+        case .sports(_, let id):
+            channelID = id
+        case nil:
+            channelID = nil
+        }
+        guard let channelID,
               let index = visibleChannels.firstIndex(where: { $0.id == channelID })
         else { return }
         let count = visibleChannels.count
@@ -193,6 +205,7 @@ final class HayReelSession {
     }
 
     func dismissPlayback() {
+        player.stop()
         playback = nil
     }
 

@@ -46,7 +46,7 @@ struct HayReelLiveTVGuideView: View {
                     .font(.largeTitle.weight(.bold))
                     .foregroundStyle(HayReelTheme.textPrimary)
                 Text(session.usingPreviewCatalog
-                     ? "Preview channels — focus a row, click to tune, use the zap bar to change channel."
+                     ? "Preview channels — focus a row to tune (AetherEngine). Up/Down zaps while playing."
                      : "\(session.visibleChannels.count) channels")
                     .font(.callout)
                     .foregroundStyle(HayReelTheme.textSecondary)

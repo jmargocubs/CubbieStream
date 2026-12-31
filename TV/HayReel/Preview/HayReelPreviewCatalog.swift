@@ -6,6 +6,12 @@ import Foundation
 enum HayReelPreviewCatalog {
     static let providerID = UUID(uuidString: "A1B2C3D4-E5F6-7890-ABCD-EF1234567890")!
 
+    /// Public Apple HLS sample used so preview tunes exercise AetherEngine without a provider.
+    /// Real IPTV stream URLs replace this once `IPTVService` is wired into the tvOS target.
+    static let previewStreamURL = URL(
+        string: "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8"
+    )!
+
     static func channels(now: Date = .now) -> [IPTVChannel] {
         let specs: [(String, String, String, String?)] = [
             ("espn", "ESPN", "Sports", "1"),
@@ -30,7 +36,7 @@ enum HayReelPreviewCatalog {
                 providerID: providerID,
                 guideID: id,
                 name: name,
-                streamURL: URL(string: "https://example.invalid/live/\(id).m3u8"),
+                streamURL: previewStreamURL,
                 logoURL: nil,
                 category: category,
                 number: number

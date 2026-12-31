@@ -43,7 +43,14 @@ struct HayReelSettingsView: View {
                 .buttonStyle(.card)
                 .disabled(session.feedLoading)
 
-                Text("AetherEngine is linked for this tvOS target via the private patched fork.")
+                infoCard(
+                    title: "Playback",
+                    detail: session.player.engineVersion.isEmpty
+                        ? "AetherEngine linked (jmargocubs fork @ 420ceccb). First tune creates the engine."
+                        : "AetherEngine \(session.player.engineVersion) · last status: \(session.player.statusText)"
+                )
+
+                Text("Preview channels stream Apple’s public HLS sample so Live TV and Sports tunes exercise the engine before IPTV is connected.")
                     .font(.callout)
                     .foregroundStyle(HayReelTheme.textSecondary)
             }

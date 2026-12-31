@@ -96,6 +96,10 @@ Live TV NOW PLAYING sticky strip while browsing Home/Guide/Channels with mini or
 
 Live TV watch HUD (LIVE badge, channel, ON NOW title/remaining, progress) on the inline player + vertical swipe channel zap; `previousPlayableChannel` helper. Sports schedule Yesterday/Today/Tomorrow chips + Jump to Live (DatePicker kept for other days). Feature parity moved: Live TV playback chrome / zap; Sports schedule browsing.
 
+### Round 24 — 2026-12-31
+
+Fullscreen Live TV HUD via `LiveTVProgramSurface` on `PlaybackCoordinator` (IPTVService pushes EPG; player chrome reads it). Fullscreen shows LIVE + channel + ON NOW/remaining + progress; system Now Playing prefers programme title. Feature parity moved: Live TV fullscreen playback chrome.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files. 0 temporary `Silo*` UI typealiases.
@@ -104,4 +108,4 @@ Live TV watch HUD (LIVE badge, channel, ON NOW title/remaining, progress) on the
 
 ## Next
 
-Fullscreen live HUD (needs IPTV program surface on the player); provider-backed Listen catalogs; remote AI Understory provider.
+Provider-backed Listen catalogs; remote AI Understory provider; Sports Hub deeper polish (news tab content, box-score depth).

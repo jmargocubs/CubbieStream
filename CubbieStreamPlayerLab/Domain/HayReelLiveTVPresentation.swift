@@ -98,6 +98,28 @@ enum HayReelLiveTVPresentation {
         }
     }
 
+    /// EPG window for the active live channel, owned by Live TV and read by player chrome.
+    /// Fullscreen / system Now Playing use this surface — they do not own the guide catalog.
+    struct ProgramSurface: Equatable, Sendable {
+        let channelID: String
+        let providerID: UUID
+        let programs: [EPGProgram]
+
+        init(channel: IPTVChannel, programs: [EPGProgram]) {
+            channelID = channel.id
+            providerID = channel.providerID
+            self.programs = programs
+        }
+
+        func matches(_ channel: IPTVChannel) -> Bool {
+            channel.id == channelID && channel.providerID == providerID
+        }
+
+        func programs(for channel: IPTVChannel) -> [EPGProgram] {
+            matches(channel) ? programs : []
+        }
+    }
+
     static func watchHUD(channel: IPTVChannel, programs: [EPGProgram], at now: Date) -> WatchHUD {
         let current = programs.first { $0.isCurrent(at: now) }
         return WatchHUD(
@@ -105,6 +127,18 @@ enum HayReelLiveTVPresentation {
             programTitle: current?.title,
             remaining: current.map { remainingText(for: $0, at: now) },
             progress: current.map { IPTVGuideProgramText.progress($0, at: now) })
+    }
+
+    static func watchHUD(channel: IPTVChannel, surface: ProgramSurface?, at now: Date) -> WatchHUD {
+        watchHUD(channel: channel, programs: surface?.programs(for: channel) ?? [], at: now)
+    }
+
+    /// Lock-screen / Control Center title: prefer ON NOW programme when known.
+    static func nowPlayingTitle(channelName: String, programTitle: String?) -> String {
+        let program = programTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !program.isEmpty { return program }
+        let channel = channelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return channel.isEmpty ? "Live TV" : channel
     }
 
     /// Minimum vertical drag (points) that zaps to an adjacent channel.

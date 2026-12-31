@@ -53,6 +53,23 @@ struct CubbieStreamRootView: View {
         return "\(sports)|\(feed)|\(teams)|\(favorites)|\(iptv.guideRevision)|\(prefs.isEnabled)|\(prefs.sportsEnabled)|\(prefs.liveTVEnabled)|\(prefs.sportsLead.rawValue)|\(prefs.liveTVLead.rawValue)"
     }
 
+    private var liveProgramSurfaceTaskKey: String {
+        let channel = playback.currentLiveChannel
+        return "\(channel?.providerID.uuidString ?? "")|\(channel?.id ?? "")|\(iptv.guideRevision)"
+    }
+
+    /// Pushes the active channel's EPG window onto the player for fullscreen / Now Playing chrome.
+    private func syncLiveProgramSurface() {
+        guard let channel = playback.currentLiveChannel else {
+            playback.updateLiveProgramSurface(nil)
+            return
+        }
+        playback.updateLiveProgramSurface(
+            HayReelLiveTVPresentation.ProgramSurface(
+                channel: channel,
+                programs: iptv.programs(for: channel)))
+    }
+
     var body: some View {
         Group {
         TabView(selection: $model.selectedTab) {
@@ -182,6 +199,22 @@ struct CubbieStreamRootView: View {
                 // view must take a new identity or it keeps the stopped engine's surface.
                 FullScreenPlaybackView(model: session, playback: playback, service: model.libraryService)
                     .id(ObjectIdentifier(session))
+            }
+        }
+        .onChange(of: playback.currentLiveChannel?.id) { _, _ in
+            syncLiveProgramSurface()
+        }
+        .onChange(of: playback.currentLiveChannel?.providerID) { _, _ in
+            syncLiveProgramSurface()
+        }
+        .onChange(of: iptv.guideRevision) { _, _ in
+            syncLiveProgramSurface()
+        }
+        .task(id: liveProgramSurfaceTaskKey) {
+            syncLiveProgramSurface()
+            if let channel = playback.currentLiveChannel {
+                await iptv.loadShortGuide(for: channel)
+                syncLiveProgramSurface()
             }
         }
         .onChange(of: model.libraryService.isAuthenticated) { _, authenticated in
@@ -1564,29 +1597,28 @@ struct FullScreenPlaybackView: View {
                     .background(Color.red.opacity(0.7), in: RoundedRectangle(cornerRadius: 8))
             }
 
-            // Title, with the episode line underneath for TV.
-            VStack(alignment: .leading, spacing: 3) {
+            // Title / Live ON NOW chrome, with the episode line underneath for TV.
+            Group {
                 if model.source.isLive {
-                    Text("LIVE")
-                        .font(.caption2.weight(.bold)).tracking(1.2)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(.red, in: Capsule())
-                }
-                let currentItem = model.mediaItem ?? playback.currentItem
-                Text(playerTitle(for: currentItem))
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                if let meta = episodeMetaLine(for: currentItem) {
-                    Text(meta)
-                        .font(.callout)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .lineLimit(1)
-                } else if let year = currentItem?.year, currentItem?.kind == .movie {
-                    Text(String(year))
-                        .font(.callout)
-                        .foregroundStyle(.white.opacity(0.85))
+                    liveFullscreenWatchHUD
+                } else {
+                    let currentItem = model.mediaItem ?? playback.currentItem
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(playerTitle(for: currentItem))
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                        if let meta = episodeMetaLine(for: currentItem) {
+                            Text(meta)
+                                .font(.callout)
+                                .foregroundStyle(.white.opacity(0.85))
+                                .lineLimit(1)
+                        } else if let year = currentItem?.year, currentItem?.kind == .movie {
+                            Text(String(year))
+                                .font(.callout)
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+                    }
                 }
             }
             .shadow(color: .black.opacity(0.4), radius: 3)
@@ -1701,6 +1733,65 @@ struct FullScreenPlaybackView: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(label)
+    }
+
+    /// LIVE badge + channel + ON NOW title/remaining + progress from the program surface.
+    @ViewBuilder
+    private var liveFullscreenWatchHUD: some View {
+        if let channel = playback.currentLiveChannel {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                let hud = HayReelLiveTVPresentation.watchHUD(
+                    channel: channel,
+                    surface: playback.liveProgramSurface,
+                    at: context.date)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("LIVE")
+                        .font(.caption2.weight(.bold))
+                        .tracking(1.2)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.red, in: Capsule())
+                    Text(hud.channelName)
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                    Text(hud.subtitle)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .lineLimit(2)
+                    if let progress = hud.progress {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(.white.opacity(0.25))
+                                Capsule()
+                                    .fill(.white)
+                                    .frame(width: max(4, geo.size.width * progress))
+                            }
+                        }
+                        .frame(height: 4)
+                        .accessibilityHidden(true)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(hud.accessibilityLabel)
+                .accessibilityIdentifier("player.live.watchHUD")
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("LIVE")
+                    .font(.caption2.weight(.bold))
+                    .tracking(1.2)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(.red, in: Capsule())
+                Text(playback.title ?? "Live TV")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+            }
+        }
     }
 
     /// Series name for an episode; the episode line carries the rest.

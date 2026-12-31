@@ -149,6 +149,10 @@ final class HayReelSession {
     private(set) var programsByChannelID: [String: [EPGProgram]] = [:]
     private(set) var favoriteChannelIDs: Set<String> = []
     private(set) var recentChannelIDs: [String] = []
+    /// Classic last-channel / swap partner (the channel Last returns to).
+    private(set) var lastChannelID: String?
+    /// Ordered Sports matchup keys (`feed|…` / `guide|…`) for the Recently Watched rail.
+    private(set) var recentSportsMatchKeys: [String] = []
     /// Classic Live TV destinations (Home / Guide / Favorites / Channels / Search).
     private(set) var liveTVMode: LiveTVMode = .home
     private(set) var guideCategory: String?
@@ -244,6 +248,8 @@ final class HayReelSession {
 
     private static let favoritesKey = "hayreel.tv.favorites"
     private static let recentsKey = "hayreel.tv.recents"
+    private static let lastChannelKey = "hayreel.tv.lastChannel"
+    private static let recentSportsKey = "hayreel.tv.sports.recentMatches"
     private static let leaguesKey = "hayreel.tv.sports.leagues"
     private static let teamsKey = "hayreel.tv.sports.teams"
     private static let soccerKey = "hayreel.tv.sports.soccer"
@@ -256,6 +262,8 @@ final class HayReelSession {
         self.defaults = defaults
         favoriteChannelIDs = Set(defaults.stringArray(forKey: Self.favoritesKey) ?? [])
         recentChannelIDs = defaults.stringArray(forKey: Self.recentsKey) ?? []
+        lastChannelID = defaults.string(forKey: Self.lastChannelKey)
+        recentSportsMatchKeys = defaults.stringArray(forKey: Self.recentSportsKey) ?? []
         favoriteLeagues = Set(defaults.stringArray(forKey: Self.leaguesKey) ?? [])
         favoriteTeams = Set(defaults.stringArray(forKey: Self.teamsKey) ?? [])
         if let savedSoccer = defaults.string(forKey: Self.soccerKey),
@@ -1005,7 +1013,37 @@ final class HayReelSession {
         publishTopShelf()
     }
 
+    /// Channel Last returns to (nil when unset or already on that channel).
+    var lastChannel: IPTVChannel? {
+        HayReelLiveTVPresentation.lastChannelPartner(
+            currentID: activeLiveChannel?.id,
+            partnerID: lastChannelID,
+            in: channels
+        )
+    }
+
+    var canSwapLastChannel: Bool { lastChannel != nil }
+
+    private func rememberLastChannelPartner(beforeTuningTo channel: IPTVChannel) {
+        let fromID = activeLiveChannel?.id
+        guard let partnerID = HayReelLiveTVPresentation.lastChannelPartnerID(
+            afterTuningFrom: fromID,
+            to: channel.id
+        ) else { return }
+        lastChannelID = partnerID
+        defaults.set(partnerID, forKey: Self.lastChannelKey)
+    }
+
+    /// Classic last-channel swap. Returns false when no partner is available.
+    @discardableResult
+    func swapToLastChannel(autoFailover: Bool = true) -> Bool {
+        guard let partner = lastChannel else { return false }
+        tune(to: partner, autoFailover: autoFailover)
+        return true
+    }
+
     func tune(to channel: IPTVChannel, autoFailover: Bool = true) {
+        rememberLastChannelPartner(beforeTuningTo: channel)
         recordRecent(channel)
         clearLiveTuneNotice()
         let context = liveFailoverContext(for: channel)
@@ -1056,13 +1094,53 @@ final class HayReelSession {
     }
 
     func openSportsDetail(event: SportsEvent) {
+        rememberSportsMatch(guideEventID: event.id)
         clearSportsGameDetail()
         sportsDetail = .guide(eventID: event.id)
     }
 
     func openSportsDetail(game: SportsFeedGame) {
+        rememberSportsMatch(feedGameID: game.id)
         clearSportsGameDetail()
         sportsDetail = .feed(gameID: game.id)
+    }
+
+    /// Living-room Recently Watched cards resolved against the current feed + guide catalogs.
+    func sportsRecentlyWatchedCards(now: Date = .now) -> [SportsHubPresentation.RecentlyWatchedCard] {
+        let guideEvents = liveSportsEvents + upcomingSportsEvents
+        return SportsHubPresentation.recentlyWatchedCards(
+            keys: recentSportsMatchKeys,
+            feedGames: feedGames,
+            guideEvents: guideEvents,
+            now: now
+        )
+    }
+
+    func openRecentlyWatchedCard(_ card: SportsHubPresentation.RecentlyWatchedCard) {
+        switch card.kind {
+        case .feed(let gameID):
+            if let game = feedGame(id: gameID) {
+                openSportsDetail(game: game)
+            }
+        case .guide(let eventID):
+            if let event = sportsEvent(id: eventID) {
+                openSportsDetail(event: event)
+            }
+        }
+    }
+
+    private func rememberSportsMatch(feedGameID: String) {
+        let key = SportsHubPresentation.recentlyWatchedFeedKey(gameID: feedGameID)
+        recentSportsMatchKeys = SportsHubPresentation.rememberingRecentlyWatchedKey(
+            key, in: recentSportsMatchKeys)
+        defaults.set(recentSportsMatchKeys, forKey: Self.recentSportsKey)
+    }
+
+    private func rememberSportsMatch(guideEventID: String) {
+        let key = SportsHubPresentation.recentlyWatchedGuideKey(eventID: guideEventID)
+        recentSportsMatchKeys = SportsHubPresentation.rememberingRecentlyWatchedKey(
+            key, in: recentSportsMatchKeys)
+        defaults.set(recentSportsMatchKeys, forKey: Self.recentSportsKey)
     }
 
     func dismissSportsDetail() {
@@ -1100,7 +1178,16 @@ final class HayReelSession {
 
     /// Live matchups use the sports playback route; otherwise tune the channel as Live TV.
     /// Ranked event streams fail over automatically when startup fails.
-    func watchSports(event: SportsEvent, channel: IPTVChannel, autoFailover: Bool = true) {
+    func watchSports(
+        event: SportsEvent,
+        channel: IPTVChannel,
+        autoFailover: Bool = true,
+        recordMatch: Bool = true
+    ) {
+        if recordMatch {
+            rememberSportsMatch(guideEventID: event.id)
+        }
+        rememberLastChannelPartner(beforeTuningTo: channel)
         recordRecent(channel)
         sportsDetail = nil
         sportsManualPicker = nil
@@ -1122,6 +1209,7 @@ final class HayReelSession {
     }
 
     func watchSports(game: SportsFeedGame, channel: IPTVChannel, autoFailover: Bool = true) {
+        rememberSportsMatch(feedGameID: game.id)
         if let event = game.watchEvent() {
             // Prefer scored candidates when present so failover walks confidence order.
             let orderedChannels: [IPTVChannel]
@@ -1135,9 +1223,15 @@ final class HayReelSession {
                 away: event.away, home: event.home, start: event.start, end: event.end,
                 channels: rankedSportsChannels(selected: channel, from: orderedChannels)
             )
-            watchSports(event: orderedEvent, channel: channel, autoFailover: autoFailover)
+            watchSports(
+                event: orderedEvent,
+                channel: channel,
+                autoFailover: autoFailover,
+                recordMatch: false
+            )
             return
         }
+        rememberLastChannelPartner(beforeTuningTo: channel)
         recordRecent(channel)
         sportsDetail = nil
         sportsManualPicker = nil
@@ -1199,7 +1293,8 @@ final class HayReelSession {
               channel.streamURL != nil else { return }
         let event = SportsHubPresentation.manualWatchEvent(for: game, channel: channel, now: now)
         sportsManualPicker = nil
-        watchSports(event: event, channel: channel, autoFailover: false)
+        rememberSportsMatch(feedGameID: game.id)
+        watchSports(event: event, channel: channel, autoFailover: false, recordMatch: false)
         if var pinned = pinnedSportsWatch {
             pinned.detail = "\(game.league.rawValue) · Manual · \(channel.name)"
             pinnedSportsWatch = pinned

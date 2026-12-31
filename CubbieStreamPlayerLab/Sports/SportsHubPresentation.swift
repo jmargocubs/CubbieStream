@@ -1230,4 +1230,145 @@ enum SportsHubPresentation {
     static func scheduleTonightEmptyMessage(dayLabel: String) -> String {
         "No evening tip-offs on \(dayLabel)."
     }
+
+    // MARK: - Recently watched matchups
+
+    static var recentlyWatchedShelfTitle: String { "Recently Watched" }
+
+    static var recentlyWatchedEmptySubtitle: String {
+        "Open a matchup or tune a game to build this rail."
+    }
+
+    static var recentlyWatchedMaxCount: Int { 12 }
+
+    static func recentlyWatchedShelfSubtitle(count: Int) -> String? {
+        guard count > 0 else { return nil }
+        return count == 1 ? "1 recent matchup" : "\(count) recent matchups"
+    }
+
+    /// Stable key for a scoreboard game in the living-room recent rail.
+    static func recentlyWatchedFeedKey(gameID: String) -> String {
+        "feed|\(gameID)"
+    }
+
+    /// Stable key for a guide-backed sports event.
+    static func recentlyWatchedGuideKey(eventID: String) -> String {
+        "guide|\(eventID)"
+    }
+
+    enum RecentlyWatchedKind: Equatable, Sendable {
+        case feed(gameID: String)
+        case guide(eventID: String)
+    }
+
+    static func parseRecentlyWatchedKey(_ key: String) -> RecentlyWatchedKind? {
+        if key.hasPrefix("feed|") {
+            let id = String(key.dropFirst(5))
+            guard !id.isEmpty else { return nil }
+            return .feed(gameID: id)
+        }
+        if key.hasPrefix("guide|") {
+            let id = String(key.dropFirst(6))
+            guard !id.isEmpty else { return nil }
+            return .guide(eventID: id)
+        }
+        return nil
+    }
+
+    /// Insert `key` at the front of the recent list (deduped, bounded).
+    static func rememberingRecentlyWatchedKey(
+        _ key: String,
+        in existing: [String],
+        limit: Int = recentlyWatchedMaxCount
+    ) -> [String] {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, parseRecentlyWatchedKey(trimmed) != nil else {
+            return Array(existing.prefix(limit))
+        }
+        var next = existing.filter { $0 != trimmed }
+        next.insert(trimmed, at: 0)
+        return Array(next.prefix(max(0, limit)))
+    }
+
+    struct RecentlyWatchedCard: Equatable, Identifiable, Sendable {
+        let id: String
+        let kind: RecentlyWatchedKind
+        let league: SportsLeague
+        let title: String
+        let detail: String
+        let badge: String?
+        let start: Date
+
+        var accessibilityLabel: String {
+            var parts = [league.rawValue, title, detail]
+            if let badge { parts.insert(badge, at: 0) }
+            return parts.joined(separator: ". ")
+        }
+    }
+
+    static func recentlyWatchedCard(
+        for game: SportsFeedGame,
+        now: Date = .now
+    ) -> RecentlyWatchedCard {
+        RecentlyWatchedCard(
+            id: recentlyWatchedFeedKey(gameID: game.id),
+            kind: .feed(gameID: game.id),
+            league: game.league,
+            title: game.title,
+            detail: scheduleCardDetail(for: game, now: now),
+            badge: game.isLive ? "LIVE" : (game.state == .final ? "FINAL" : scheduleTipOffBadge(for: game, now: now)),
+            start: game.start
+        )
+    }
+
+    static func recentlyWatchedCard(
+        for event: SportsEvent,
+        now: Date = .now
+    ) -> RecentlyWatchedCard {
+        let live = event.isLive(at: now)
+        let detail: String
+        if live {
+            detail = "Live · \(event.start.formatted(date: .omitted, time: .shortened))"
+        } else if event.start > now {
+            detail = event.start.formatted(date: .abbreviated, time: .shortened)
+        } else {
+            detail = "Ended · \(event.start.formatted(date: .abbreviated, time: .shortened))"
+        }
+        return RecentlyWatchedCard(
+            id: recentlyWatchedGuideKey(eventID: event.id),
+            kind: .guide(eventID: event.id),
+            league: event.league,
+            title: event.title,
+            detail: detail,
+            badge: live ? "LIVE" : nil,
+            start: event.start
+        )
+    }
+
+    /// Resolve ordered recent keys against the current feed + guide catalogs.
+    static func recentlyWatchedCards(
+        keys: [String],
+        feedGames: [SportsFeedGame],
+        guideEvents: [SportsEvent],
+        now: Date = .now,
+        limit: Int = recentlyWatchedMaxCount
+    ) -> [RecentlyWatchedCard] {
+        let feedByID = Dictionary(uniqueKeysWithValues: feedGames.map { ($0.id, $0) })
+        let guideByID = Dictionary(uniqueKeysWithValues: guideEvents.map { ($0.id, $0) })
+        var cards: [RecentlyWatchedCard] = []
+        cards.reserveCapacity(min(keys.count, limit))
+        for key in keys {
+            guard cards.count < limit else { break }
+            guard let kind = parseRecentlyWatchedKey(key) else { continue }
+            switch kind {
+            case .feed(let gameID):
+                guard let game = feedByID[gameID] else { continue }
+                cards.append(recentlyWatchedCard(for: game, now: now))
+            case .guide(let eventID):
+                guard let event = guideByID[eventID] else { continue }
+                cards.append(recentlyWatchedCard(for: event, now: now))
+            }
+        }
+        return cards
+    }
 }

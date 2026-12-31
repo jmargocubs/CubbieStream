@@ -677,6 +677,52 @@ struct HayReelLiveTVPresentationTests {
             HayReelLiveTVPresentation.guideEarlierButtonTitle == "Earlier")
         precondition(HayReelLiveTVPresentation.guideLaterButtonTitle == "Later")
 
+        // Last channel (classic swap partner).
+        precondition(HayReelLiveTVPresentation.lastChannelButtonTitle == "Last")
+        precondition(HayReelLiveTVPresentation.lastChannelEyebrow == "LAST CHANNEL")
+        precondition(
+            HayReelLiveTVPresentation.lastChannelPartnerID(
+                afterTuningFrom: nil, to: "espn") == nil)
+        precondition(
+            HayReelLiveTVPresentation.lastChannelPartnerID(
+                afterTuningFrom: "espn", to: "espn") == nil)
+        precondition(
+            HayReelLiveTVPresentation.lastChannelPartnerID(
+                afterTuningFrom: "espn", to: "espn2") == "espn")
+        let lastESPN = channel("espn")
+        let lastESPN2 = channel("espn2")
+        let lastPartner = HayReelLiveTVPresentation.lastChannelPartner(
+            currentID: "espn2",
+            partnerID: "espn",
+            in: [lastESPN, lastESPN2])
+        precondition(lastPartner?.id == "espn")
+        precondition(
+            HayReelLiveTVPresentation.lastChannelPartner(
+                currentID: "espn",
+                partnerID: "espn",
+                in: [lastESPN, lastESPN2]) == nil)
+        precondition(
+            HayReelLiveTVPresentation.lastChannelPartner(
+                currentID: "espn",
+                partnerID: "missing",
+                in: [lastESPN, lastESPN2]) == nil)
+        let lastPeek = HayReelLiveTVPresentation.lastChannelPeek(
+            channel: lastESPN,
+            programs: [program, nextProgram],
+            at: now)
+        precondition(lastPeek.direction == .last)
+        precondition(lastPeek.direction.eyebrow == "LAST CHANNEL")
+        precondition(lastPeek.direction.accessibilityVerb == "Last channel")
+        precondition(lastPeek.channelName == "ESPN")
+        precondition(
+            HayReelLiveTVPresentation.lastChannelAccessibilityLabel(
+                partnerName: "ESPN", available: true)
+                == "Last. Return to ESPN")
+        precondition(
+            HayReelLiveTVPresentation.lastChannelAccessibilityLabel(
+                partnerName: nil, available: false)
+                .contains("Unavailable"))
+
         print("HayReelLiveTVPresentationTests passed")
     }
 }

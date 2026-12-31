@@ -12,6 +12,10 @@ struct HayReelLiveWatchPanel: View {
     let onPrevious: () -> Void
     let onNext: () -> Void
     var onChannelNumber: (() -> Void)? = nil
+    /// Classic last-channel swap when a partner is available.
+    var lastChannelName: String? = nil
+    var canSwapLastChannel: Bool = false
+    var onLastChannel: (() -> Void)? = nil
     /// First Up Next listing can pin Remind Me into Alerts (channel + program id).
     var remindedUpcomingIDs: Set<String> = []
     var onToggleUpcomingReminder: ((Build111LiveTVWatchDetails.Airing) -> Void)? = nil
@@ -161,6 +165,24 @@ struct HayReelLiveWatchPanel: View {
                 Label("Next", systemImage: "chevron.down")
             }
             .buttonStyle(.bordered)
+            if let onLastChannel {
+                Button(action: onLastChannel) {
+                    Label(
+                        HayReelLiveTVPresentation.lastChannelButtonTitle,
+                        systemImage: "arrow.left.arrow.right"
+                    )
+                }
+                .buttonStyle(.bordered)
+                .disabled(!canSwapLastChannel)
+                .opacity(canSwapLastChannel ? 1 : 0.45)
+                .accessibilityLabel(
+                    HayReelLiveTVPresentation.lastChannelAccessibilityLabel(
+                        partnerName: lastChannelName,
+                        available: canSwapLastChannel
+                    )
+                )
+                .accessibilityIdentifier("hayreel.live.watch.last")
+            }
             if let onChannelNumber {
                 Button(action: onChannelNumber) {
                     Label(

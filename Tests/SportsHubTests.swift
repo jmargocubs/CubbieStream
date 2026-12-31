@@ -966,6 +966,55 @@ struct SportsHubTests {
         precondition(
             SportsHubPresentation.scheduleTonightChipTitle == "Tonight")
 
+        // Recently Watched matchup rail.
+        precondition(
+            SportsHubPresentation.recentlyWatchedShelfTitle == "Recently Watched")
+        precondition(
+            SportsHubPresentation.recentlyWatchedShelfSubtitle(count: 1)
+                == "1 recent matchup")
+        precondition(
+            SportsHubPresentation.recentlyWatchedShelfSubtitle(count: 3)
+                == "3 recent matchups")
+        let feedKey = SportsHubPresentation.recentlyWatchedFeedKey(gameID: liveScored.id)
+        let guideKey = SportsHubPresentation.recentlyWatchedGuideKey(eventID: "guide.1")
+        precondition(feedKey == "feed|\(liveScored.id)")
+        precondition(guideKey == "guide|guide.1")
+        precondition(
+            SportsHubPresentation.parseRecentlyWatchedKey(feedKey)
+                == .feed(gameID: liveScored.id))
+        precondition(
+            SportsHubPresentation.parseRecentlyWatchedKey(guideKey)
+                == .guide(eventID: "guide.1"))
+        precondition(SportsHubPresentation.parseRecentlyWatchedKey("bogus") == nil)
+        let remembered = SportsHubPresentation.rememberingRecentlyWatchedKey(
+            feedKey, in: [guideKey, feedKey, "feed|old"])
+        precondition(remembered.first == feedKey)
+        precondition(remembered.filter { $0 == feedKey }.count == 1)
+        precondition(remembered.count <= SportsHubPresentation.recentlyWatchedMaxCount)
+        let guideEvent = SportsEvent(
+            id: "guide.1",
+            league: .nba,
+            title: "Heat vs Bulls",
+            away: "Miami Heat",
+            home: "Chicago Bulls",
+            start: now.addingTimeInterval(3_600),
+            end: now.addingTimeInterval(6_000),
+            channels: [channel("recent-guide", name: "ESPN")])
+        let recentCards = SportsHubPresentation.recentlyWatchedCards(
+            keys: [feedKey, guideKey, "feed|missing", "guide|missing"],
+            feedGames: [liveScored, eveningGame],
+            guideEvents: [guideEvent],
+            now: now)
+        precondition(recentCards.map(\.id) == [feedKey, guideKey])
+        precondition(recentCards[0].badge == "LIVE")
+        precondition(recentCards[0].title == liveScored.title)
+        precondition(recentCards[1].league == .nba)
+        precondition(recentCards[1].title == "Heat vs Bulls")
+        let feedCard = SportsHubPresentation.recentlyWatchedCard(for: eveningGame, now: now)
+        precondition(feedCard.id == SportsHubPresentation.recentlyWatchedFeedKey(
+            gameID: eveningGame.id))
+        precondition(feedCard.badge != "LIVE")
+
         print("SportsHubTests passed")
     }
 }

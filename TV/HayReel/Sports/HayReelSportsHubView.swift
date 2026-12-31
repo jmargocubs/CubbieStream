@@ -18,6 +18,7 @@ struct HayReelSportsHubView: View {
             VStack(alignment: .leading, spacing: 32) {
                 header
                 nowWatchingStrip
+                recentlyWatchedShelf
                 startingSoonShelf
                 liveNowEntry
                 scheduleDayStrip
@@ -216,6 +217,93 @@ struct HayReelSportsHubView: View {
             }
         }
         .focusSection()
+    }
+
+    private var recentlyWatchedShelf: some View {
+        let cards = session.sportsRecentlyWatchedCards()
+        return VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: SportsHubPresentation.recentlyWatchedShelfTitle,
+                subtitle: cards.isEmpty
+                    ? SportsHubPresentation.recentlyWatchedEmptySubtitle
+                    : SportsHubPresentation.recentlyWatchedShelfSubtitle(count: cards.count)
+            )
+            if cards.isEmpty {
+                Text("Open Scores & Schedule or Live Now to start a history.")
+                    .font(.callout)
+                    .foregroundStyle(HayReelTheme.textSecondary)
+                    .accessibilityIdentifier("hayreel.sports.recentlyWatched.empty")
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 24) {
+                        ForEach(cards) { card in
+                            Button {
+                                session.openRecentlyWatchedCard(card)
+                            } label: {
+                                recentlyWatchedCard(card)
+                            }
+                            .buttonStyle(.card)
+                            .accessibilityLabel(card.accessibilityLabel)
+                            .accessibilityIdentifier(
+                                "hayreel.sports.recentlyWatched.\(card.id)"
+                            )
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+            }
+        }
+        .focusSection()
+        .accessibilityIdentifier("hayreel.sports.recentlyWatched")
+    }
+
+    private func recentlyWatchedCard(
+        _ card: SportsHubPresentation.RecentlyWatchedCard
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                if let badge = card.badge {
+                    Text(badge)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(
+                            badge == "LIVE" ? HayReelTheme.live : HayReelTheme.accent
+                        )
+                } else {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.caption)
+                        .foregroundStyle(HayReelTheme.accent)
+                }
+                Spacer()
+                Text(card.league.rawValue)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(HayReelTheme.textSecondary)
+            }
+            Text(card.title)
+                .font(.headline)
+                .foregroundStyle(HayReelTheme.textPrimary)
+                .lineLimit(2)
+            Text(card.detail)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(HayReelTheme.textSecondary)
+                .lineLimit(2)
+            Text(card.start.formatted(date: .omitted, time: .shortened))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(HayReelTheme.textSecondary)
+        }
+        .padding(24)
+        .frame(
+            width: HayReelTheme.shelfCardWidth,
+            height: HayReelTheme.shelfCardHeight,
+            alignment: .topLeading
+        )
+        .background(
+            HayReelTheme.surfaceElevated,
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(HayReelTheme.accent.opacity(0.35), lineWidth: 1)
+        )
     }
 
     private var startingSoonShelf: some View {

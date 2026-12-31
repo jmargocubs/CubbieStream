@@ -293,12 +293,15 @@ enum HayReelLiveTVPresentation {
             case previous, next
             /// Direct tune from the living-room channel-number pad (not adjacent zap).
             case number
+            /// Classic last-channel / swap return (not adjacent zap).
+            case last
 
             var eyebrow: String {
                 switch self {
                 case .previous: return "PREVIOUS CHANNEL"
                 case .next: return "NEXT CHANNEL"
                 case .number: return "CHANNEL"
+                case .last: return HayReelLiveTVPresentation.lastChannelEyebrow
                 }
             }
 
@@ -307,6 +310,7 @@ enum HayReelLiveTVPresentation {
                 case .previous: return "Previous channel"
                 case .next: return "Next channel"
                 case .number: return "Tuned channel"
+                case .last: return "Last channel"
                 }
             }
 
@@ -1276,5 +1280,66 @@ enum HayReelLiveTVPresentation {
         components.minute = minute
         components.second = 0
         return calendar.date(from: components) ?? day
+    }
+
+    // MARK: - Last channel (swap)
+
+    /// Focus-first Last control title on Guide / player chrome.
+    static var lastChannelButtonTitle: String { "Last" }
+
+    /// Settle / peek eyebrow when returning via Last.
+    static var lastChannelEyebrow: String { "LAST CHANNEL" }
+
+    static var lastChannelEmptyAccessibilityHint: String {
+        "Unavailable until you change channels"
+    }
+
+    /// Partner id after leaving `fromID` for `toID`. Nil when there is no swap (same id / missing from).
+    static func lastChannelPartnerID(
+        afterTuningFrom fromID: String?,
+        to toID: String
+    ) -> String? {
+        guard let fromID else { return nil }
+        let from = fromID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let to = toID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !from.isEmpty, !to.isEmpty, from != to else { return nil }
+        return from
+    }
+
+    /// Resolve the stored partner against the catalog, excluding the channel already on screen.
+    static func lastChannelPartner(
+        currentID: String?,
+        partnerID: String?,
+        in channels: [IPTVChannel]
+    ) -> IPTVChannel? {
+        guard let partnerID else { return nil }
+        let partner = partnerID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !partner.isEmpty else { return nil }
+        if let currentID, currentID == partner { return nil }
+        return channels.first { $0.id == partner }
+    }
+
+    /// Peek card for a Last-channel return (or preview of the stored partner).
+    static func lastChannelPeek(
+        channel: IPTVChannel,
+        programs: [EPGProgram],
+        at now: Date
+    ) -> ChannelZapPeek {
+        channelZapSettledPeek(
+            channel: channel,
+            programs: programs,
+            direction: .last,
+            at: now
+        )
+    }
+
+    static func lastChannelAccessibilityLabel(
+        partnerName: String?,
+        available: Bool
+    ) -> String {
+        guard available, let partnerName, !partnerName.isEmpty else {
+            return "\(lastChannelButtonTitle). \(lastChannelEmptyAccessibilityHint)"
+        }
+        return "\(lastChannelButtonTitle). Return to \(partnerName)"
     }
 }

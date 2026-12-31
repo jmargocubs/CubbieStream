@@ -268,6 +268,28 @@ struct HayReelPlaybackView: View {
         presentChannelZapSettle(peek)
     }
 
+    /// Classic last-channel swap from in-player chrome.
+    private func performLastChannel() {
+        guard route.supportsChannelZap else { return }
+        guard session.swapToLastChannel() else {
+            revealChrome()
+            return
+        }
+        revealChrome()
+        guard let channelID = liveChannelID,
+              let channel = session.channel(id: channelID) else {
+            clearChannelZapPeek(animated: true)
+            return
+        }
+        let programs = session.liveSurfacePrograms(for: channel)
+        let peek = HayReelLiveTVPresentation.lastChannelPeek(
+            channel: channel,
+            programs: programs.isEmpty ? session.programs(for: channel) : programs,
+            at: now
+        )
+        presentChannelZapSettle(peek)
+    }
+
     private func presentChannelZapSettle(_ peek: HayReelLiveTVPresentation.ChannelZapPeek) {
         channelZapSettleTask?.cancel()
         withAnimation(.easeOut(duration: 0.16)) {
@@ -412,6 +434,11 @@ struct HayReelPlaybackView: View {
                 },
                 onChannelNumber: {
                     openChannelNumberPad()
+                },
+                lastChannelName: session.lastChannel?.name,
+                canSwapLastChannel: session.canSwapLastChannel,
+                onLastChannel: {
+                    performLastChannel()
                 },
                 remindedUpcomingIDs: Set(
                     details.upcoming.compactMap { airing in
@@ -619,6 +646,25 @@ struct HayReelPlaybackView: View {
             }
 
             if route.supportsChannelZap {
+                Button {
+                    performLastChannel()
+                } label: {
+                    Label(
+                        HayReelLiveTVPresentation.lastChannelButtonTitle,
+                        systemImage: "arrow.left.arrow.right"
+                    )
+                }
+                .buttonStyle(.bordered)
+                .disabled(!session.canSwapLastChannel)
+                .opacity(session.canSwapLastChannel ? 1 : 0.45)
+                .accessibilityLabel(
+                    HayReelLiveTVPresentation.lastChannelAccessibilityLabel(
+                        partnerName: session.lastChannel?.name,
+                        available: session.canSwapLastChannel
+                    )
+                )
+                .accessibilityIdentifier("hayreel.live.player.last")
+
                 Button {
                     openChannelNumberPad()
                 } label: {

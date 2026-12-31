@@ -849,10 +849,13 @@ struct HayReelLiveTVGuideView: View {
 
     private var zapBar: some View {
         let focused = focusedGuideChannel
+        let last = session.lastChannel
         return HayReelChannelZapBar(
             channel: focused,
             program: focused.flatMap { session.currentProgram(for: $0, at: now) },
             isFavorite: focused.map(session.isFavorite) ?? false,
+            lastChannelName: last?.name,
+            canSwapLastChannel: session.canSwapLastChannel,
             onPrevious: { performGuideZap(offset: -1) },
             onTune: {
                 if let channel = focused {
@@ -864,12 +867,33 @@ struct HayReelLiveTVGuideView: View {
                 if let channel = focused {
                     session.toggleFavorite(channel)
                 }
-            }
+            },
+            onLastChannel: { performGuideLastChannel() }
         )
         .padding(.horizontal, 60)
         .padding(.vertical, 18)
         .background(HayReelTheme.surface.opacity(0.95))
         .focusSection()
+    }
+
+    /// Guide Last swaps to the stored partner and briefly shows the settle card.
+    private func performGuideLastChannel() {
+        guard session.swapToLastChannel() else {
+            clearChannelZapPeek(animated: true)
+            return
+        }
+        guard let channel = session.activeLiveChannel else {
+            clearChannelZapPeek(animated: true)
+            return
+        }
+        focusedChannelID = channel.id
+        let programs = session.liveSurfacePrograms(for: channel)
+        let peek = HayReelLiveTVPresentation.lastChannelPeek(
+            channel: channel,
+            programs: programs.isEmpty ? session.programs(for: channel) : programs,
+            at: now
+        )
+        presentChannelZapSettle(peek)
     }
 
     /// Guide Prev/Next zaps into live watch and briefly shows the settled channel card.

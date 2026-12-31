@@ -73,10 +73,7 @@ struct HayReelLiveTVSearchView: View {
     private var resultsBody: some View {
         let needle = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         if needle.count < 2 {
-            placeholder(
-                title: "Start typing",
-                detail: "Enter at least two characters to search the lineup and guide."
-            )
+            idleSuggestions
         } else if channelResults.isEmpty && programResults.isEmpty {
             placeholder(
                 title: "No matches",
@@ -104,6 +101,110 @@ struct HayReelLiveTVSearchView: View {
                 .padding(.vertical, 16)
             }
             .focusSection()
+        }
+    }
+
+    @ViewBuilder
+    private var idleSuggestions: some View {
+        let favorites = session.favoriteChannels
+        let recents = HayReelLiveTVPresentation.guideRecentChannels(
+            orderedIDs: session.recentChannelIDs,
+            from: session.channels
+        )
+        if favorites.isEmpty && recents.isEmpty {
+            placeholder(
+                title: "Start typing",
+                detail: "Enter at least two characters to search the lineup and guide."
+            )
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    Text("Or jump back to a favorite or recently watched channel.")
+                        .font(.title3)
+                        .foregroundStyle(HayReelTheme.textSecondary)
+                    if !favorites.isEmpty {
+                        suggestionRail(
+                            eyebrow: HayReelLiveTVPresentation.searchFavoritesRailEyebrow,
+                            channels: Array(favorites.prefix(12)),
+                            symbol: "star.fill"
+                        )
+                    }
+                    if !recents.isEmpty {
+                        suggestionRail(
+                            eyebrow: HayReelLiveTVPresentation.searchRecentsRailEyebrow,
+                            channels: recents,
+                            symbol: "clock.arrow.circlepath"
+                        )
+                    }
+                }
+                .padding(.horizontal, 60)
+                .padding(.vertical, 16)
+            }
+            .focusSection()
+            .accessibilityIdentifier("hayreel.live.search.suggestions")
+        }
+    }
+
+    private func suggestionRail(
+        eyebrow: String,
+        channels: [IPTVChannel],
+        symbol: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(eyebrow, systemImage: symbol)
+                .font(.headline)
+                .foregroundStyle(HayReelTheme.accent)
+            ScrollView(.horizontal) {
+                HStack(spacing: 16) {
+                    ForEach(channels) { channel in
+                        let lines = HayReelLiveTVPresentation.channelBrowseNowLines(
+                            programs: session.programs(for: channel), at: now)
+                        Button {
+                            session.tune(to: channel)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(channel.number.map { "#\($0)" } ?? "LIVE")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(HayReelTheme.live)
+                                Text(channel.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(HayReelTheme.textPrimary)
+                                    .lineLimit(1)
+                                if let nowLine = lines.nowLine {
+                                    Text(nowLine)
+                                        .font(.caption)
+                                        .foregroundStyle(HayReelTheme.textSecondary)
+                                        .lineLimit(1)
+                                }
+                                if let upNext = lines.upNextCaption {
+                                    Text(upNext)
+                                        .font(.caption2)
+                                        .foregroundStyle(HayReelTheme.accent)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 12)
+                            .frame(width: 240, alignment: .leading)
+                            .background(
+                                HayReelTheme.surface,
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            )
+                        }
+                        .buttonStyle(.card)
+                        .accessibilityLabel(
+                            HayReelLiveTVPresentation.guideQuickTuneAccessibility(
+                                channelName: channel.name,
+                                cue: HayReelLiveTVPresentation.guideNowCue(
+                                    programs: session.programs(for: channel), at: now),
+                                at: now,
+                                railEyebrow: eyebrow
+                            )
+                        )
+                    }
+                }
+                .padding(.vertical, 4)
+            }
         }
     }
 

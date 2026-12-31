@@ -611,10 +611,16 @@ enum HayReelLiveTVPresentation {
                 byID[channel.id] = channel
             }
         }
-        return orderedIDs.compactMap { id in
-            guard allowed.contains(id) else { return nil }
-            return byID[id]
+        var seen = Set<String>()
+        var result: [IPTVChannel] = []
+        result.reserveCapacity(min(orderedIDs.count, rows.count))
+        for id in orderedIDs {
+            guard allowed.contains(id), seen.insert(id).inserted, let channel = byID[id] else {
+                continue
+            }
+            result.append(channel)
         }
+        return result
     }
 
     /// VoiceOver label for a Favorites / Recents quick-tune card.
@@ -638,5 +644,54 @@ enum HayReelLiveTVPresentation {
             parts.append(then)
         }
         return parts.joined(separator: ". ")
+    }
+
+    // MARK: - Channels / Favorites / Search browse
+
+    /// Eyebrow above the Channels-mode Recently Watched rail (same copy as Guide).
+    static var channelsRecentsRailEyebrow: String { guideRecentsRailEyebrow }
+
+    /// Eyebrow above Search empty-state Favorites suggestions.
+    static var searchFavoritesRailEyebrow: String { guideFavoritesRailEyebrow }
+
+    /// Eyebrow above Search empty-state Recently Watched suggestions.
+    static var searchRecentsRailEyebrow: String { guideRecentsRailEyebrow }
+
+    /// Channels / Favorites list after optional Recents-only skim (preserves recents order).
+    static func channelsBrowseRows(
+        baseRows: [IPTVChannel],
+        orderedRecentIDs: [String],
+        recentsOnly: Bool
+    ) -> [IPTVChannel] {
+        guard recentsOnly else { return baseRows }
+        return guideRecentsOnlyChannels(orderedIDs: orderedRecentIDs, from: baseRows)
+    }
+
+    /// Compact Now / Up Next / Then lines for Channels and Search result rows.
+    struct ChannelBrowseNowLines: Equatable, Sendable {
+        let nowLine: String?
+        let progress: Double?
+        let upNextCaption: String?
+        let thenCaption: String?
+
+        var hasListing: Bool { nowLine != nil || upNextCaption != nil }
+    }
+
+    static func channelBrowseNowLines(
+        programs: [EPGProgram],
+        at now: Date
+    ) -> ChannelBrowseNowLines {
+        let cue = guideNowCue(programs: programs, at: now)
+        let nowLine: String?
+        if let current = cue.current {
+            nowLine = nowCaption(title: current.title, remaining: cue.remaining(at: now))
+        } else {
+            nowLine = nil
+        }
+        return ChannelBrowseNowLines(
+            nowLine: nowLine,
+            progress: cue.progress(at: now),
+            upNextCaption: cue.upNextCaption,
+            thenCaption: cue.thenCaption)
     }
 }

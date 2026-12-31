@@ -296,6 +296,42 @@ enum SportsHubPresentation {
         return days == 1 ? "Starts tomorrow" : "Starts in \(days) days"
     }
 
+    /// Living-room Scores & Schedule card detail: live/final scores, or tip-off countdown.
+    static func scheduleCardDetail(for game: SportsFeedGame, now: Date = .now) -> String {
+        if game.isLive || game.state == .final || game.awayScore != nil || game.homeScore != nil {
+            return liveNowScoreLine(for: game)
+        }
+        var parts: [String] = []
+        if let countdown = countdown(until: game.start, now: now) {
+            parts.append(countdown)
+        } else {
+            parts.append(game.start.formatted(date: .omitted, time: .shortened))
+        }
+        if let status = game.status?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !status.isEmpty {
+            parts.append(status)
+        } else if let broadcast = game.broadcast?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !broadcast.isEmpty {
+            parts.append(broadcast)
+        } else if let venue = game.venue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !venue.isEmpty {
+            parts.append(venue)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Compact tip-off badge for upcoming scoreboard cards (nil when live/final/started).
+    static func scheduleTipOffBadge(for game: SportsFeedGame, now: Date = .now) -> String? {
+        guard !game.isLive, game.state != .final, game.awayScore == nil, game.homeScore == nil else {
+            return nil
+        }
+        let seconds = game.start.timeIntervalSince(now)
+        guard seconds > 0 else { return nil }
+        if seconds < 3_600 { return "SOON" }
+        if seconds < 86_400 { return "TODAY" }
+        return nil
+    }
+
     static func filteredPlayers(
         _ players: [SportsFeedDetail.Player],
         filter: BoxScoreTeam,

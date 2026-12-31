@@ -9,16 +9,33 @@ struct HayReelLiveTVChannelsView: View {
     @State private var pagerTick = 0
     @State private var now = Date.now
     @State private var focusedChannelID: String?
+    /// Skim the list to Recently Watched order (intersects Favorites / category when active).
+    @State private var recentsOnly = false
 
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
-    private var rows: [IPTVChannel] {
+    private var baseRows: [IPTVChannel] {
         IPTVGuideCatalog(channels: session.channels, providerID: session.channels.first?.providerID)
             .rows(
                 category: session.guideCategory,
                 favoritesOnly: favoritesOnly,
                 favoriteIDs: session.favoriteChannelIDs
             )
+    }
+
+    private var rows: [IPTVChannel] {
+        HayReelLiveTVPresentation.channelsBrowseRows(
+            baseRows: baseRows,
+            orderedRecentIDs: session.recentChannelIDs,
+            recentsOnly: recentsOnly
+        )
+    }
+
+    private var recentRailChannels: [IPTVChannel] {
+        HayReelLiveTVPresentation.guideRecentChannels(
+            orderedIDs: session.recentChannelIDs,
+            from: session.channels
+        )
     }
 
     private var visibleRows: [IPTVChannel] {
@@ -29,6 +46,7 @@ struct HayReelLiveTVChannelsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            recentsRail
             categoryStrip
             channelBody
         }
@@ -37,7 +55,17 @@ struct HayReelLiveTVChannelsView: View {
             pager.reset()
         }
         .onChange(of: favoritesOnly) { _, _ in
+            recentsOnly = false
             pager.reset()
+        }
+        .onChange(of: recentsOnly) { _, _ in
+            pager.reset()
+            focusedChannelID = rows.first?.id ?? focusedChannelID
+        }
+        .onChange(of: session.recentChannelIDs) { _, ids in
+            if ids.isEmpty {
+                recentsOnly = false
+            }
         }
         .onAppear {
             if focusedChannelID == nil {
@@ -57,8 +85,9 @@ struct HayReelLiveTVChannelsView: View {
                     .foregroundStyle(HayReelTheme.textSecondary)
             }
             Spacer()
-            if session.guideCategory != nil {
-                Button("Clear Category") {
+            if session.guideCategory != nil || recentsOnly {
+                Button("Clear Filters") {
+                    recentsOnly = false
                     session.setGuideCategory(nil)
                 }
                 .buttonStyle(.bordered)
@@ -72,10 +101,89 @@ struct HayReelLiveTVChannelsView: View {
 
     private var headerSubtitle: String {
         let filter = session.guideCategory.map { " · \($0)" } ?? ""
+        let recents = recentsOnly ? " · Recents" : ""
         if favoritesOnly {
-            return "\(rows.count) favorite channels\(filter)"
+            return "\(rows.count) favorite channels\(filter)\(recents)"
         }
-        return "\(rows.count) channels\(filter) · showing \(visibleRows.count)"
+        return "\(rows.count) channels\(filter)\(recents) · showing \(visibleRows.count)"
+    }
+
+    @ViewBuilder
+    private var recentsRail: some View {
+        let recents = recentRailChannels
+        if !recents.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(HayReelLiveTVPresentation.channelsRecentsRailEyebrow)
+                    .font(.headline)
+                    .foregroundStyle(HayReelTheme.accent)
+                    .padding(.horizontal, 60)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 16) {
+                        ForEach(recents) { channel in
+                            let lines = HayReelLiveTVPresentation.channelBrowseNowLines(
+                                programs: session.programs(for: channel), at: now)
+                            Button {
+                                focusedChannelID = channel.id
+                                session.tune(to: channel)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 8) {
+                                        Text(channel.number.map { "#\($0)" } ?? "LIVE")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(HayReelTheme.live)
+                                        Image(systemName: "clock.arrow.circlepath")
+                                            .font(.caption2)
+                                            .foregroundStyle(HayReelTheme.accent)
+                                    }
+                                    Text(channel.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(HayReelTheme.textPrimary)
+                                        .lineLimit(1)
+                                    if let nowLine = lines.nowLine {
+                                        Text(nowLine)
+                                            .font(.caption)
+                                            .foregroundStyle(HayReelTheme.textSecondary)
+                                            .lineLimit(1)
+                                        if let progress = lines.progress {
+                                            ProgressView(value: progress)
+                                                .tint(HayReelTheme.live)
+                                        }
+                                    }
+                                    if let upNext = lines.upNextCaption {
+                                        Text(upNext)
+                                            .font(.caption2)
+                                            .foregroundStyle(HayReelTheme.accent)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 12)
+                                .frame(width: 240, alignment: .leading)
+                                .background(
+                                    HayReelTheme.surface,
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                )
+                            }
+                            .buttonStyle(.card)
+                            .accessibilityLabel(
+                                HayReelLiveTVPresentation.guideQuickTuneAccessibility(
+                                    channelName: channel.name,
+                                    cue: HayReelLiveTVPresentation.guideNowCue(
+                                        programs: session.programs(for: channel), at: now),
+                                    at: now,
+                                    railEyebrow: HayReelLiveTVPresentation.channelsRecentsRailEyebrow
+                                )
+                            )
+                        }
+                    }
+                    .padding(.horizontal, 60)
+                    .padding(.vertical, 6)
+                }
+            }
+            .padding(.bottom, 8)
+            .focusSection()
+            .accessibilityIdentifier("hayreel.live.channels.recents")
+        }
     }
 
     private var categoryStrip: some View {
@@ -83,15 +191,30 @@ struct HayReelLiveTVChannelsView: View {
             HStack(spacing: 16) {
                 categoryChip(
                     title: "All",
-                    selected: session.guideCategory == nil
+                    selected: session.guideCategory == nil && !recentsOnly
                 ) {
+                    recentsOnly = false
                     session.setGuideCategory(nil)
+                }
+                if !recentRailChannels.isEmpty {
+                    categoryChip(
+                        title: "Recents",
+                        selected: recentsOnly
+                    ) {
+                        if recentsOnly {
+                            recentsOnly = false
+                        } else {
+                            recentsOnly = true
+                            session.setGuideCategory(nil)
+                        }
+                    }
                 }
                 ForEach(session.categories) { category in
                     categoryChip(
                         title: category.name,
                         selected: session.guideCategory == category.name
                     ) {
+                        recentsOnly = false
                         session.setGuideCategory(
                             session.guideCategory == category.name ? nil : category.name
                         )
@@ -142,16 +265,19 @@ struct HayReelLiveTVChannelsView: View {
 
     private var emptyState: some View {
         VStack(spacing: 16) {
-            Image(systemName: favoritesOnly ? "star" : "square.grid.2x2")
+            Image(systemName: emptyStateSymbol)
                 .font(.largeTitle)
                 .foregroundStyle(HayReelTheme.accent)
-            Text(favoritesOnly
-                 ? "No favorite channels yet. Star a channel from Guide or while watching."
-                 : "No channels in this category.")
+            Text(emptyStateTitle)
                 .font(.title3)
                 .foregroundStyle(HayReelTheme.textSecondary)
                 .multilineTextAlignment(.center)
-            if favoritesOnly {
+            if recentsOnly {
+                Button("Show All Channels") {
+                    recentsOnly = false
+                }
+                .buttonStyle(.bordered)
+            } else if favoritesOnly {
                 Button("Open Guide") {
                     session.openLiveTV(mode: .guide, jumpToNow: true)
                 }
@@ -168,8 +294,27 @@ struct HayReelLiveTVChannelsView: View {
         .focusSection()
     }
 
+    private var emptyStateSymbol: String {
+        if recentsOnly { return "clock.arrow.circlepath" }
+        return favoritesOnly ? "star" : "square.grid.2x2"
+    }
+
+    private var emptyStateTitle: String {
+        if recentsOnly {
+            return favoritesOnly
+                ? "None of your favorites are in Recently Watched yet."
+                : "No recently watched channels in this filter."
+        }
+        if favoritesOnly {
+            return "No favorite channels yet. Star a channel from Guide or while watching."
+        }
+        return "No channels in this category."
+    }
+
     private func channelRow(_ channel: IPTVChannel) -> some View {
         let focused = focusedChannelID == channel.id
+        let lines = HayReelLiveTVPresentation.channelBrowseNowLines(
+            programs: session.programs(for: channel), at: now)
         let cue = HayReelLiveTVPresentation.guideNowCue(
             programs: session.programs(for: channel), at: now)
         return Button {
@@ -199,14 +344,12 @@ struct HayReelLiveTVChannelsView: View {
                 .frame(minWidth: 280, maxWidth: 360, alignment: .leading)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    if let current = cue.current {
-                        Text(
-                            "NOW · \(HayReelLiveTVPresentation.nowCaption(title: current.title, remaining: cue.remaining(at: now)))"
-                        )
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(HayReelTheme.textPrimary)
-                        .lineLimit(1)
-                        if let progress = cue.progress(at: now) {
+                    if let nowLine = lines.nowLine {
+                        Text("NOW · \(nowLine)")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(HayReelTheme.textPrimary)
+                            .lineLimit(1)
+                        if let progress = lines.progress {
                             ProgressView(value: progress)
                                 .tint(HayReelTheme.live)
                                 .frame(maxWidth: 420)
@@ -216,13 +359,13 @@ struct HayReelLiveTVChannelsView: View {
                             .font(.body)
                             .foregroundStyle(HayReelTheme.textSecondary)
                     }
-                    if let upNext = cue.upNextCaption {
+                    if let upNext = lines.upNextCaption {
                         Text(upNext)
                             .font(.callout)
                             .foregroundStyle(HayReelTheme.textSecondary)
                             .lineLimit(1)
                     }
-                    if let then = cue.thenCaption {
+                    if let then = lines.thenCaption {
                         Text(then)
                             .font(.callout)
                             .foregroundStyle(HayReelTheme.textSecondary.opacity(0.9))

@@ -342,6 +342,43 @@ struct HayReelLiveTVPresentationTests {
         precondition(quickLabel.contains("SportsCenter"))
         precondition(quickLabel.contains("Up next"))
 
+        precondition(
+            HayReelLiveTVPresentation.channelsRecentsRailEyebrow
+                == HayReelLiveTVPresentation.guideRecentsRailEyebrow)
+        precondition(
+            HayReelLiveTVPresentation.searchFavoritesRailEyebrow
+                == HayReelLiveTVPresentation.guideFavoritesRailEyebrow)
+        precondition(
+            HayReelLiveTVPresentation.searchRecentsRailEyebrow
+                == HayReelLiveTVPresentation.guideRecentsRailEyebrow)
+        let browseAll = HayReelLiveTVPresentation.channelsBrowseRows(
+            baseRows: [fox, focusChannel, cnn],
+            orderedRecentIDs: ["cnn", "espn"],
+            recentsOnly: false)
+        precondition(browseAll.map(\.id) == ["fox", "espn", "cnn"])
+        let browseRecents = HayReelLiveTVPresentation.channelsBrowseRows(
+            baseRows: [fox, focusChannel, cnn],
+            orderedRecentIDs: ["cnn", "missing", "espn", "cnn"],
+            recentsOnly: true)
+        precondition(browseRecents.map(\.id) == ["cnn", "espn"])
+        precondition(
+            HayReelLiveTVPresentation.channelsBrowseRows(
+                baseRows: [fox],
+                orderedRecentIDs: ["espn"],
+                recentsOnly: true).isEmpty)
+        let browseLines = HayReelLiveTVPresentation.channelBrowseNowLines(
+            programs: [focusProgram, nextProgram, thenProgram],
+            at: now)
+        precondition(browseLines.nowLine == "SportsCenter · 20 min left")
+        precondition((browseLines.progress ?? 0) > 0.5)
+        precondition(browseLines.upNextCaption == cue.upNextCaption)
+        precondition(browseLines.thenCaption == cue.thenCaption)
+        precondition(browseLines.hasListing)
+        let emptyBrowse = HayReelLiveTVPresentation.channelBrowseNowLines(
+            programs: [], at: now)
+        precondition(emptyBrowse.nowLine == nil)
+        precondition(!emptyBrowse.hasListing)
+
         print("HayReelLiveTVPresentationTests passed")
     }
 }

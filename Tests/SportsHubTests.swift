@@ -722,6 +722,41 @@ struct SportsHubTests {
             SportsHubPresentation.scheduleLeagueBadgeTitle(matchCount: 3)
                 == "3 MY LEAGUE GAMES")
 
+        let tipOffSoon = SportsFeedGame(
+            id: "tip-soon", league: .nba, away: "Nets", home: "Knicks",
+            start: now.addingTimeInterval(45 * 60), state: .scheduled,
+            awayScore: nil, homeScore: nil, status: nil, venue: "MSG",
+            broadcast: "ESPN", source: "fixture", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [], sets: [], channels: [])
+        let tipOffDetail = SportsHubPresentation.scheduleCardDetail(for: tipOffSoon, now: now)
+        precondition(tipOffDetail.hasPrefix("Starts in"), tipOffDetail)
+        precondition(tipOffDetail.contains("ESPN"), tipOffDetail)
+        precondition(
+            SportsHubPresentation.scheduleTipOffBadge(for: tipOffSoon, now: now) == "SOON")
+        let tipOffLater = SportsFeedGame(
+            id: "tip-later", league: .nba, away: "Nets", home: "Knicks",
+            start: now.addingTimeInterval(5 * 3_600), state: .scheduled,
+            awayScore: nil, homeScore: nil, status: "Pregame", venue: nil,
+            broadcast: nil, source: "fixture", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [], sets: [], channels: [])
+        precondition(
+            SportsHubPresentation.scheduleCardDetail(for: tipOffLater, now: now)
+                .contains("Pregame"))
+        precondition(
+            SportsHubPresentation.scheduleTipOffBadge(for: tipOffLater, now: now) == "TODAY")
+        let liveScored = SportsFeedGame(
+            id: "live-scored", league: .nba, away: "Heat", home: "Bulls",
+            start: now.addingTimeInterval(-1_800), state: .live,
+            awayScore: "98", homeScore: "101", status: "Q4 2:14", venue: nil,
+            broadcast: nil, source: "fixture", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [], sets: [], channels: [])
+        let liveDetail = SportsHubPresentation.scheduleCardDetail(for: liveScored, now: now)
+        precondition(
+            liveDetail == SportsHubPresentation.liveNowScoreLine(for: liveScored),
+            liveDetail)
+        precondition(SportsHubPresentation.scheduleTipOffBadge(for: liveScored, now: now) == nil)
+        precondition(SportsHubPresentation.scheduleTipOffBadge(for: heatGame, now: now) == nil)
+
         print("SportsHubTests passed")
     }
 }

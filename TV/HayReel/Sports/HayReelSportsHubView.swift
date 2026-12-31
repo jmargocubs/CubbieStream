@@ -515,7 +515,7 @@ struct HayReelSportsHubView: View {
                                 league: game.league.rawValue,
                                 title: game.title,
                                 detail: scoreLine(for: game),
-                                badge: game.isLive ? "LIVE" : game.state == .final ? "FINAL" : nil,
+                                badge: scheduleBadge(for: game),
                                 matchLine: SportsHubPresentation.liveNowMatchLine(for: game),
                                 matchEmphasis: game.bestStreamConfidence == .high
                                     || SportsHubPresentation.gameInvolvesFavorite(
@@ -846,7 +846,7 @@ struct HayReelSportsHubView: View {
                 league: game.league.rawValue,
                 title: game.title,
                 detail: scoreLine(for: game),
-                badge: game.isLive ? "LIVE" : game.state == .final ? "FINAL" : nil,
+                badge: scheduleBadge(for: game),
                 matchLine: SportsHubPresentation.liveNowMatchLine(for: game),
                 matchEmphasis: game.bestStreamConfidence == .high,
                 open: { session.openSportsDetail(game: game) }
@@ -874,7 +874,7 @@ struct HayReelSportsHubView: View {
                 league: game.league.rawValue,
                 title: game.title,
                 detail: scoreLine(for: game),
-                badge: game.isLive ? "LIVE" : game.state == .final ? "FINAL" : nil,
+                badge: scheduleBadge(for: game),
                 matchLine: SportsHubPresentation.liveNowMatchLine(for: game),
                 matchEmphasis: game.bestStreamConfidence == .high,
                 open: { session.openSportsDetail(game: game) }
@@ -913,14 +913,12 @@ struct HayReelSportsHubView: View {
     }
 
     private func scoreLine(for game: SportsFeedGame) -> String {
-        let score: String
-        if let away = game.awayScore, let home = game.homeScore {
-            score = "\(away) – \(home)"
-        } else {
-            score = game.start.formatted(date: .omitted, time: .shortened)
-        }
-        let status = game.status
-            ?? (game.state == .live ? "In progress" : (game.broadcast ?? game.venue ?? ""))
-        return [score, status].filter { !$0.isEmpty }.joined(separator: " · ")
+        SportsHubPresentation.scheduleCardDetail(for: game)
+    }
+
+    private func scheduleBadge(for game: SportsFeedGame) -> String? {
+        if game.isLive { return "LIVE" }
+        if game.state == .final { return "FINAL" }
+        return SportsHubPresentation.scheduleTipOffBadge(for: game)
     }
 }

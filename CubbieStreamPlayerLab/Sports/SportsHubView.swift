@@ -55,6 +55,19 @@ struct SportsHubView: View {
         store.visibleFeedGames.filter { store.favoriteLeagues.contains($0.league.rawValue) }
     }
 
+    /// True while a live feed game owns the shared player (any presentation).
+    private var isWatchingLiveFeed: Bool {
+        guard let game = selectedFeedGame, game.isLive, !store.feedStale else { return false }
+        switch playback.presentation {
+        case .inline, .fullscreen, .mini, .pictureInPicture: return true
+        case .inactive: return false
+        }
+    }
+
+    private var liveWatchRefreshKey: String {
+        isWatchingLiveFeed ? "live:\(selectedFeedID ?? "")" : "idle"
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
@@ -135,11 +148,19 @@ struct SportsHubView: View {
                 now = .now
             }
         }
-        .task {
+        .task(id: liveWatchRefreshKey) {
+            let watchingLive = isWatchingLiveFeed
+            let seconds = watchingLive
+                ? SportsHubPresentation.liveWatchFeedRefreshSeconds
+                : SportsHubPresentation.idleFeedRefreshSeconds
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(120))
+                try? await Task.sleep(for: .seconds(seconds))
                 if Task.isCancelled { break }
+                now = .now
                 await store.loadFeed(listings: listings, now: store.selectedDay)
+                if watchingLive, let game = selectedFeedGame, game.isLive, !store.feedStale {
+                    await store.refreshDetail(for: game)
+                }
             }
         }
         .onChange(of: store.pendingFocusGameID) { _, id in
@@ -650,6 +671,10 @@ struct SportsHubView: View {
         if let event = (manualEvent?.id == game.id ? manualEvent : game.watchEvent(now: now)), !store.feedStale {
             inlinePlayer(for: event)
             let candidates = rankedCandidates(for: game, event: event)
+            liveNowDiagnosticsPanel(
+                game: game,
+                candidates: candidates,
+                event: event)
             ForEach(candidates) { candidate in
                 Button { watch(candidate.channel, in: event, failover: true) } label: {
                     VStack(alignment: .leading, spacing: 4) {
@@ -868,6 +893,51 @@ struct SportsHubView: View {
         }
     }
 
+    private func liveNowDiagnosticsPanel(
+        game: SportsFeedGame,
+        candidates: [SportsStreamCandidate],
+        event: SportsEvent
+    ) -> some View {
+        let ownsCurrent = playback.currentLiveChannel.map { active in
+            event.channels.contains { $0.id == active.id && $0.providerID == active.providerID }
+        } ?? false
+        let lines = SportsHubPresentation.liveNowDiagnostics(
+            game: game,
+            candidates: candidates,
+            currentChannel: ownsCurrent ? playback.currentLiveChannel : nil,
+            failoverNote: playback.pictureInPictureMessage,
+            feedUpdatedAt: store.feedUpdatedAt,
+            now: now)
+        return Group {
+            if !lines.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("LIVE NOW")
+                        .font(.caption2.bold())
+                        .tracking(1.1)
+                        .foregroundStyle(HayReelColor.secondaryText)
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.caption)
+                            .foregroundStyle(HayReelColor.onSurface)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(HayReelColor.surface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(HayReelColor.outline.opacity(0.7), lineWidth: 1)
+                )
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(lines.joined(separator: ". "))
+            }
+        }
+    }
+
     private func nowWatchingChrome(_ game: SportsFeedGame) -> some View {
         HStack(spacing: 10) {
             Circle()
@@ -906,27 +976,34 @@ struct SportsHubView: View {
     }
 
     private func pinnedScoreHeader(_ game: SportsFeedGame) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(game.away).font(.caption.weight(.semibold)).lineLimit(1)
-                Text(game.home).font(.caption.weight(.semibold)).lineLimit(1)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(game.away).font(.caption.weight(.semibold)).lineLimit(1)
+                    Text(game.home).font(.caption.weight(.semibold)).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(game.awayScore ?? "—").font(.caption.weight(.bold).monospacedDigit())
+                    Text(game.homeScore ?? "—").font(.caption.weight(.bold).monospacedDigit())
+                }
+                if game.isLive && !store.feedStale {
+                    Text(game.status ?? "LIVE")
+                        .font(.caption2.bold())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.red))
+                } else if game.state == .final {
+                    Text("FINAL").font(.caption2.bold()).foregroundStyle(HayReelColor.secondaryText)
+                } else if let countdown = SportsHubPresentation.countdown(until: game.start, now: now) {
+                    Text(countdown).font(.caption2.weight(.semibold)).foregroundStyle(HayReelColor.secondaryText)
+                }
             }
-            Spacer(minLength: 4)
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(game.awayScore ?? "—").font(.caption.weight(.bold).monospacedDigit())
-                Text(game.homeScore ?? "—").font(.caption.weight(.bold).monospacedDigit())
-            }
-            if game.isLive && !store.feedStale {
-                Text(game.status ?? "LIVE")
-                    .font(.caption2.bold())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.red))
-            } else if game.state == .final {
-                Text("FINAL").font(.caption2.bold()).foregroundStyle(HayReelColor.secondaryText)
-            } else if let countdown = SportsHubPresentation.countdown(until: game.start, now: now) {
-                Text(countdown).font(.caption2.weight(.semibold)).foregroundStyle(HayReelColor.secondaryText)
+            if game.isLive && !store.feedStale, let updated = store.feedUpdatedAt {
+                Text(SportsHubPresentation.scoreRefreshCaption(since: updated, now: now))
+                    .font(.caption2)
+                    .foregroundStyle(HayReelColor.secondaryText)
             }
         }
         .foregroundStyle(HayReelColor.onSurface)

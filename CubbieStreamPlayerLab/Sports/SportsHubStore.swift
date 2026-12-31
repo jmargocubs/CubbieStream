@@ -109,6 +109,8 @@ final class SportsHubStore {
     private(set) var feedLoading = false
     private(set) var feedStale = false
     private(set) var feedError: String?
+    /// Wall-clock of the last successful feed merge (for Live Now “scores updated” chrome).
+    private(set) var feedUpdatedAt: Date?
     private(set) var detail: SportsFeedDetail?
     private(set) var detailLoading = false
     private(set) var detailStale = false
@@ -177,6 +179,7 @@ final class SportsHubStore {
         if !games.isEmpty || failures == 0 {
             feedGames = games.sorted { $0.start < $1.start }
             feedStale = stale
+            feedUpdatedAt = .now
         } else if !feedGames.isEmpty {
             feedStale = true
         }
@@ -206,6 +209,30 @@ final class SportsHubStore {
                     : "Game details are unavailable from ESPN right now."
         }
         detailLoading = false
+    }
+
+    /// Soft detail refresh while watching — keeps the prior box score until the next payload arrives.
+    func refreshDetail(for game: SportsFeedGame) async {
+        detailGeneration += 1
+        let generation = detailGeneration
+        do {
+            let result = try await feed.detail(for: game)
+            guard generation == detailGeneration else { return }
+            detail = result.0
+            detailStale = result.1
+            detailError = nil
+        } catch {
+            guard generation == detailGeneration else { return }
+            if detail == nil {
+                detailError = game.source == "Sleeper"
+                    ? "Sleeper does not provide this game's box score or news."
+                    : (game.league == .atp || game.league == .wta)
+                        ? "ESPN does not publish a match summary for tennis. Set scores remain on the scoreboard."
+                        : "Game details are unavailable from ESPN right now."
+            } else {
+                detailStale = true
+            }
+        }
     }
 
     func clearDetail() {

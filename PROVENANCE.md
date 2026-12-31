@@ -80,6 +80,10 @@ Sports watching chrome: Watch / Game / Stats / News tabs (Kyro X Feed/Game/Stats
 
 Sports Live Now match confidence (high/medium/low evidence ranking, Watch captions, score-card match line) + automatic stream failover on startup failure. Live TV Home/guide tune uses the same failover within the current route. Feature parity moved: Sports Live Now matching/playback recovery; Live TV failed-tune recovery.
 
+### Round 20 — 2026-12-30
+
+Sports Live Now diagnostics panel (active stream rank/confidence/evidence, failover note, score age) under Watch; pinned-score header shows refresh age; live-watch feed/detail poll every 30s (idle 120s) with soft detail refresh. Feature parity moved: Sports watching score freshness + stream diagnostics chrome.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files. 0 temporary `Silo*` UI typealiases.
@@ -88,4 +92,4 @@ Sports Live Now match confidence (high/medium/low evidence ranking, Watch captio
 
 ## Next
 
-Sports Live Now diagnostics panel / pinned-score refresh during watch; provider-backed Listen catalogs; remote AI Understory provider.
+Live TV guide Now-row polish / failed-tune banner; provider-backed Listen catalogs; remote AI Understory provider.

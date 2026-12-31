@@ -198,6 +198,37 @@ struct SportsHubTests {
             in: table, away: "Boston Celtics", home: "Los Angeles Lakers")
         precondition(matchup.map(\.team.name) == ["Boston Celtics"])
 
+        let liveCandidates = [
+            SportsStreamCandidate(
+                channel: channel("one"), confidence: .high,
+                evidence: "Guide title names both clubs"),
+            SportsStreamCandidate(
+                channel: channel("two"), confidence: .medium,
+                evidence: "Channel name names both clubs")
+        ]
+        let liveGame = SportsFeedGame(
+            id: "fixture.live", league: .nba, away: "Boston Celtics", home: "Los Angeles Lakers",
+            start: now.addingTimeInterval(-1_800), state: .live, awayScore: "88", homeScore: "91",
+            status: "Q3 4:12", venue: nil, broadcast: nil, source: "fixture", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [], sets: [],
+            channels: [], streamCandidates: []
+        ).withStreamCandidates(liveCandidates)
+        let diag = SportsHubPresentation.liveNowDiagnostics(
+            game: liveGame,
+            candidates: liveCandidates,
+            currentChannel: channel("one"),
+            failoverNote: "Trying next stream…",
+            feedUpdatedAt: now.addingTimeInterval(-12),
+            now: now)
+        precondition(diag.contains(where: { $0.contains("High match") && $0.contains("2 streams") }),
+                     "match line should use ranked channel count")
+        precondition(diag.contains(where: { $0.contains("Playing NBA HD") && $0.contains("1 of 2") }))
+        precondition(diag.contains(where: { $0.contains("High match — Guide title") }))
+        precondition(diag.contains("Trying next stream…"))
+        precondition(diag.contains("Scores updated 12s ago"))
+        precondition(SportsHubPresentation.scoreRefreshCaption(since: now, now: now) == "Scores just updated")
+        precondition(SportsHubPresentation.liveWatchFeedRefreshSeconds < SportsHubPresentation.idleFeedRefreshSeconds)
+
         print("SportsHubTests passed")
     }
 }

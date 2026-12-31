@@ -26,6 +26,54 @@ enum SportsHubPresentation {
         "\(candidate.confidence.label) — \(candidate.evidence)"
     }
 
+    /// Compact Live Now diagnostics lines for the Watch tab (match rank, active stream, refresh age).
+    static func liveNowDiagnostics(
+        game: SportsFeedGame,
+        candidates: [SportsStreamCandidate],
+        currentChannel: IPTVChannel?,
+        failoverNote: String?,
+        feedUpdatedAt: Date?,
+        now: Date = .now
+    ) -> [String] {
+        var lines: [String] = []
+        if let matchLine = liveNowMatchLine(for: game) {
+            lines.append(matchLine)
+        }
+        if let currentChannel {
+            if let index = candidates.firstIndex(where: {
+                $0.channel.id == currentChannel.id && $0.channel.providerID == currentChannel.providerID
+            }) {
+                let candidate = candidates[index]
+                lines.append("Playing \(currentChannel.name) · \(index + 1) of \(candidates.count)")
+                lines.append(confidenceCaption(for: candidate))
+            } else {
+                lines.append("Playing \(currentChannel.name)")
+            }
+        } else if !candidates.isEmpty {
+            lines.append("\(candidates.count) ranked streams ready")
+        }
+        if let note = failoverNote?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+            lines.append(note)
+        }
+        if let feedUpdatedAt {
+            lines.append(scoreRefreshCaption(since: feedUpdatedAt, now: now))
+        }
+        return lines
+    }
+
+    static func scoreRefreshCaption(since updatedAt: Date, now: Date = .now) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince(updatedAt)))
+        if seconds < 5 { return "Scores just updated" }
+        if seconds < 60 { return "Scores updated \(seconds)s ago" }
+        let minutes = seconds / 60
+        return minutes == 1 ? "Scores updated 1 min ago" : "Scores updated \(minutes) min ago"
+    }
+
+    /// Poll interval while a live game is open on Watch (faster pinned-score refresh).
+    static let liveWatchFeedRefreshSeconds: UInt64 = 30
+    /// Background scoreboard poll when nothing is being watched.
+    static let idleFeedRefreshSeconds: UInt64 = 120
+
     /// Relative start label for scheduled games (nil when already started or final).
     static func countdown(until start: Date, now: Date = .now) -> String? {
         let seconds = start.timeIntervalSince(now)

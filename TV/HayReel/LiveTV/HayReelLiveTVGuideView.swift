@@ -13,19 +13,36 @@ struct HayReelLiveTVGuideView: View {
         pointsPerMinute: HayReelTheme.guidePointsPerMinute
     )
     @State private var searchText = ""
+    @State private var channelZapPeek: HayReelLiveTVPresentation.ChannelZapPeek?
+    @State private var channelZapPeekProgress: Double = 0
+    @State private var channelZapSettleTask: Task<Void, Never>?
     @FocusState private var searchFocused: Bool
 
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            favoritesRail
-            categoryStrip
-            searchRow
-            guideBody
-            zapBar
+        ZStack(alignment: .topTrailing) {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                favoritesRail
+                categoryStrip
+                searchRow
+                guideBody
+                zapBar
+            }
+
+            if let channelZapPeek {
+                HayReelChannelZapPeekCard(
+                    peek: channelZapPeek,
+                    progress: max(channelZapPeekProgress, 0.55)
+                )
+                .padding(.top, 36)
+                .padding(.trailing, 60)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+                .allowsHitTesting(false)
+            }
         }
+        .animation(.easeOut(duration: 0.16), value: channelZapPeek?.channelName)
         .background(HayReelBackdrop())
         .navigationTitle("Live TV")
         .onReceive(clock) { date in
@@ -44,6 +61,9 @@ struct HayReelLiveTVGuideView: View {
                     ?? session.recentChannels.first?.id
             }
             searchText = session.guideQuery
+        }
+        .onDisappear {
+            clearChannelZapPeek(animated: false)
         }
         .onChange(of: session.guideJumpSerial) { _, _ in
             applyGuideJump()
@@ -468,13 +488,13 @@ struct HayReelLiveTVGuideView: View {
             channel: focused,
             program: focused.flatMap { session.currentProgram(for: $0, at: now) },
             isFavorite: focused.map(session.isFavorite) ?? false,
-            onPrevious: { session.zap(offset: -1) },
+            onPrevious: { performGuideZap(offset: -1) },
             onTune: {
                 if let channel = focused {
                     session.tune(to: channel)
                 }
             },
-            onNext: { session.zap(offset: 1) },
+            onNext: { performGuideZap(offset: 1) },
             onFavorite: {
                 if let channel = focused {
                     session.toggleFavorite(channel)
@@ -485,6 +505,53 @@ struct HayReelLiveTVGuideView: View {
         .padding(.vertical, 18)
         .background(HayReelTheme.surface.opacity(0.95))
         .focusSection()
+    }
+
+    /// Guide Prev/Next zaps into live watch and briefly shows the settled channel card.
+    private func performGuideZap(offset: Int) {
+        guard offset == -1 || offset == 1 else { return }
+        let direction = HayReelLiveTVPresentation.ChannelZapPeek.Direction(offset: offset)
+        session.zap(offset: offset)
+        guard let channel = session.activeLiveChannel else {
+            clearChannelZapPeek(animated: true)
+            return
+        }
+        focusedChannelID = channel.id
+        let programs = session.liveSurfacePrograms(for: channel)
+        let peek = HayReelLiveTVPresentation.channelZapSettledPeek(
+            channel: channel,
+            programs: programs.isEmpty ? session.programs(for: channel) : programs,
+            direction: direction,
+            at: now
+        )
+        presentChannelZapSettle(peek)
+    }
+
+    private func presentChannelZapSettle(_ peek: HayReelLiveTVPresentation.ChannelZapPeek) {
+        channelZapSettleTask?.cancel()
+        withAnimation(.easeOut(duration: 0.16)) {
+            channelZapPeek = peek
+            channelZapPeekProgress = 1
+        }
+        channelZapSettleTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(HayReelLiveTVPresentation.channelZapSettleSeconds))
+            guard !Task.isCancelled else { return }
+            clearChannelZapPeek(animated: true)
+        }
+    }
+
+    private func clearChannelZapPeek(animated: Bool) {
+        channelZapSettleTask?.cancel()
+        channelZapSettleTask = nil
+        if animated {
+            withAnimation(.easeOut(duration: 0.16)) {
+                channelZapPeek = nil
+                channelZapPeekProgress = 0
+            }
+        } else {
+            channelZapPeek = nil
+            channelZapPeekProgress = 0
+        }
     }
 
     private func applyGuideJump() {

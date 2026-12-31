@@ -4,6 +4,8 @@ import SwiftUI
 /// scoreboard feed, and guide-backed matchups. Fresh focus UI over shared Sports types.
 struct HayReelSportsHubView: View {
     @Environment(HayReelSession.self) private var session
+    /// When true and the selected league has favorite teams, league news shows only matching headlines.
+    @State private var leagueNewsFavoritesOnly = false
 
     var body: some View {
         ScrollView(.vertical) {
@@ -409,11 +411,62 @@ struct HayReelSportsHubView: View {
     @ViewBuilder
     private var leagueNewsShelf: some View {
         if let league = session.selectedLeague {
+            let favoriteNames = SportsHubPresentation.favoriteTeamNames(
+                from: session.favoriteTeams, league: league)
+            let prioritized = SportsHubPresentation.prioritizedLeagueNews(
+                session.leagueNews,
+                favoriteTeamNames: favoriteNames,
+                favoritesOnly: leagueNewsFavoritesOnly,
+                limit: 8
+            )
+            let favoriteMatchCount = session.leagueNews.filter {
+                SportsHubPresentation.articleMentionsFavorite($0, teamNames: favoriteNames)
+            }.count
             VStack(alignment: .leading, spacing: 16) {
-                HayReelSectionHeader(
-                    title: SportsHubPresentation.leagueNewsShelfTitle(for: league),
-                    subtitle: leagueNewsSubtitle(for: league)
-                )
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    HayReelSectionHeader(
+                        title: SportsHubPresentation.leagueNewsShelfTitle(for: league),
+                        subtitle: leagueNewsSubtitle(
+                            for: league,
+                            favoriteNames: favoriteNames,
+                            matchCount: favoriteMatchCount,
+                            shownCount: prioritized.count
+                        )
+                    )
+                    if let badge = SportsHubPresentation.leagueNewsFavoriteBadgeTitle(
+                        matchCount: favoriteMatchCount
+                    ) {
+                        Text(badge)
+                            .font(.caption.weight(.bold))
+                            .tracking(0.4)
+                            .foregroundStyle(HayReelTheme.accent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(HayReelTheme.surfaceElevated, in: Capsule())
+                    }
+                }
+
+                if !favoriteNames.isEmpty, SportsFeedMapping.supportsLeagueNews(league) {
+                    HStack(spacing: 16) {
+                        leagueNewsFilterChip(
+                            title: "All",
+                            selected: !leagueNewsFavoritesOnly
+                        ) {
+                            leagueNewsFavoritesOnly = false
+                        }
+                        leagueNewsFilterChip(
+                            title: "My teams",
+                            selected: leagueNewsFavoritesOnly
+                        ) {
+                            leagueNewsFavoritesOnly = true
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .focusSection()
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("hayreel.sports.leagueNews.filter")
+                }
+
                 if !SportsFeedMapping.supportsLeagueNews(league) {
                     Text("Headlines are not published for \(league.rawValue) on this feed.")
                         .font(.title3)
@@ -429,6 +482,10 @@ struct HayReelSportsHubView: View {
                     Text("No league headlines right now.")
                         .font(.title3)
                         .foregroundStyle(HayReelTheme.textSecondary)
+                } else if prioritized.isEmpty, leagueNewsFavoritesOnly {
+                    Text("No headlines mention your favorite teams right now.")
+                        .font(.title3)
+                        .foregroundStyle(HayReelTheme.textSecondary)
                 } else {
                     if session.leagueNewsStale {
                         Label("Saved headlines; feed may have changed", systemImage: "clock.arrow.circlepath")
@@ -437,8 +494,12 @@ struct HayReelSportsHubView: View {
                     }
                     ScrollView(.horizontal) {
                         HStack(spacing: 20) {
-                            ForEach(Array(session.leagueNews.prefix(8).enumerated()), id: \.offset) { _, article in
-                                leagueNewsCard(article)
+                            ForEach(Array(prioritized.enumerated()), id: \.offset) { _, article in
+                                leagueNewsCard(
+                                    article,
+                                    highlightFavorite: SportsHubPresentation.articleMentionsFavorite(
+                                        article, teamNames: favoriteNames)
+                                )
                             }
                         }
                         .padding(.vertical, 8)
@@ -447,23 +508,67 @@ struct HayReelSportsHubView: View {
                 }
             }
             .focusSection()
+            .onChange(of: league.rawValue) { _, _ in
+                leagueNewsFavoritesOnly = false
+            }
         }
     }
 
-    private func leagueNewsSubtitle(for league: SportsLeague) -> String? {
+    private func leagueNewsSubtitle(
+        for league: SportsLeague,
+        favoriteNames: [String],
+        matchCount: Int,
+        shownCount: Int
+    ) -> String? {
         if session.leagueNewsLoading { return "Refreshing ESPN headlines…" }
-        if !session.leagueNews.isEmpty {
-            return "\(session.leagueNews.count) stories for \(league.rawValue)"
+        if session.leagueNews.isEmpty { return nil }
+        if leagueNewsFavoritesOnly, !favoriteNames.isEmpty {
+            return matchCount == 0
+                ? "Filtering to your \(league.rawValue) teams"
+                : "\(shownCount) stories mentioning your teams"
         }
-        return nil
+        if matchCount > 0 {
+            return "\(session.leagueNews.count) stories · favorites first"
+        }
+        return "\(session.leagueNews.count) stories for \(league.rawValue)"
     }
 
-    private func leagueNewsCard(_ article: SportsFeedDetail.Article) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(article.title)
+    private func leagueNewsFilterChip(
+        title: String,
+        selected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
                 .font(.headline)
-                .foregroundStyle(HayReelTheme.textPrimary)
-                .lineLimit(3)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+        }
+        .buttonStyle(.card)
+        .tint(selected ? HayReelTheme.accent : HayReelTheme.textSecondary)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func leagueNewsCard(
+        _ article: SportsFeedDetail.Article,
+        highlightFavorite: Bool = false
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if highlightFavorite {
+                Text("YOUR TEAM")
+                    .font(.caption.weight(.heavy))
+                    .tracking(0.5)
+                    .foregroundStyle(HayReelTheme.highlight)
+            }
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: highlightFavorite ? "star.fill" : "newspaper")
+                    .font(.headline)
+                    .foregroundStyle(highlightFavorite ? HayReelTheme.highlight : HayReelTheme.accent)
+                Text(article.title)
+                    .font(.headline)
+                    .foregroundStyle(HayReelTheme.textPrimary)
+                    .lineLimit(3)
+            }
             if let meta = SportsHubPresentation.newsMetaLine(for: article) {
                 Text(meta)
                     .font(.caption.weight(.semibold))
@@ -486,16 +591,26 @@ struct HayReelSportsHubView: View {
             }
         }
         .padding(22)
-        .frame(width: 360, height: 220, alignment: .topLeading)
-        .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .frame(width: 360, height: 240, alignment: .topLeading)
+        .background(
+            highlightFavorite ? HayReelTheme.surfaceElevated : HayReelTheme.surface,
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
         .overlay {
-            if article.url != nil {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(HayReelTheme.accent.opacity(0.45), lineWidth: 1)
-            }
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(
+                    highlightFavorite
+                        ? HayReelTheme.highlight.opacity(0.55)
+                        : (article.url != nil ? HayReelTheme.accent.opacity(0.45) : Color.clear),
+                    lineWidth: highlightFavorite ? 1.5 : 1
+                )
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(SportsHubPresentation.newsAccessibilityLabel(for: article))
+        .accessibilityLabel(
+            highlightFavorite
+                ? "Your team. \(SportsHubPresentation.newsAccessibilityLabel(for: article))"
+                : SportsHubPresentation.newsAccessibilityLabel(for: article)
+        )
         .accessibilityHint(article.url == nil ? "" : "Link available on a companion device")
         .accessibilityIdentifier("hayreel.sports.leagueNewsCard")
     }

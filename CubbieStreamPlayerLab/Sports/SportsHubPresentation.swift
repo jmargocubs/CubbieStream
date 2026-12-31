@@ -427,6 +427,70 @@ enum SportsHubPresentation {
         "\(league.rawValue.uppercased()) NEWS"
     }
 
+    /// Display names stored in `favoriteTeams` keys for one league (`league|Name`).
+    static func favoriteTeamNames(from keys: Set<String>, league: SportsLeague) -> [String] {
+        let prefix = "\(league.rawValue)|"
+        return keys.compactMap { key -> String? in
+            guard key.hasPrefix(prefix) else { return nil }
+            let name = String(key.dropFirst(prefix.count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? nil : name
+        }
+        .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    /// True when title / summary / byline mentions a favorite club (word-boundary-ish).
+    static func articleMentionsFavorite(
+        _ article: SportsFeedDetail.Article,
+        teamNames: [String]
+    ) -> Bool {
+        guard !teamNames.isEmpty else { return false }
+        let haystack = [article.title, article.summary, article.byline]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+            .lowercased()
+        guard !haystack.isEmpty else { return false }
+        for team in teamNames {
+            let needle = team.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard needle.count >= 3, haystack.contains(needle) else { continue }
+            return true
+        }
+        return false
+    }
+
+    /// Favorite-matching headlines first, then the rest; optional My Teams-only filter.
+    static func prioritizedLeagueNews(
+        _ articles: [SportsFeedDetail.Article],
+        favoriteTeamNames: [String],
+        favoritesOnly: Bool,
+        limit: Int = 6
+    ) -> [SportsFeedDetail.Article] {
+        let capped = max(0, limit)
+        guard capped > 0 else { return [] }
+        guard !favoriteTeamNames.isEmpty else {
+            return favoritesOnly ? [] : Array(articles.prefix(capped))
+        }
+        var favorites: [SportsFeedDetail.Article] = []
+        var others: [SportsFeedDetail.Article] = []
+        var seen = Set<String>()
+        for article in articles {
+            let key = article.title.lowercased()
+            guard seen.insert(key).inserted else { continue }
+            if articleMentionsFavorite(article, teamNames: favoriteTeamNames) {
+                favorites.append(article)
+            } else if !favoritesOnly {
+                others.append(article)
+            }
+        }
+        return Array((favorites + others).prefix(capped))
+    }
+
+    static func leagueNewsFavoriteBadgeTitle(matchCount: Int) -> String? {
+        guard matchCount > 0 else { return nil }
+        return matchCount == 1 ? "1 FOR YOUR TEAMS" : "\(matchCount) FOR YOUR TEAMS"
+    }
+
     /// Byline · relative publish time for a news card (nil when neither is available).
     static func newsMetaLine(
         for article: SportsFeedDetail.Article,

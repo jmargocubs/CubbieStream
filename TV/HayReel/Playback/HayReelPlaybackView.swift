@@ -9,6 +9,9 @@ struct HayReelPlaybackView: View {
     @State private var chromeVisible = true
     @State private var hideChromeTask: Task<Void, Never>?
     @State private var now = Date.now
+    @State private var channelZapPeek: HayReelLiveTVPresentation.ChannelZapPeek?
+    @State private var channelZapPeekProgress: Double = 0
+    @State private var channelZapSettleTask: Task<Void, Never>?
 
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
@@ -83,7 +86,24 @@ struct HayReelPlaybackView: View {
                 .padding(48)
                 .transition(.opacity)
             }
+
+            if let channelZapPeek {
+                VStack {
+                    HStack {
+                        Spacer(minLength: 0)
+                        HayReelChannelZapPeekCard(
+                            peek: channelZapPeek,
+                            progress: max(channelZapPeekProgress, 0.55)
+                        )
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(48)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+                .allowsHitTesting(false)
+            }
         }
+        .animation(.easeOut(duration: 0.16), value: channelZapPeek?.channelName)
         .background(Color.black.ignoresSafeArea())
         .onAppear {
             if !route.supportsChannelZap {
@@ -97,7 +117,11 @@ struct HayReelPlaybackView: View {
             revealChrome()
             refreshSportsGameDetailIfNeeded()
         }
+        .onDisappear {
+            clearChannelZapPeek(animated: false)
+        }
         .onChange(of: route.id) { _, _ in
+            clearChannelZapPeek(animated: false)
             if !route.supportsChannelZap {
                 session.setLiveWatchChromeTab(.player)
             }
@@ -165,11 +189,11 @@ struct HayReelPlaybackView: View {
             switch direction {
             case .up:
                 if watchTab == .player {
-                    session.zap(offset: -1)
+                    performChannelZap(offset: -1)
                 }
             case .down:
                 if watchTab == .player {
-                    session.zap(offset: 1)
+                    performChannelZap(offset: 1)
                 }
             case .left:
                 cycleWatchTab(backward: true)
@@ -178,6 +202,54 @@ struct HayReelPlaybackView: View {
             default:
                 break
             }
+        }
+    }
+
+    /// Zap via Siri Remote / buttons, then briefly show the settled channel card.
+    private func performChannelZap(offset: Int) {
+        guard route.supportsChannelZap, offset == -1 || offset == 1 else { return }
+        let direction = HayReelLiveTVPresentation.ChannelZapPeek.Direction(offset: offset)
+        session.zap(offset: offset)
+        revealChrome()
+        guard let channelID = liveChannelID,
+              let channel = session.channel(id: channelID) else {
+            clearChannelZapPeek(animated: true)
+            return
+        }
+        let programs = session.liveSurfacePrograms(for: channel)
+        let peek = HayReelLiveTVPresentation.channelZapSettledPeek(
+            channel: channel,
+            programs: programs.isEmpty ? session.programs(for: channel) : programs,
+            direction: direction,
+            at: now
+        )
+        presentChannelZapSettle(peek)
+    }
+
+    private func presentChannelZapSettle(_ peek: HayReelLiveTVPresentation.ChannelZapPeek) {
+        channelZapSettleTask?.cancel()
+        withAnimation(.easeOut(duration: 0.16)) {
+            channelZapPeek = peek
+            channelZapPeekProgress = 1
+        }
+        channelZapSettleTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(HayReelLiveTVPresentation.channelZapSettleSeconds))
+            guard !Task.isCancelled else { return }
+            clearChannelZapPeek(animated: true)
+        }
+    }
+
+    private func clearChannelZapPeek(animated: Bool) {
+        channelZapSettleTask?.cancel()
+        channelZapSettleTask = nil
+        if animated {
+            withAnimation(.easeOut(duration: 0.16)) {
+                channelZapPeek = nil
+                channelZapPeekProgress = 0
+            }
+        } else {
+            channelZapPeek = nil
+            channelZapPeekProgress = 0
         }
     }
 
@@ -291,12 +363,10 @@ struct HayReelPlaybackView: View {
                     revealChrome()
                 },
                 onPrevious: {
-                    session.zap(offset: -1)
-                    revealChrome()
+                    performChannelZap(offset: -1)
                 },
                 onNext: {
-                    session.zap(offset: 1)
-                    revealChrome()
+                    performChannelZap(offset: 1)
                 }
             )
         }
@@ -452,8 +522,7 @@ struct HayReelPlaybackView: View {
         HStack(spacing: 28) {
             if route.supportsChannelZap {
                 Button {
-                    session.zap(offset: -1)
-                    revealChrome()
+                    performChannelZap(offset: -1)
                 } label: {
                     Label("Previous", systemImage: "chevron.up")
                 }
@@ -528,8 +597,7 @@ struct HayReelPlaybackView: View {
                 .buttonStyle(.bordered)
 
                 Button {
-                    session.zap(offset: 1)
-                    revealChrome()
+                    performChannelZap(offset: 1)
                 } label: {
                     Label("Next", systemImage: "chevron.down")
                 }

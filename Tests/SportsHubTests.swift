@@ -828,6 +828,28 @@ struct SportsHubTests {
         precondition(
             SportsHubPresentation.scheduleStatusBadgeTitle(status: .final, count: 0) == nil)
 
+        precondition(SportsHubPresentation.canRemindTipOff(for: tipOffSoon, now: now))
+        precondition(!SportsHubPresentation.canRemindTipOff(for: liveScored, now: now))
+        precondition(!SportsHubPresentation.canRemindTipOff(for: finalGame, now: now))
+        precondition(
+            SportsHubPresentation.canRemindTipOff(
+                eventStart: now.addingTimeInterval(1_800), isLive: false, now: now))
+        precondition(
+            !SportsHubPresentation.canRemindTipOff(
+                eventStart: now.addingTimeInterval(1_800), isLive: true, now: now))
+        precondition(
+            SportsHubPresentation.tipOffReminderSourceKey(gameID: "tip-soon")
+                == "sports-remind|tip-soon")
+        precondition(SportsHubPresentation.tipOffRemindButtonTitle == "Remind Me")
+        precondition(SportsHubPresentation.tipOffRemindedButtonTitle == "Reminder Set")
+        let remindTitle = SportsHubPresentation.tipOffReminderTitle(
+            league: tipOffSoon.league, title: tipOffSoon.title)
+        precondition(remindTitle.contains("tip-off reminder"))
+        precondition(remindTitle.contains(tipOffSoon.league.rawValue))
+        let remindBody = SportsHubPresentation.tipOffReminderBody(for: tipOffSoon, now: now)
+        precondition(remindBody.contains(tipOffSoon.title))
+        precondition(remindBody.contains("Starts in") || remindBody.contains("ESPN"))
+
         print("SportsHubTests passed")
     }
 }

@@ -6,6 +6,8 @@ import SwiftUI
 struct HayReelLiveTVGuideView: View {
     @Environment(HayReelSession.self) private var session
     @State private var focusedChannelID: String?
+    /// Inspected guide programme (upcoming / earlier). Nil keeps the channel NOW dock.
+    @State private var selectedProgramID: String?
     @State private var now = Date.now
     @State private var timeline: IPTVGuideTimeline = IPTVGuideTimeline(
         now: .now,
@@ -95,7 +97,16 @@ struct HayReelLiveTVGuideView: View {
                 focusedChannelID = channelID
             }
         }
+        .onChange(of: focusedChannelID) { _, _ in
+            // Changing channel focus drops a programme peek that no longer belongs.
+            if let selectedProgramID,
+               let channel = focusedGuideChannel,
+               !session.programs(for: channel).contains(where: { $0.id == selectedProgramID }) {
+                self.selectedProgramID = nil
+            }
+        }
         .onChange(of: guideMode) { _, mode in
+            selectedProgramID = nil
             if mode == .list, let focusedChannelID {
                 focusedListChannelID = focusedChannelID
             }
@@ -634,6 +645,10 @@ struct HayReelLiveTVGuideView: View {
                     timeline: timeline,
                     now: now,
                     isFocused: focusedChannelID == channel.id,
+                    selectedProgramID: focusedChannelID == channel.id ? selectedProgramID : nil,
+                    onSelectProgram: { program in
+                        selectGuideProgram(program, on: channel)
+                    },
                     onTune: { session.tune(to: channel) },
                     onFocus: { focusedChannelID = channel.id },
                     onToggleFavorite: { session.toggleFavorite(channel) }
@@ -683,29 +698,64 @@ struct HayReelLiveTVGuideView: View {
     @ViewBuilder
     private var focusDock: some View {
         if let channel = focusedGuideChannel {
-            let detail = HayReelLiveTVPresentation.guideFocusDetail(
-                channel: channel,
-                programs: session.programs(for: channel),
-                at: now
-            )
-            HayReelGuideFocusDock(
-                detail: detail,
-                isFavorite: session.isFavorite(channel),
-                onWatch: { session.tune(to: channel) },
-                onFavorite: { session.toggleFavorite(channel) },
-                onOpenChannels: {
-                    session.openLiveTV(
-                        mode: .channels,
-                        channelID: channel.id,
-                        jumpToNow: false,
-                        category: channel.category.isEmpty ? nil : channel.category
-                    )
-                }
-            )
-            .padding(.horizontal, 60)
-            .padding(.top, 10)
-            .padding(.bottom, 4)
-            .transition(.opacity.combined(with: .move(edge: .bottom)))
+            let programs = session.programs(for: channel)
+            if let selectedProgramID,
+               let program = programs.first(where: { $0.id == selectedProgramID }) {
+                let detail = HayReelLiveTVPresentation.guideProgramDetail(
+                    channel: channel,
+                    program: program,
+                    at: now
+                )
+                HayReelGuideProgramDock(
+                    detail: detail,
+                    isFavorite: session.isFavorite(channel),
+                    onPrimary: {
+                        selectedProgramID = nil
+                        session.tune(to: channel)
+                    },
+                    onFavorite: { session.toggleFavorite(channel) },
+                    onClear: { selectedProgramID = nil }
+                )
+                .padding(.horizontal, 60)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            } else {
+                let detail = HayReelLiveTVPresentation.guideFocusDetail(
+                    channel: channel,
+                    programs: programs,
+                    at: now
+                )
+                HayReelGuideFocusDock(
+                    detail: detail,
+                    isFavorite: session.isFavorite(channel),
+                    onWatch: { session.tune(to: channel) },
+                    onFavorite: { session.toggleFavorite(channel) },
+                    onOpenChannels: {
+                        session.openLiveTV(
+                            mode: .channels,
+                            channelID: channel.id,
+                            jumpToNow: false,
+                            category: channel.category.isEmpty ? nil : channel.category
+                        )
+                    }
+                )
+                .padding(.horizontal, 60)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+    }
+
+    /// Current programme cells tune immediately; upcoming / earlier open the programme dock.
+    private func selectGuideProgram(_ program: EPGProgram, on channel: IPTVChannel) {
+        focusedChannelID = channel.id
+        if HayReelLiveTVPresentation.guideCellTunesOnSelect(program, at: now) {
+            selectedProgramID = nil
+            session.tune(to: channel)
+        } else {
+            selectedProgramID = program.id
         }
     }
 
@@ -782,6 +832,7 @@ struct HayReelLiveTVGuideView: View {
     }
 
     private func applyGuideJump() {
+        selectedProgramID = nil
         timeline = IPTVGuideTimeline(
             now: now,
             timeZone: .current,

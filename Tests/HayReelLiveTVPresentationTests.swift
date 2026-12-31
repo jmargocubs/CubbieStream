@@ -453,6 +453,54 @@ struct HayReelLiveTVPresentationTests {
         precondition(emptyEntry.displayDigits == "—")
         precondition(emptyEntry.statusLine.contains("Enter"))
 
+        let pastProgram = EPGProgram(
+            id: "past", channelID: "espn", title: "Morning Tip",
+            startDate: now.addingTimeInterval(-7_200),
+            endDate: now.addingTimeInterval(-3_600),
+            synopsis: "Earlier desk.")
+        precondition(
+            HayReelLiveTVPresentation.guideCellTunesOnSelect(focusProgram, at: now),
+            "current listings tune immediately")
+        precondition(
+            !HayReelLiveTVPresentation.guideCellTunesOnSelect(nextProgram, at: now),
+            "upcoming listings open programme detail")
+        precondition(
+            !HayReelLiveTVPresentation.guideCellTunesOnSelect(pastProgram, at: now),
+            "earlier listings open programme detail")
+        precondition(
+            HayReelLiveTVPresentation.guideProgramEyebrow(for: .current) == "ON NOW")
+        precondition(
+            HayReelLiveTVPresentation.guideProgramEyebrow(for: .upcoming) == "UPCOMING")
+        precondition(
+            HayReelLiveTVPresentation.guideProgramEyebrow(for: .past) == "EARLIER")
+        let upcomingDetail = HayReelLiveTVPresentation.guideProgramDetail(
+            channel: focusChannel,
+            program: nextProgram,
+            at: now)
+        precondition(upcomingDetail.eyebrow == "UPCOMING")
+        precondition(upcomingDetail.programTitle == "NBA Tonight")
+        precondition(upcomingDetail.channelName == "ESPN")
+        precondition(upcomingDetail.channelNumber == "206")
+        precondition(upcomingDetail.statusLine.hasPrefix("Starts in"))
+        precondition(!upcomingDetail.tunesOnSelect)
+        precondition(upcomingDetail.primaryActionTitle == "Watch Channel")
+        precondition(upcomingDetail.accessibilityLabel.contains("UPCOMING"))
+        let currentDetail = HayReelLiveTVPresentation.guideProgramDetail(
+            channel: focusChannel,
+            program: focusProgram,
+            at: now)
+        precondition(currentDetail.eyebrow == "ON NOW")
+        precondition(currentDetail.tunesOnSelect)
+        precondition(currentDetail.primaryActionTitle == "Watch")
+        precondition(currentDetail.synopsis == focusProgram.synopsis)
+        let pastDetail = HayReelLiveTVPresentation.guideProgramDetail(
+            channel: focusChannel,
+            program: pastProgram,
+            at: now)
+        precondition(pastDetail.eyebrow == "EARLIER")
+        precondition(pastDetail.statusLine.hasPrefix("Ended"))
+        precondition(!pastDetail.tunesOnSelect)
+
         print("HayReelLiveTVPresentationTests passed")
     }
 }

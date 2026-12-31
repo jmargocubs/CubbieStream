@@ -2312,6 +2312,8 @@ final class HayReelSession {
             selectedTab = .sports
             if let value, let event = sportsEvent(id: value) {
                 openSportsDetail(event: event)
+            } else if let value, let game = feedGame(id: value) {
+                openSportsDetail(game: game)
             }
         case .playLiveChannel:
             selectedTab = .liveTV
@@ -2553,6 +2555,61 @@ final class HayReelSession {
         trimNotifications()
         persistNotifications()
         return true
+    }
+
+    /// Whether a manual tip-off reminder is already in the Alerts inbox.
+    func hasTipOffReminder(gameID: String) -> Bool {
+        let key = SportsHubPresentation.tipOffReminderSourceKey(gameID: gameID)
+        return notifications.contains { $0.sourceKey == key }
+    }
+
+    /// Pin a living-room tip-off reminder into Alerts (deep-links back to the matchup).
+    @discardableResult
+    func remindTipOff(for game: SportsFeedGame, now: Date = .now) -> Bool {
+        guard SportsHubPresentation.canRemindTipOff(for: game, now: now) else { return false }
+        let posted = postNotificationIfNeeded(
+            sourceKey: SportsHubPresentation.tipOffReminderSourceKey(gameID: game.id),
+            category: .sports,
+            title: SportsHubPresentation.tipOffReminderTitle(league: game.league, title: game.title),
+            body: SportsHubPresentation.tipOffReminderBody(for: game, now: now),
+            accent: Self.notificationAccent,
+            action: .openSportsEvent,
+            actionValue: game.id,
+            now: now
+        )
+        if posted {
+            publishTopShelf(now: now)
+        }
+        return posted || hasTipOffReminder(gameID: game.id)
+    }
+
+    /// Guide-backed Sports event tip-off reminder (same Alerts chrome as scoreboard games).
+    @discardableResult
+    func remindTipOff(for event: SportsEvent, now: Date = .now) -> Bool {
+        guard SportsHubPresentation.canRemindTipOff(
+            eventStart: event.start,
+            isLive: event.isLive(at: now),
+            now: now
+        ) else { return false }
+        let posted = postNotificationIfNeeded(
+            sourceKey: SportsHubPresentation.tipOffReminderSourceKey(gameID: event.id),
+            category: .sports,
+            title: SportsHubPresentation.tipOffReminderTitle(league: event.league, title: event.title),
+            body: SportsHubPresentation.tipOffReminderBody(
+                title: event.title,
+                start: event.start,
+                broadcast: nil,
+                now: now
+            ),
+            accent: Self.notificationAccent,
+            action: .openSportsEvent,
+            actionValue: event.id,
+            now: now
+        )
+        if posted {
+            publishTopShelf(now: now)
+        }
+        return posted || hasTipOffReminder(gameID: event.id)
     }
 
     func handleDeepLink(_ url: URL) {

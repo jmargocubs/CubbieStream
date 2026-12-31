@@ -594,6 +594,28 @@ struct HayReelSportsHubView: View {
                             ) {
                                 session.openSportsDetail(game: game)
                             }
+                            .contextMenu {
+                                if SportsHubPresentation.canRemindTipOff(for: game) {
+                                    Button {
+                                        _ = session.remindTipOff(for: game)
+                                    } label: {
+                                        Label(
+                                            session.hasTipOffReminder(gameID: game.id)
+                                                ? SportsHubPresentation.tipOffRemindedButtonTitle
+                                                : SportsHubPresentation.tipOffRemindButtonTitle,
+                                            systemImage: session.hasTipOffReminder(gameID: game.id)
+                                                ? "bell.fill"
+                                                : "bell"
+                                        )
+                                    }
+                                    .disabled(session.hasTipOffReminder(gameID: game.id))
+                                }
+                                Button {
+                                    session.openSportsDetail(game: game)
+                                } label: {
+                                    Label("Open Matchup", systemImage: "sportscourt")
+                                }
+                            }
                         }
                     }
                     .padding(.vertical, 8)

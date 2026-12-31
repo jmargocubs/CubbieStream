@@ -6,6 +6,9 @@ struct HayReelGuideRow: View {
     let timeline: IPTVGuideTimeline
     let now: Date
     let isFocused: Bool
+    /// Programme id currently inspected in the guide programme dock (nil = channel NOW dock).
+    var selectedProgramID: String? = nil
+    let onSelectProgram: (EPGProgram) -> Void
     let onTune: () -> Void
     let onFocus: () -> Void
     let onToggleFavorite: () -> Void
@@ -38,9 +41,10 @@ struct HayReelGuideRow: View {
         let state = IPTVGuideProgramState(cell.program, at: now)
         let cue = HayReelLiveTVPresentation.guideNowCue(programs: programs, at: now)
         let badge = HayReelLiveTVPresentation.scheduleBadge(for: cell.program, cue: cue)
+        let isSelected = selectedProgramID == cell.program.id
         return Button {
             onFocus()
-            onTune()
+            onSelectProgram(cell.program)
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 if let badge {
@@ -74,17 +78,25 @@ struct HayReelGuideRow: View {
             .overlay {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
-                        state == .current
-                            ? HayReelTheme.live.opacity(0.8)
-                            : (badge != nil ? HayReelTheme.accent.opacity(0.7) : HayReelTheme.border.opacity(0.4)),
-                        lineWidth: 1
+                        isSelected
+                            ? HayReelTheme.accent
+                            : (state == .current
+                                ? HayReelTheme.live.opacity(0.8)
+                                : (badge != nil ? HayReelTheme.accent.opacity(0.7) : HayReelTheme.border.opacity(0.4))),
+                        lineWidth: isSelected ? 2 : 1
                     )
             }
         }
         .buttonStyle(.card)
         .focusedValue(\.hayReelFocusedChannelID, channel.id)
         .contextMenu {
-            Button(action: onTune) { Label("Watch", systemImage: "play.fill") }
+            Button(action: onTune) { Label("Watch Channel", systemImage: "play.fill") }
+            Button {
+                onFocus()
+                onSelectProgram(cell.program)
+            } label: {
+                Label("Programme Details", systemImage: "info.circle")
+            }
             Button(action: onToggleFavorite) { Label("Favorite", systemImage: "star") }
         }
     }

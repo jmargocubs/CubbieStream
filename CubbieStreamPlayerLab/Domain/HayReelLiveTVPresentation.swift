@@ -860,4 +860,91 @@ enum HayReelLiveTVPresentation {
         let match = matchChannelNumber(digits, in: channels, preferPlayable: preferPlayable)
         return match.shouldAutoTune ? match.channel : nil
     }
+
+    // MARK: - Guide programme selection (grid cell → dock)
+
+    /// Living-room guide cell selection: current listings tune; others open programme detail.
+    static func guideCellTunesOnSelect(_ program: EPGProgram, at now: Date) -> Bool {
+        IPTVGuideAction(program, at: now) == .tune
+    }
+
+    /// Focus-dock model when a specific guide programme cell is selected.
+    struct GuideProgramDetail: Equatable, Sendable {
+        let channelName: String
+        let channelNumber: String?
+        let category: String?
+        let programTitle: String
+        let eyebrow: String
+        let statusLine: String
+        let timeRange: String
+        let synopsis: String?
+        /// True when selecting this cell should start playback immediately.
+        let tunesOnSelect: Bool
+
+        var primaryActionTitle: String {
+            tunesOnSelect ? "Watch" : "Watch Channel"
+        }
+
+        var accessibilityLabel: String {
+            var parts = [eyebrow, channelName, programTitle, statusLine, timeRange]
+            if let channelNumber, !channelNumber.isEmpty {
+                parts.insert("Channel \(channelNumber)", at: 1)
+            }
+            if let category, !category.isEmpty {
+                parts.append(category)
+            }
+            if let synopsis, !synopsis.isEmpty {
+                parts.append(synopsis)
+            }
+            return parts.joined(separator: ". ")
+        }
+    }
+
+    /// Eyebrow for a selected guide programme by airing state.
+    static func guideProgramEyebrow(for state: IPTVGuideProgramState) -> String {
+        switch state {
+        case .past: return "EARLIER"
+        case .current: return "ON NOW"
+        case .upcoming: return "UPCOMING"
+        }
+    }
+
+    /// Status line under the selected programme title.
+    static func guideProgramStatusLine(
+        for program: EPGProgram,
+        state: IPTVGuideProgramState,
+        at now: Date
+    ) -> String {
+        switch state {
+        case .current:
+            return IPTVGuideProgramText.status(.current, program: program, now: now)
+        case .upcoming:
+            return Build111LiveTVWatchDetails.startsInText(start: program.startDate, now: now)
+        case .past:
+            return "Ended \(program.endDate.formatted(date: .omitted, time: .shortened))"
+        }
+    }
+
+    /// Guide focus dock for a tapped / focused programme cell.
+    static func guideProgramDetail(
+        channel: IPTVChannel,
+        program: EPGProgram,
+        at now: Date
+    ) -> GuideProgramDetail {
+        let state = IPTVGuideProgramState(program, at: now)
+        let category = channel.category.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = channel.number?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let synopsis = program.synopsis?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return GuideProgramDetail(
+            channelName: channel.name,
+            channelNumber: (number?.isEmpty == false) ? number : nil,
+            category: category.isEmpty ? nil : category,
+            programTitle: program.title,
+            eyebrow: guideProgramEyebrow(for: state),
+            statusLine: guideProgramStatusLine(for: program, state: state, at: now),
+            timeRange: guideFocusTimeRange(start: program.startDate, end: program.endDate),
+            synopsis: (synopsis?.isEmpty == false) ? synopsis : nil,
+            tunesOnSelect: guideCellTunesOnSelect(program, at: now)
+        )
+    }
 }

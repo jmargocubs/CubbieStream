@@ -919,4 +919,58 @@ enum SportsHubPresentation {
         let filtered = trimmed.filter { $0.isNumber || $0 == "." || $0 == "-" }
         return filtered.isEmpty ? nil : Double(filtered)
     }
+
+    // MARK: - Tip-off reminders (Alerts inbox)
+
+    /// Manual Remind Me is for scheduled tip-offs that have not started.
+    static func canRemindTipOff(for game: SportsFeedGame, now: Date = .now) -> Bool {
+        guard game.state == .scheduled else { return false }
+        return game.start.timeIntervalSince(now) > 0
+    }
+
+    /// Guide-backed Sports events use the same Remind Me chrome before tip-off.
+    static func canRemindTipOff(eventStart: Date, isLive: Bool, now: Date = .now) -> Bool {
+        guard !isLive else { return false }
+        return eventStart.timeIntervalSince(now) > 0
+    }
+
+    static func tipOffReminderSourceKey(gameID: String) -> String {
+        "sports-remind|\(gameID)"
+    }
+
+    static var tipOffRemindButtonTitle: String { "Remind Me" }
+
+    static var tipOffRemindedButtonTitle: String { "Reminder Set" }
+
+    static func tipOffReminderTitle(league: SportsLeague, title: String) -> String {
+        "\(league.rawValue) tip-off reminder"
+    }
+
+    static func tipOffReminderBody(
+        title: String,
+        start: Date,
+        broadcast: String?,
+        now: Date = .now
+    ) -> String {
+        var parts = [title]
+        if let countdown = countdown(until: start, now: now) {
+            parts.append(countdown)
+        } else {
+            parts.append(start.formatted(date: .omitted, time: .shortened))
+        }
+        if let broadcast = broadcast?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !broadcast.isEmpty {
+            parts.append(broadcast)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    static func tipOffReminderBody(for game: SportsFeedGame, now: Date = .now) -> String {
+        tipOffReminderBody(
+            title: game.title,
+            start: game.start,
+            broadcast: game.broadcast,
+            now: now
+        )
+    }
 }

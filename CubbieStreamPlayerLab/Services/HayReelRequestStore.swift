@@ -17,6 +17,8 @@ final class HayReelRequestStore {
     @ObservationIgnored private let keychain: SessionStorage
     @ObservationIgnored private let fileManager: FileManager
     @ObservationIgnored private let rootDirectory: URL
+    /// Fires when a request becomes approved or available so notifications can alert.
+    @ObservationIgnored var onSettledStatus: (@MainActor (HayReelRequestRecord) -> Void)?
     @ObservationIgnored private var transport: any HayReelRequestTransport
 
     init(defaults: UserDefaults = .standard,
@@ -283,20 +285,30 @@ final class HayReelRequestStore {
     }
 
     private func upsert(_ record: HayReelRequestRecord) {
+        let previousStatus: HayReelRequestStatus?
         if let index = items.firstIndex(where: {
             $0.id == record.id
                 || ($0.tmdbID == record.tmdbID && $0.kind == record.kind && $0.status != .cancelled)
                 || (record.remoteID != nil && $0.remoteID == record.remoteID)
         }) {
+            previousStatus = items[index].status
             var merged = record
             if merged.mediaID == nil { merged.mediaID = items[index].mediaID }
             if merged.providerScope == nil { merged.providerScope = items[index].providerScope }
             if merged.overview == nil { merged.overview = items[index].overview }
             items[index] = merged
+            notifySettledIfNeeded(previous: previousStatus, record: merged)
         } else {
             items.insert(record, at: 0)
+            notifySettledIfNeeded(previous: nil, record: record)
         }
         persist()
+    }
+
+    private func notifySettledIfNeeded(previous: HayReelRequestStatus?, record: HayReelRequestRecord) {
+        guard record.status == .approved || record.status == .available else { return }
+        guard previous != record.status else { return }
+        onSettledStatus?(record)
     }
 
     private func mergeRemote(_ remote: [HayReelRequestRecord]) {

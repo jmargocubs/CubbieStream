@@ -31,12 +31,51 @@ final class AppViewModel {
     let requests = HayReelRequestStore()
     let listen = HayReelListenStore()
     let understory = HayReelUnderstoryStore()
+    let notifications = HayReelNotificationStore()
     let nativeSilo = SiloNativeConnection()
 
     /// Opens Sports focused on a Home shelf game (exact id from the shared Sports Hub feed).
     func openSports(gameID: String) {
         sports.openFromHome(gameID: gameID)
         selectedTab = .sports
+    }
+
+    /// Rebuilds deferred Sports + Live TV local notifications from current favorites and schedules.
+    func syncNotificationSchedules(iptv: IPTVService, now: Date = .now) async {
+        var sportsByID: [String: HayReelSportsReminderCandidate] = [:]
+        for game in sports.homeGames + sports.feedGames {
+            let favorite = sports.favoriteTeams.contains(SportsHubStore.teamKey(game.away, league: game.league))
+                || sports.favoriteTeams.contains(SportsHubStore.teamKey(game.home, league: game.league))
+            sportsByID[game.id] = HayReelSportsReminderCandidate(
+                id: game.id,
+                title: game.title,
+                leagueLabel: game.league.rawValue,
+                start: game.start,
+                isScheduled: game.state == .scheduled,
+                involvesFavoriteTeam: favorite
+            )
+        }
+        await notifications.syncSportsReminders(Array(sportsByID.values), now: now)
+
+        var liveCandidates: [HayReelLiveTVReminderCandidate] = []
+        for channel in iptv.favorites.prefix(40) {
+            let upcoming = iptv.programs(for: channel)
+                .filter { $0.startDate > now }
+                .prefix(2)
+            for program in upcoming {
+                liveCandidates.append(
+                    HayReelLiveTVReminderCandidate(
+                        channelID: channel.id,
+                        channelName: channel.name,
+                        programID: program.id,
+                        programTitle: program.title,
+                        start: program.startDate,
+                        end: program.endDate
+                    )
+                )
+            }
+        }
+        await notifications.syncLiveTVReminders(liveCandidates, now: now)
     }
 
     init(connectionStore suppliedStore: ConnectionStore? = nil) {

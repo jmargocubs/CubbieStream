@@ -1,4 +1,5 @@
 import UIKit
+import UserNotifications
 
 /// Owns the supported-orientation mask and the geometry requests for fullscreen
 /// video. Uses only public API: the app delegate's orientation mask plus
@@ -54,9 +55,22 @@ final class OrientationController {
     }
 }
 
-final class KyroAppDelegate: NSObject, UIApplicationDelegate {
+final class KyroAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
     func application(_ application: UIApplication,
                      supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         MainActor.assumeIsolated { OrientationController.shared.mask }
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound, .list]
     }
 }

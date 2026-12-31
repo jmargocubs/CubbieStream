@@ -44,6 +44,15 @@ struct CubbieStreamRootView: View {
         return "\(sources)|\(model.serviceGeneration)"
     }
 
+    private var notificationSyncKey: String {
+        let sports = model.sports.homeGames.map(\.id).sorted().joined(separator: ",")
+        let feed = model.sports.feedGames.prefix(40).map(\.id).joined(separator: ",")
+        let teams = model.sports.favoriteTeams.sorted().joined(separator: ",")
+        let favorites = iptv.favorites.map(\.id).sorted().joined(separator: ",")
+        let prefs = model.notifications.preferences
+        return "\(sports)|\(feed)|\(teams)|\(favorites)|\(iptv.guideRevision)|\(prefs.isEnabled)|\(prefs.sportsEnabled)|\(prefs.liveTVEnabled)|\(prefs.sportsLead.rawValue)|\(prefs.liveTVLead.rawValue)"
+    }
+
     var body: some View {
         Group {
         TabView(selection: $model.selectedTab) {
@@ -126,11 +135,41 @@ struct CubbieStreamRootView: View {
         .environment(model.requests)
         .environment(model.listen)
         .environment(model.understory)
+        .environment(model.notifications)
         .task(id: model.serviceGeneration) {
             model.downloads.resolveSource = { [weak model] item in
                 guard let model else { throw MediaServerError.unauthorized }
                 return try await model.libraryService.playbackSource(for: item)
             }
+            model.downloads.onTerminalState = { [weak model] record in
+                guard let model else { return }
+                Task {
+                    switch record.state {
+                    case .ready:
+                        await model.notifications.notifyDownloadReady(
+                            title: record.title, mediaID: record.mediaID)
+                    case .failed:
+                        await model.notifications.notifyDownloadFailed(
+                            title: record.title,
+                            mediaID: record.mediaID,
+                            message: record.failureMessage ?? "Download failed")
+                    default:
+                        break
+                    }
+                }
+            }
+            model.requests.onSettledStatus = { [weak model] record in
+                guard let model else { return }
+                Task {
+                    await model.notifications.notifyRequestStatus(
+                        title: record.title,
+                        requestID: record.id,
+                        statusTitle: record.status.title)
+                }
+            }
+        }
+        .task(id: notificationSyncKey) {
+            await model.syncNotificationSchedules(iptv: iptv)
         }
         .fullScreenCover(isPresented: Binding(
             get: { playback.presentation == .fullscreen },
@@ -645,6 +684,12 @@ struct SettingsView: View {
                     HayReelUnderstoryHubView(store: model.understory)
                 } label: {
                     Label(model.understory.settingsLabel, systemImage: "text.book.closed")
+                }
+                .buttonStyle(.bordered)
+                NavigationLink {
+                    HayReelNotificationsHubView(store: model.notifications)
+                } label: {
+                    Label(model.notifications.settingsLabel, systemImage: "bell.badge")
                 }
                 .buttonStyle(.bordered)
                 NavigationLink { UniversalHomeCustomization() } label: {

@@ -20,6 +20,8 @@ final class HayReelDownloadStore {
 
     /// Resolves a library item to a playback URL when a download starts.
     @ObservationIgnored var resolveSource: (@MainActor (MediaItem) async throws -> PlaybackSource)?
+    /// Fires when a download reaches ready or failed so notifications can alert.
+    @ObservationIgnored var onTerminalState: (@MainActor (HayReelDownloadRecord) -> Void)?
 
     init(defaults: UserDefaults = .standard,
          fileManager: FileManager = .default,
@@ -237,6 +239,9 @@ final class HayReelDownloadStore {
                 record.failureMessage = nil
                 record.updatedAt = .now
             }
+            if let record = items.first(where: { $0.id == recordID }) {
+                onTerminalState?(record)
+            }
         } catch is CancellationError {
             return
         } catch {
@@ -250,6 +255,9 @@ final class HayReelDownloadStore {
             record.progress = 0
             record.failureMessage = message
             record.updatedAt = .now
+        }
+        if let record = items.first(where: { $0.id == id }) {
+            onTerminalState?(record)
         }
     }
 

@@ -60,6 +60,10 @@ Listen hub: audiobooks + podcasts preview catalog, continue listening, favorites
 
 Understory: on-device AI-style story captions during playback (density/style/language/spoiler-safe prefs), Settings hub + player chrome + Subtitles panel toggles. Remote AI cue providers can replace generated cues via `replaceCues`.
 
+### Round 15 — 2026-12-30
+
+Notifications: local alerts for favorite-team Sports tip-offs, favorite Live TV program starts, download ready/fail, and request approved/available. Settings hub + in-app inbox; schedules rebuild from Sports Hub + IPTV favorites/EPG.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files.
@@ -68,4 +72,4 @@ Understory: on-device AI-style story captions during playback (density/style/lan
 
 ## Next
 
-Notifications; rooms-style home; provider-backed Listen catalogs; remote AI Understory provider. Temporary `Silo*` typealiases can be retired as call sites migrate.
+Rooms-style home; provider-backed Listen catalogs; remote AI Understory provider. Temporary `Silo*` typealiases can be retired as call sites migrate.

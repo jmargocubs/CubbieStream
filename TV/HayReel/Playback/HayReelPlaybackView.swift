@@ -40,7 +40,15 @@ struct HayReelPlaybackView: View {
 
             if chromeVisible || watchTab != .player {
                 VStack(spacing: 0) {
-                    topBar
+                    if route.supportsChannelZap, watchTab == .player, let hud = liveWatchHUD {
+                        HStack(alignment: .top) {
+                            HayReelLiveWatchHUD(hud: hud)
+                            Spacer(minLength: 16)
+                            engineBadge
+                        }
+                    } else {
+                        topBar
+                    }
                     if route.supportsChannelZap {
                         watchTabStrip
                             .padding(.top, 16)
@@ -69,10 +77,6 @@ struct HayReelPlaybackView: View {
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                     } else {
                         statusBanner
-                        if route.supportsChannelZap, let progress = liveProgress {
-                            liveProgressBar(progress)
-                                .padding(.bottom, 16)
-                        }
                         controls
                     }
                 }
@@ -197,17 +201,33 @@ struct HayReelPlaybackView: View {
                     .lineLimit(2)
             }
             Spacer()
-            VStack(alignment: .trailing, spacing: 6) {
-                Text(badgeLabel)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(route.supportsChannelZap ? HayReelTheme.live : HayReelTheme.accent)
-                if !session.player.engineVersion.isEmpty {
-                    Text("Aether \(session.player.engineVersion)")
-                        .font(.caption2)
-                        .foregroundStyle(HayReelTheme.textSecondary)
-                }
+            engineBadge
+        }
+    }
+
+    private var engineBadge: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            Text(badgeLabel)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(route.supportsChannelZap ? HayReelTheme.live : HayReelTheme.accent)
+            if !session.player.engineVersion.isEmpty {
+                Text("Aether \(session.player.engineVersion)")
+                    .font(.caption2)
+                    .foregroundStyle(HayReelTheme.textSecondary)
             }
         }
+    }
+
+    /// LIVE / ON NOW HUD for the Player tab while chrome is visible.
+    private var liveWatchHUD: HayReelLiveTVPresentation.WatchHUD? {
+        guard route.supportsChannelZap,
+              let channelID = liveChannelID,
+              let channel = session.channel(id: channelID) else { return nil }
+        return HayReelLiveTVPresentation.watchHUD(
+            channel: channel,
+            programs: session.programs(for: channel),
+            at: now
+        )
     }
 
     private var watchTabStrip: some View {
@@ -375,35 +395,6 @@ struct HayReelPlaybackView: View {
         case .library, .audio:
             return nil
         }
-    }
-
-    private var liveProgress: Double? {
-        guard let channelID = liveChannelID,
-              let channel = session.channel(id: channelID) else { return nil }
-        return Build111LiveTVWatchDetails.make(
-            channel: channel,
-            programs: session.programs(for: channel),
-            now: now
-        ).progress
-    }
-
-    private func liveProgressBar(_ progress: Double) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ProgressView(value: progress)
-                .tint(HayReelTheme.live)
-            if let channelID = liveChannelID,
-               let channel = session.channel(id: channelID),
-               let current = Build111LiveTVWatchDetails.make(
-                   channel: channel,
-                   programs: session.programs(for: channel),
-                   now: now
-               ).current {
-                Text(Build111LiveTVWatchDetails.remainingText(end: current.end, now: now))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(HayReelTheme.textSecondary)
-            }
-        }
-        .frame(maxWidth: 640)
     }
 
     private var statusBanner: some View {

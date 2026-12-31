@@ -50,6 +50,27 @@ struct HayReelLiveTVPresentationTests {
         precondition(
             HayReelLiveTVPresentation.nextPlayableChannel(after: c, in: [a, b, c]) == nil)
         precondition(
+            HayReelLiveTVPresentation.previousPlayableChannel(before: c, in: [a, dead, b, c])?.id == "b")
+        precondition(
+            HayReelLiveTVPresentation.previousPlayableChannel(before: a, in: [a, b, c]) == nil)
+
+        let hud = HayReelLiveTVPresentation.watchHUD(
+            channel: channel("espn"), programs: [program], at: now)
+        precondition(hud.channelName == "ESPN")
+        precondition(hud.programTitle == "SportsCenter")
+        precondition(hud.remaining == "20 min left")
+        precondition((hud.progress ?? 0) > 0.5)
+        precondition(hud.subtitle == "SportsCenter · 20 min left")
+        precondition(hud.accessibilityLabel.contains("SportsCenter"))
+        let emptyHUD = HayReelLiveTVPresentation.watchHUD(
+            channel: channel("espn"), programs: [], at: now)
+        precondition(emptyHUD.programTitle == nil && emptyHUD.subtitle == "Live")
+
+        precondition(HayReelLiveTVPresentation.channelZapOffset(translationY: -60) == 1)
+        precondition(HayReelLiveTVPresentation.channelZapOffset(translationY: 60) == -1)
+        precondition(HayReelLiveTVPresentation.channelZapOffset(translationY: -20) == nil)
+        precondition(HayReelLiveTVPresentation.channelZapOffset(translationY: 20) == nil)
+        precondition(
             HayReelLiveTVPresentation.failedTuneBannerTitle(channelName: "ESPN")
                 == "Couldn't play ESPN")
         precondition(

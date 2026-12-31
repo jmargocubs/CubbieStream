@@ -341,6 +341,17 @@ struct SportsHubTests {
         )
         precondition(SportsHubPresentation.liveNowCandidatePreviewLimit == 4)
 
+        let chips = SportsHubPresentation.scheduleDayChips(selectedDay: now, now: now)
+        precondition(chips.map(\.id) == ["yesterday", "today", "tomorrow"])
+        precondition(chips.first(where: { $0.id == "today" })?.isSelected == true)
+        precondition(chips.filter(\.isSelected).count == 1)
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: now)!
+        let tomorrowChips = SportsHubPresentation.scheduleDayChips(selectedDay: tomorrow, now: now)
+        precondition(tomorrowChips.first(where: { $0.id == "tomorrow" })?.isSelected == true)
+        precondition(SportsHubPresentation.showsJumpToLive(selectedDay: tomorrow, now: now))
+        precondition(!SportsHubPresentation.showsJumpToLive(selectedDay: now, now: now))
+        precondition(SportsHubPresentation.isSameScheduleDay(now, SportsHubPresentation.startOfScheduleDay(now)))
+
         print("SportsHubTests passed")
     }
 }

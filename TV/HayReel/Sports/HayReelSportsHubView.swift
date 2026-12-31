@@ -97,42 +97,86 @@ struct HayReelSportsHubView: View {
         if session.isSportsDayToday {
             return "Scores, standings, and schedules for today (\(day)). Open Live Now for ranked stream evidence."
         }
-        return "Schedule for \(day). Pick another day below, then open a card for streams."
+        return "Schedule for \(day). Use Yesterday / Today / Tomorrow, or Jump to Live."
     }
 
     private var scheduleDayStrip: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let chips = SportsHubPresentation.scheduleDayChips(
+            selectedDay: session.selectedSportsDay,
+            now: .now
+        )
+        return VStack(alignment: .leading, spacing: 12) {
             HayReelSectionHeader(
                 title: "Schedule",
                 subtitle: session.feedLoading ? "Loading scoreboard…" : nil
             )
-            ScrollView(.horizontal) {
-                HStack(spacing: 16) {
-                    ForEach(session.sportsDayOptions, id: \.timeIntervalSince1970) { day in
-                        let selected = Calendar.current.isDate(day, inSameDayAs: session.selectedSportsDay)
-                        Button {
-                            session.setSelectedSportsDay(day)
-                        } label: {
-                            VStack(spacing: 6) {
-                                Text(day.formatted(.dateTime.weekday(.abbreviated)))
-                                    .font(.caption.weight(.bold))
-                                Text(day.formatted(.dateTime.month(.abbreviated).day()))
-                                    .font(.headline)
-                                if Calendar.current.isDateInToday(day) {
-                                    Text("TODAY")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(HayReelTheme.live)
-                                }
-                            }
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 14)
-                            .frame(minWidth: 110)
+            HStack(spacing: 16) {
+                ForEach(chips) { chip in
+                    Button {
+                        session.setSelectedSportsDay(chip.day)
+                    } label: {
+                        VStack(spacing: 6) {
+                            Text(chip.title)
+                                .font(.headline.weight(.bold))
+                            Text(chip.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(HayReelTheme.textSecondary)
                         }
-                        .buttonStyle(.card)
-                        .tint(selected ? HayReelTheme.accent : HayReelTheme.textSecondary)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 16)
+                        .frame(minWidth: 140)
                     }
+                    .buttonStyle(.card)
+                    .tint(chip.isSelected ? HayReelTheme.accent : HayReelTheme.textSecondary)
+                    .accessibilityAddTraits(chip.isSelected ? .isSelected : [])
+                    .accessibilityIdentifier("sports.schedule.\(chip.id)")
                 }
-                .padding(.vertical, 8)
+
+                if SportsHubPresentation.showsJumpToLive(selectedDay: session.selectedSportsDay) {
+                    Button {
+                        session.setSelectedSportsDay(SportsHubPresentation.startOfScheduleDay(.now))
+                    } label: {
+                        Label("Jump to Live", systemImage: "dot.radiowaves.left.and.right")
+                            .font(.headline.weight(.bold))
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 16)
+                    }
+                    .buttonStyle(.card)
+                    .tint(HayReelTheme.live)
+                    .accessibilityIdentifier("sports.schedule.jumpToLive")
+                }
+
+                Spacer(minLength: 0)
+            }
+
+            // Extra days beyond Yesterday/Today/Tomorrow (kept for multi-day browse).
+            let extraDays = session.sportsDayOptions.filter { day in
+                !chips.contains { SportsHubPresentation.isSameScheduleDay($0.day, day) }
+            }
+            if !extraDays.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 16) {
+                        ForEach(extraDays, id: \.timeIntervalSince1970) { day in
+                            let selected = Calendar.current.isDate(day, inSameDayAs: session.selectedSportsDay)
+                            Button {
+                                session.setSelectedSportsDay(day)
+                            } label: {
+                                VStack(spacing: 6) {
+                                    Text(day.formatted(.dateTime.weekday(.abbreviated)))
+                                        .font(.caption.weight(.bold))
+                                    Text(day.formatted(.dateTime.month(.abbreviated).day()))
+                                        .font(.headline)
+                                }
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 14)
+                                .frame(minWidth: 110)
+                            }
+                            .buttonStyle(.card)
+                            .tint(selected ? HayReelTheme.accent : HayReelTheme.textSecondary)
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
             }
         }
         .focusSection()

@@ -127,8 +127,47 @@ struct SportsStreamCandidate: Identifiable, Sendable {
 
 struct SportsFeedDetail: Sendable {
     struct Statistic: Sendable { let name: String; let away: String; let home: String }
-    struct Player: Sendable { let name: String; let team: String; let line: String }
-    struct Article: Sendable { let title: String; let url: URL? }
+    /// One labelled box-score cell (e.g. label "PTS", value "28").
+    struct Column: Sendable, Equatable {
+        let label: String
+        let value: String
+    }
+    struct Player: Sendable {
+        let name: String
+        let team: String
+        /// Compact joined line kept for leaders / accessibility.
+        let line: String
+        /// Structured columns when ESPN publishes section names + per-athlete stats.
+        let columns: [Column]
+
+        init(name: String, team: String, line: String, columns: [Column] = []) {
+            self.name = name
+            self.team = team
+            self.line = line
+            self.columns = columns
+        }
+    }
+    struct Article: Sendable {
+        let title: String
+        let url: URL?
+        let summary: String?
+        let publishedAt: Date?
+        let byline: String?
+
+        init(
+            title: String,
+            url: URL? = nil,
+            summary: String? = nil,
+            publishedAt: Date? = nil,
+            byline: String? = nil
+        ) {
+            self.title = title
+            self.url = url
+            self.summary = summary
+            self.publishedAt = publishedAt
+            self.byline = byline
+        }
+    }
     let statistics: [Statistic]
     let players: [Player]
     let news: [Article]
@@ -452,16 +491,41 @@ enum SportsFeedMapping {
         }
         let players = (wire.boxscore?.players ?? []).flatMap { group in
             (group.statistics ?? []).flatMap { section in
-                (section.athletes ?? []).compactMap { athlete -> SportsFeedDetail.Player? in
-                    guard let name = athlete.athlete?.displayName,
-                          let line = athlete.stats?.joined(separator: " · "), !line.isEmpty else { return nil }
-                    return .init(name: name, team: group.team?.displayName ?? "", line: line)
+                let labels = section.labels ?? section.names ?? []
+                return (section.athletes ?? []).compactMap { athlete -> SportsFeedDetail.Player? in
+                    guard let name = athlete.athlete?.displayName else { return nil }
+                    let values = athlete.stats ?? []
+                    let columns: [SportsFeedDetail.Column] = zip(labels, values).compactMap { label, value in
+                        let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let trimmedValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmedLabel.isEmpty, !trimmedValue.isEmpty else { return nil }
+                        return .init(label: trimmedLabel, value: trimmedValue)
+                    }
+                    let line: String
+                    if !columns.isEmpty {
+                        line = columns.map { "\($0.value) \($0.label)" }.joined(separator: " · ")
+                    } else {
+                        line = values.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .filter { !$0.isEmpty }
+                            .joined(separator: " · ")
+                    }
+                    guard !line.isEmpty else { return nil }
+                    return .init(
+                        name: name,
+                        team: group.team?.displayName ?? "",
+                        line: line,
+                        columns: columns)
                 }
             }
         }
         let news = (wire.news?.articles ?? []).compactMap { article -> SportsFeedDetail.Article? in
             guard let title = article.headline, !title.isEmpty else { return nil }
-            return .init(title: title, url: article.links?.web?.href.flatMap { URL(string: $0) })
+            return .init(
+                title: title,
+                url: article.links?.web?.href.flatMap { URL(string: $0) },
+                summary: Self.trimmedOptional(article.description),
+                publishedAt: Self.parsePublished(article.published),
+                byline: Self.trimmedOptional(article.byline))
         }
         return .init(statistics: Array(stats.prefix(20)), players: Array(players.prefix(30)), news: Array(news.prefix(10)))
     }
@@ -474,9 +538,29 @@ enum SportsFeedMapping {
             guard !selected.isDisjoint(with: tagged), let title = article.headline, !title.isEmpty,
                   let rawURL = article.links?.web?.href, let url = URL(string: rawURL),
                   url.scheme == "https" else { return nil }
-            return .init(title: title, url: url)
+            return .init(
+                title: title,
+                url: url,
+                summary: Self.trimmedOptional(article.description),
+                publishedAt: Self.parsePublished(article.published),
+                byline: Self.trimmedOptional(article.byline))
         }
         return .init(statistics: [], players: [], news: Array(articles.prefix(10)))
+    }
+
+    private static func trimmedOptional(_ raw: String?) -> String? {
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func parsePublished(_ raw: String?) -> Date? {
+        guard let raw = trimmedOptional(raw) else { return nil }
+        let withFractional = ISO8601DateFormatter()
+        withFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = withFractional.date(from: raw) { return date }
+        let basic = ISO8601DateFormatter()
+        basic.formatOptions = [.withInternetDateTime]
+        return basic.date(from: raw)
     }
 
     private struct Scalar: Decodable { let value: String
@@ -531,16 +615,31 @@ enum SportsFeedMapping {
     private struct BoxTeam: Decodable { let homeAway: String?; let statistics: [Statistic]? }
     private struct Statistic: Decodable { let name: String?; let label: String?; let displayValue: String? }
     private struct PlayerGroup: Decodable { let team: Team?; let statistics: [PlayerSection]? }
-    private struct PlayerSection: Decodable { let athletes: [AthleteLine]? }
+    private struct PlayerSection: Decodable {
+        let names: [String]?
+        let labels: [String]?
+        let athletes: [AthleteLine]?
+    }
     private struct AthleteLine: Decodable { let athlete: Athlete?; let stats: [String]? }
     private struct Athlete: Decodable { let displayName: String? }
     private struct News: Decodable { let articles: [Article]? }
     private struct TennisNews: Decodable { let articles: [TennisArticle]? }
     private struct TennisArticle: Decodable {
-        let headline: String?; let links: Links?; let categories: [Category]?
+        let headline: String?
+        let description: String?
+        let published: String?
+        let byline: String?
+        let links: Links?
+        let categories: [Category]?
     }
     private struct Category: Decodable { let athleteId: Scalar? }
-    private struct Article: Decodable { let headline: String?; let links: Links? }
+    private struct Article: Decodable {
+        let headline: String?
+        let description: String?
+        let published: String?
+        let byline: String?
+        let links: Links?
+    }
     private struct Links: Decodable { let web: Web? }
     private struct Web: Decodable { let href: String? }
 }

@@ -170,6 +170,7 @@ struct HayReelSportsGameDetailsView: View {
             away: game.away,
             home: game.home
         )
+        let columns = SportsHubPresentation.boxScoreColumnLabels(from: filtered)
         return VStack(alignment: .leading, spacing: 14) {
             Text("Player Box Score")
                 .font(.headline)
@@ -193,7 +194,7 @@ struct HayReelSportsGameDetailsView: View {
                 Text("No players for this filter.")
                     .font(.title3)
                     .foregroundStyle(HayReelTheme.textSecondary)
-            } else {
+            } else if columns.isEmpty {
                 ForEach(Array(filtered.enumerated()), id: \.offset) { _, player in
                     VStack(alignment: .leading, spacing: 6) {
                         Text("\(player.name) · \(player.team)")
@@ -206,7 +207,64 @@ struct HayReelSportsGameDetailsView: View {
                     .padding(20)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(player.name). \(player.line)")
                 }
+            } else {
+                boxScoreTable(players: filtered, columns: columns)
+            }
+        }
+    }
+
+    private func boxScoreTable(
+        players: [SportsFeedDetail.Player],
+        columns: [String]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Text("Player")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(HayReelTheme.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                ForEach(columns, id: \.self) { label in
+                    Text(label)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(HayReelTheme.textSecondary)
+                        .frame(width: 56, alignment: .trailing)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            }
+            .padding(.horizontal, 20)
+
+            ForEach(Array(players.enumerated()), id: \.offset) { _, player in
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(player.name)
+                            .font(.headline)
+                            .foregroundStyle(HayReelTheme.textPrimary)
+                            .lineLimit(1)
+                        if !player.team.isEmpty {
+                            Text(player.team)
+                                .font(.caption)
+                                .foregroundStyle(HayReelTheme.textSecondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    ForEach(columns, id: \.self) { label in
+                        Text(SportsHubPresentation.boxScoreValue(for: player, label: label))
+                            .font(.body.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(HayReelTheme.textPrimary)
+                            .frame(width: 56, alignment: .trailing)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                }
+                .padding(20)
+                .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(player.name). \(player.line)")
             }
         }
     }
@@ -217,21 +275,38 @@ struct HayReelSportsGameDetailsView: View {
                 .font(.headline)
                 .foregroundStyle(HayReelTheme.accent)
             ForEach(Array(articles.enumerated()), id: \.offset) { _, article in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(article.title)
-                        .font(.headline)
-                        .foregroundStyle(HayReelTheme.textPrimary)
-                        .lineLimit(3)
-                    if article.url != nil {
-                        Text("Open on a phone or Mac — Apple TV cannot follow this link.")
-                            .font(.caption)
-                            .foregroundStyle(HayReelTheme.textSecondary)
-                    }
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                newsCard(article)
             }
         }
+    }
+
+    private func newsCard(_ article: SportsFeedDetail.Article) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(article.title)
+                .font(.headline)
+                .foregroundStyle(HayReelTheme.textPrimary)
+                .lineLimit(3)
+            if let meta = SportsHubPresentation.newsMetaLine(for: article) {
+                Text(meta)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(HayReelTheme.accent)
+            }
+            if let summary = article.summary, !summary.isEmpty {
+                Text(summary)
+                    .font(.body)
+                    .foregroundStyle(HayReelTheme.textSecondary)
+                    .lineLimit(4)
+            }
+            if article.url != nil {
+                Text("Open on a phone or Mac — Apple TV cannot follow this link.")
+                    .font(.caption)
+                    .foregroundStyle(HayReelTheme.textSecondary)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(article.title)
     }
 }

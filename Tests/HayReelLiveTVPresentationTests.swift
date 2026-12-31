@@ -16,6 +16,11 @@ struct HayReelLiveTVPresentationTests {
             startDate: now.addingTimeInterval(-1_800),
             endDate: now.addingTimeInterval(1_200),
             synopsis: nil)
+        let nextProgram = EPGProgram(
+            id: "next", channelID: "espn", title: "NBA Tonight",
+            startDate: now.addingTimeInterval(1_200),
+            endDate: now.addingTimeInterval(4_800),
+            synopsis: nil)
 
         precondition(IPTVGuideProgramText.progress(program, at: now) > 0.5)
         precondition(IPTVGuideProgramText.remaining(program, at: now) == "20 min left")
@@ -55,16 +60,23 @@ struct HayReelLiveTVPresentationTests {
             HayReelLiveTVPresentation.previousPlayableChannel(before: a, in: [a, b, c]) == nil)
 
         let hud = HayReelLiveTVPresentation.watchHUD(
-            channel: channel("espn"), programs: [program], at: now)
+            channel: channel("espn"), programs: [program, nextProgram], at: now)
         precondition(hud.channelName == "ESPN")
         precondition(hud.programTitle == "SportsCenter")
         precondition(hud.remaining == "20 min left")
         precondition((hud.progress ?? 0) > 0.5)
         precondition(hud.subtitle == "SportsCenter · 20 min left")
+        precondition(hud.upNextTitle == "NBA Tonight")
+        precondition(hud.upNextCaption == "Up next · NBA Tonight")
         precondition(hud.accessibilityLabel.contains("SportsCenter"))
+        precondition(hud.accessibilityLabel.contains("Up next · NBA Tonight"))
+        precondition(
+            HayReelLiveTVPresentation.upNextProgram(after: program, in: [program, nextProgram], at: now)?.id
+                == "next")
         let emptyHUD = HayReelLiveTVPresentation.watchHUD(
             channel: channel("espn"), programs: [], at: now)
         precondition(emptyHUD.programTitle == nil && emptyHUD.subtitle == "Live")
+        precondition(emptyHUD.upNextTitle == nil && emptyHUD.upNextCaption == nil)
 
         precondition(HayReelLiveTVPresentation.channelZapOffset(translationY: -60) == 1)
         precondition(HayReelLiveTVPresentation.channelZapOffset(translationY: 60) == -1)

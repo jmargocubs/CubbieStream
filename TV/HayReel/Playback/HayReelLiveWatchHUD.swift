@@ -44,6 +44,13 @@ struct HayReelLiveWatchHUD: View {
                 .frame(height: 6)
                 .accessibilityHidden(true)
             }
+
+            if let upNext = hud.upNextCaption {
+                Text(upNext)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(HayReelTheme.textSecondary)
+                    .lineLimit(2)
+            }
         }
         .frame(maxWidth: 720, alignment: .leading)
         .padding(22)

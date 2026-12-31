@@ -101,12 +101,25 @@ struct SportsHubTests {
         let snapshot = SportsHubStore.homeSnapshot(games: [scheduled], teams: restored.favoriteTeams,
             leagues: restored.favoriteLeagues, now: now)
         precondition(snapshot.today.count == 1 && snapshot.teams.count == 1 && snapshot.leagues.count == 1 && snapshot.upcoming.count == 1)
+        precondition(snapshot.today[0].isLive == false)
         let empty = SportsHubStore.homeSnapshot(games: [], teams: restored.favoriteTeams, leagues: restored.favoriteLeagues, now: now)
         precondition(empty.rows.values.allSatisfy(\.isEmpty), "No provider or games must not invent Home rows")
         let live = SportsFeedGame(id: "fixture.live", league: .nba, away: scheduled.away, home: scheduled.home,
-            start: now, state: .live, awayScore: nil, homeScore: nil, status: nil, venue: nil,
+            start: now, state: .live, awayScore: "98", homeScore: "101", status: "Q4 2:14", venue: nil,
             broadcast: nil, source: "fixture", competition: nil, competitionKey: nil, round: nil,
             playerIDs: [], sets: [], channels: [])
+        let liveSnap = SportsHubStore.homeSnapshot(games: [live], teams: restored.favoriteTeams,
+            leagues: restored.favoriteLeagues, now: now)
+        precondition(liveSnap.today.first?.isLive == true)
+        precondition(liveSnap.today.first?.awayScore == "98" && liveSnap.today.first?.status == "Q4 2:14")
+        let focusStore = SportsHubStore(defaults: defaults)
+        // Simulate Home having loaded this live game, then a shelf tap.
+        focusStore.openFromHome(gameID: live.id)
+        precondition(focusStore.pendingFocusGameID == live.id)
+        // Without homeGames populated, league stays cleared for a broad feed load.
+        precondition(focusStore.selectedLeague == nil)
+        precondition(focusStore.consumePendingFocus() == live.id)
+        precondition(focusStore.pendingFocusGameID == nil)
         let crossProvider = listings + [SportsListing(channel: channel("one", provider: secondProvider), programs: [game])]
         let matches = SportsFeedMatcher.channels(for: live, listings: crossProvider, now: now)
         precondition(Set(matches.map(\.providerID)) == [firstProvider, secondProvider])

@@ -24,11 +24,13 @@ Series episode chrome + detail screens (`SeriesDetailViews`, `MediaDetailView`, 
 
 Browse / Movies / catalog source (`HomeFeedViews` → `HayReelBrowseViews`, `MoviesTabView`, `MediaCatalogSourceView`). Sports MY TEAMS / MY LEAGUES.
 
-### Round 6 — 2026-12-30
+### Round 6 — 2026-12-30 (`1639599`)
 
 HomeView extracted to `HayReelHomeView.swift` (HayReel chrome, Universal Home data pipeline kept). `AppViews.swift` Silo notice removed. Zero Swift files retain `Adapted from Silo`.
 
-Feature parity: Home sports shelf cards + header chips on HayReel chrome; Sports Hub favorites from Round 5.
+### Round 7 — 2026-12-30
+
+Sports + Live TV parity: Home sports cards deep-link to the exact game in Sports Hub; LIVE/score Home cards; hub UPCOMING/FINAL shelves + period chrome; Guide jump-to-now from Home/header.
 
 ## Remaining adapted (`Adapted from Silo`)
 
@@ -38,4 +40,4 @@ Feature parity: Home sports shelf cards + header chips on HayReel chrome; Sports
 
 ## Next
 
-Live TV guide/grid polish; ports by behavior (downloads, Watch Together, requests, …). Temporary `Silo*` typealiases can be retired as call sites migrate.
+Further Live TV / Sports polish (pregame/standings, Watch Together, downloads, …). Temporary `Silo*` typealiases can be retired as call sites migrate.

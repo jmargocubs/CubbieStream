@@ -262,7 +262,11 @@ struct LiveTVView: View {
                 Image(systemName: "magnifyingglass").frame(width: 44, height: 44)
             }
             .accessibilityLabel("Search channels")
-            Button { mode = .guide } label: {
+            Button {
+                guideMode = .grid
+                model.requestJumpToNow()
+                mode = .guide
+            } label: {
                 Image(systemName: "calendar.day.timeline.left").frame(width: 44, height: 44)
             }
             .accessibilityLabel("TV Guide")
@@ -534,7 +538,12 @@ struct LiveTVView: View {
                         }
                     },
                     showAllCategories: { openCategories() },
-                    showGuide: { mode = .guide },
+                    showGuide: {
+                        model.clearFilters()
+                        guideMode = .grid
+                        model.requestJumpToNow()
+                        mode = .guide
+                    },
                     showSettings: { showProviders = true },
                     selectProvider: { service.selectProvider(id: $0) },
                     retry: { refreshProvider() },

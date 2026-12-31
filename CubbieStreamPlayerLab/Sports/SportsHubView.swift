@@ -33,8 +33,12 @@ struct SportsHubView: View {
         store.visibleFeedGames.filter { $0.isLive && !store.feedStale }
     }
 
-    private var upcomingFeedGames: [SportsFeedGame] {
-        store.visibleFeedGames.filter { !$0.isLive || store.feedStale }
+    private var scheduledFeedGames: [SportsFeedGame] {
+        store.visibleFeedGames.filter { $0.state == .scheduled || ($0.isLive && store.feedStale) }
+    }
+
+    private var finalFeedGames: [SportsFeedGame] {
+        store.visibleFeedGames.filter { $0.state == .final || $0.state == .postponed }
     }
 
     private var myTeamsGames: [SportsFeedGame] {
@@ -105,9 +109,13 @@ struct SportsHubView: View {
         }
         .task(id: catalogRevision) { refresh() }
         .task(id: "\(catalogRevision)|\(store.selectedLeague?.rawValue ?? "all")|\(store.selectedSoccerKey)|\(store.selectedDay)") {
-            selectedFeedID = nil
-            store.clearDetail()
+            let focusing = store.pendingFocusGameID != nil
+            if !focusing {
+                selectedFeedID = nil
+                store.clearDetail()
+            }
             await store.loadFeed(listings: listings, now: store.selectedDay)
+            applyPendingFocus()
         }
         .task {
             while !Task.isCancelled {
@@ -122,6 +130,10 @@ struct SportsHubView: View {
                 if Task.isCancelled { break }
                 await store.loadFeed(listings: listings, now: store.selectedDay)
             }
+        }
+        .onChange(of: store.pendingFocusGameID) { _, id in
+            guard id != nil else { return }
+            applyPendingFocus()
         }
         .onChange(of: service.selectedProviderID) { _, _ in
             selectedEventID = nil
@@ -201,15 +213,34 @@ struct SportsHubView: View {
                 }
                 .scrollClipDisabled()
             }
-            if !upcomingFeedGames.isEmpty {
-                shelfTitle("SCOREBOARD")
+            if !scheduledFeedGames.isEmpty {
+                shelfTitle("UPCOMING")
                 VStack(spacing: 10) {
-                    ForEach(upcomingFeedGames) { game in
+                    ForEach(scheduledFeedGames) { game in
+                        feedCard(game)
+                    }
+                }
+            }
+            if !finalFeedGames.isEmpty {
+                shelfTitle("FINAL")
+                VStack(spacing: 10) {
+                    ForEach(finalFeedGames) { game in
                         feedCard(game)
                     }
                 }
             }
         }
+    }
+
+    private func applyPendingFocus() {
+        guard let id = store.pendingFocusGameID else { return }
+        if let game = store.feedGames.first(where: { $0.id == id })
+            ?? store.homeGames.first(where: { $0.id == id }) {
+            _ = store.consumePendingFocus()
+            selectFeedGame(game)
+            return
+        }
+        // Feed for this league/day has not arrived yet; keep the pending id for the next load.
     }
 
     private func shelfTitle(_ title: String) -> some View {
@@ -244,7 +275,14 @@ struct SportsHubView: View {
                     if game.isLive && !store.feedStale {
                         Text("LIVE")
                             .font(.caption2.bold())
-                            .foregroundStyle(Color.red)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.red))
+                    } else if game.state == .final {
+                        Text("FINAL")
+                            .font(.caption2.bold())
+                            .foregroundStyle(HayReelColor.secondaryText)
                     } else {
                         Text(game.start.formatted(date: .omitted, time: .shortened))
                             .font(.caption2)
@@ -253,6 +291,12 @@ struct SportsHubView: View {
                 }
                 scoreLine(team: game.away, score: game.awayScore)
                 scoreLine(team: game.home, score: game.homeScore)
+                if let status = game.status, game.isLive && !store.feedStale {
+                    Text(status)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.red.opacity(0.9))
+                        .lineLimit(1)
+                }
                 if game.isLive && !store.feedStale {
                     HStack(spacing: 6) {
                         Image(systemName: "play.fill")
@@ -307,9 +351,19 @@ struct SportsHubView: View {
                         .font(.caption.bold())
                         .foregroundStyle(HayReelColor.secondaryText)
                     Spacer()
-                    Text(game.status ?? game.start.formatted(date: .abbreviated, time: .shortened))
-                        .font(.caption)
-                        .foregroundStyle(game.isLive && !store.feedStale ? .red : HayReelColor.secondaryText)
+                    if game.isLive && !store.feedStale {
+                        Text(game.status ?? "LIVE")
+                            .font(.caption.bold())
+                            .foregroundStyle(.red)
+                    } else if game.state == .final {
+                        Text(game.status ?? "FINAL")
+                            .font(.caption.bold())
+                            .foregroundStyle(HayReelColor.secondaryText)
+                    } else {
+                        Text(game.status ?? game.start.formatted(date: .abbreviated, time: .shortened))
+                            .font(.caption)
+                            .foregroundStyle(HayReelColor.secondaryText)
+                    }
                 }
                 if let competition = game.competition {
                     Text([competition, game.round].compactMap { $0 }.joined(separator: " · "))
@@ -332,7 +386,8 @@ struct SportsHubView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(HayReelColor.outline.opacity(0.7), lineWidth: 1)
+                    .stroke(game.isLive && !store.feedStale ? Color.red.opacity(0.35) : HayReelColor.outline.opacity(0.7),
+                            lineWidth: 1)
             )
         }
         .buttonStyle(.plain)

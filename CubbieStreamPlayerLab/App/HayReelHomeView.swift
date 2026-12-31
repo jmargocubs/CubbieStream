@@ -561,29 +561,13 @@ struct HomeView: View {
                     } else if let entries = sports[row], !entries.isEmpty {
                         UniversalHomeRail(title: row.title) {
                             ForEach(entries) { entry in
-                                Button { model.selectedTab = .sports } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text(entry.title)
-                                            .font(.hayHeadline)
-                                            .foregroundStyle(HayReelColor.onSurface)
-                                            .lineLimit(2)
-                                        Text(entry.subtitle)
-                                            .font(.hayCaption)
-                                            .foregroundStyle(HayReelColor.secondaryText)
-                                            .lineLimit(2)
-                                    }
-                                    .padding(14)
-                                    .frame(width: HomeFeedMetrics.stillWidth, alignment: .leading)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: HomeFeedMetrics.stillRadius, style: .continuous)
-                                            .fill(HayReelColor.surfaceElevated)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: HomeFeedMetrics.stillRadius, style: .continuous)
-                                            .stroke(HayReelColor.outline, lineWidth: 1)
-                                    )
+                                Button { model.openSports(gameID: entry.id) } label: {
+                                    homeSportsCard(entry)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel(entry.isLive
+                                    ? "\(entry.title), live"
+                                    : "\(entry.title), \(entry.subtitle)")
                             }
                         }
                     }
@@ -619,6 +603,58 @@ struct HomeView: View {
                   let reason = audits[row]?.failure else { return false }
             return reason != "none" && reason != "saved-channels-not-in-connected-catalog"
         }
+    }
+
+    private func homeSportsCard(_ entry: UniversalHomeSportsSnapshot.Entry) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(entry.subtitle)
+                    .font(.hayCaption)
+                    .foregroundStyle(HayReelColor.secondaryText)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if entry.isLive {
+                    Text("LIVE")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.red))
+                }
+            }
+            Text(entry.title)
+                .font(.hayHeadline)
+                .foregroundStyle(HayReelColor.onSurface)
+                .lineLimit(2)
+            if entry.awayScore != nil || entry.homeScore != nil {
+                HStack {
+                    Text(entry.awayScore ?? "—")
+                        .font(.subheadline.weight(.bold).monospacedDigit())
+                    Text("–")
+                        .foregroundStyle(HayReelColor.secondaryText)
+                    Text(entry.homeScore ?? "—")
+                        .font(.subheadline.weight(.bold).monospacedDigit())
+                    if let status = entry.status, entry.isLive {
+                        Spacer(minLength: 6)
+                        Text(status)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.red.opacity(0.9))
+                            .lineLimit(1)
+                    }
+                }
+                .foregroundStyle(HayReelColor.onSurface)
+            }
+        }
+        .padding(14)
+        .frame(width: HomeFeedMetrics.stillWidth, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: HomeFeedMetrics.stillRadius, style: .continuous)
+                .fill(HayReelColor.surfaceElevated)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: HomeFeedMetrics.stillRadius, style: .continuous)
+                .stroke(entry.isLive ? Color.red.opacity(0.45) : HayReelColor.outline, lineWidth: 1)
+        )
     }
 
     private func mediaShelf(_ row: UniversalHomeRow, items: [UnifiedLibraryItem]) -> some View {

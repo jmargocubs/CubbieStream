@@ -183,6 +183,15 @@ final class IPTVGuideModel {
         if restoreRequest == request { restoreRequest = nil }
     }
 
+    /// Jump the grid so "now" is visible (30 minutes of history at the leading edge).
+    func requestJumpToNow(at now: Date = .now) {
+        restoreSerial += 1
+        restoreRequest = IPTVGuideRestoreRequest(
+            serial: restoreSerial,
+            leadingTime: now.addingTimeInterval(-30 * 60),
+            rowIndex: nil)
+    }
+
     func clearFilters() {
         category = nil
         favoritesOnly = false

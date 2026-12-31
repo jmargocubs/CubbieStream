@@ -186,6 +186,10 @@ struct UniversalHomeSportsSnapshot {
         let id: String
         let title: String
         let subtitle: String
+        var isLive = false
+        var awayScore: String?
+        var homeScore: String?
+        var status: String?
     }
     var today: [Entry] = []
     var teams: [Entry] = []

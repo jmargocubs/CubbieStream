@@ -28,6 +28,12 @@ final class AppViewModel {
     var homeSports: UniversalHomeSportsSnapshot { sports.homeSnapshot() }
     let nativeSilo = SiloNativeConnection()
 
+    /// Opens Sports focused on a Home shelf game (exact id from the shared Sports Hub feed).
+    func openSports(gameID: String) {
+        sports.openFromHome(gameID: gameID)
+        selectedTab = .sports
+    }
+
     init(connectionStore suppliedStore: ConnectionStore? = nil) {
         let store = suppliedStore ?? (try? ConnectionStore())
         connectionStore = store

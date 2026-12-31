@@ -162,6 +162,13 @@ struct IPTVGuideModelTests {
         check(relaunched.restoreRequest == nil && relaunched.visibleRows.count == IPTVGuidePager.pageSize,
               "a restore is applied once")
 
+        let jumpAt = Date(timeIntervalSince1970: 1_800_000_000)
+        relaunched.requestJumpToNow(at: jumpAt)
+        check(relaunched.restoreRequest?.leadingTime == jumpAt.addingTimeInterval(-30 * 60),
+              "jump-to-now places thirty minutes of history at the leading edge")
+        relaunched.consumeRestore(relaunched.restoreRequest!)
+        check(relaunched.restoreRequest == nil, "jump-to-now request is consumable")
+
         // Switching to a provider with no saved context starts unfiltered.
         service.selectProvider(id: small)
         await relaunched.rebuildCatalog(service: service)

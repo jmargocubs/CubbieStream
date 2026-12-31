@@ -27,6 +27,8 @@
 		B10000000000000000000067 /* MediaModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000077 /* MediaModels.swift */; };
 		B10000000000000000000069 /* Build111LiveTVWatchDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000079 /* Build111LiveTVWatchDetails.swift */; };
 		B1000000000000000000006A /* LiveTVHomeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000007A /* LiveTVHomeModel.swift */; };
+		B1000000000000000000006B /* LiveTVClassicNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000007B /* LiveTVClassicNavigation.swift */; };
+		B1000000000000000000006C /* Build111LiveTVHomeLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000007C /* Build111LiveTVHomeLayout.swift */; };
 
 		B20000000000000000000051 /* HayReelTopShelf.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001 /* HayReelTopShelf.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B20000000000000000000020 /* TVServices.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B20000000000000000000021 /* TVServices.framework */; };
@@ -67,6 +69,8 @@
 		B10000000000000000000077 /* MediaModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MediaModels.swift; path = CubbieStreamPlayerLab/Domain/MediaModels.swift; sourceTree = "<group>"; };
 		B10000000000000000000079 /* Build111LiveTVWatchDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Build111LiveTVWatchDetails.swift; path = CubbieStreamPlayerLab/Domain/Build111LiveTVWatchDetails.swift; sourceTree = "<group>"; };
 		B1000000000000000000007A /* LiveTVHomeModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LiveTVHomeModel.swift; path = CubbieStreamPlayerLab/App/LiveTVHomeModel.swift; sourceTree = "<group>"; };
+		B1000000000000000000007B /* LiveTVClassicNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LiveTVClassicNavigation.swift; path = CubbieStreamPlayerLab/Domain/LiveTVClassicNavigation.swift; sourceTree = "<group>"; };
+		B1000000000000000000007C /* Build111LiveTVHomeLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Build111LiveTVHomeLayout.swift; path = CubbieStreamPlayerLab/Domain/Build111LiveTVHomeLayout.swift; sourceTree = "<group>"; };
 		B20000000000000000000001 /* HayReelTopShelf.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HayReelTopShelf.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20000000000000000000021 /* TVServices.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = TVServices.framework; path = System/Library/Frameworks/TVServices.framework; sourceTree = SDKROOT; };
 		B20000000000000000000070 /* HayReelTopShelfSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HayReelTopShelfSnapshot.swift; path = TV/HayReelTopShelfShared/HayReelTopShelfSnapshot.swift; sourceTree = "<group>"; };
@@ -199,6 +203,8 @@
 				B10000000000000000000073 /* IPTVGuideBrowsing.swift */,
 				B10000000000000000000079 /* Build111LiveTVWatchDetails.swift */,
 				B1000000000000000000007A /* LiveTVHomeModel.swift */,
+				B1000000000000000000007B /* LiveTVClassicNavigation.swift */,
+				B1000000000000000000007C /* Build111LiveTVHomeLayout.swift */,
 				B10000000000000000000074 /* SportsHubCatalog.swift */,
 				B10000000000000000000075 /* SportsNetworkFeed.swift */,
 				B10000000000000000000078 /* SportsHubPresentation.swift */,
@@ -432,6 +438,8 @@
 				B10000000000000000000063 /* IPTVGuideBrowsing.swift in Sources */,
 				B10000000000000000000069 /* Build111LiveTVWatchDetails.swift in Sources */,
 				B1000000000000000000006A /* LiveTVHomeModel.swift in Sources */,
+				B1000000000000000000006B /* LiveTVClassicNavigation.swift in Sources */,
+				B1000000000000000000006C /* Build111LiveTVHomeLayout.swift in Sources */,
 				B10000000000000000000064 /* SportsHubCatalog.swift in Sources */,
 				B10000000000000000000065 /* SportsNetworkFeed.swift in Sources */,
 				B10000000000000000000068 /* SportsHubPresentation.swift in Sources */,

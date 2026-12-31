@@ -36,7 +36,7 @@ struct HayReelRootView: View {
         case .home:
             NavigationStack { HayReelHomeView() }
         case .liveTV:
-            NavigationStack { HayReelLiveTVGuideView() }
+            NavigationStack { HayReelLiveTVRootView() }
         case .sports:
             NavigationStack { HayReelSportsHubView() }
         case .library:

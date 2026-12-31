@@ -8,10 +8,13 @@ struct HayReelPlaybackView: View {
 
     @State private var chromeVisible = true
     @State private var hideChromeTask: Task<Void, Never>?
-    @State private var watchTab: HayReelLiveWatchChromeTab = .player
     @State private var now = Date.now
 
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
+
+    private var watchTab: HayReelLiveWatchChromeTab {
+        session.liveWatchChromeTab
+    }
 
     var body: some View {
         ZStack {
@@ -23,10 +26,10 @@ struct HayReelPlaybackView: View {
                 endPoint: .bottom
             )
             .ignoresSafeArea()
-            .opacity(chromeVisible || watchTab == .details ? 1 : 0)
+            .opacity(chromeVisible || watchTab != .player ? 1 : 0)
             .allowsHitTesting(false)
 
-            if chromeVisible || watchTab == .details {
+            if chromeVisible || watchTab != .player {
                 VStack(spacing: 0) {
                     topBar
                     if route.supportsChannelZap {
@@ -37,6 +40,13 @@ struct HayReelPlaybackView: View {
                     if route.supportsChannelZap, watchTab == .details {
                         HStack {
                             liveWatchPanelContent
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.bottom, 20)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    } else if route.supportsChannelZap, watchTab == .guide {
+                        HStack {
+                            liveWatchGuideContent
                             Spacer(minLength: 0)
                         }
                         .padding(.bottom, 20)
@@ -56,20 +66,27 @@ struct HayReelPlaybackView: View {
         }
         .background(Color.black.ignoresSafeArea())
         .onAppear {
+            if !route.supportsChannelZap {
+                session.setLiveWatchChromeTab(.player)
+            }
             startRoute(route)
             revealChrome()
         }
         .onChange(of: route.id) { _, _ in
+            if !route.supportsChannelZap {
+                session.setLiveWatchChromeTab(.player)
+            }
             startRoute(route)
-            watchTab = .player
-            revealChrome()
+            if watchTab == .player {
+                revealChrome()
+            }
         }
         .onReceive(clock) { date in
             now = date
         }
         .onExitCommand {
-            if watchTab == .details {
-                watchTab = .player
+            if watchTab != .player {
+                session.setLiveWatchChromeTab(.player)
                 revealChrome()
             } else if chromeVisible {
                 session.dismissPlayback()
@@ -87,21 +104,31 @@ struct HayReelPlaybackView: View {
             guard route.supportsChannelZap else { return }
             switch direction {
             case .up:
-                session.zap(offset: -1)
-            case .down:
-                session.zap(offset: 1)
-            case .left:
-                if watchTab == .details {
-                    watchTab = .player
-                }
-            case .right:
                 if watchTab == .player {
-                    watchTab = .details
+                    session.zap(offset: -1)
                 }
+            case .down:
+                if watchTab == .player {
+                    session.zap(offset: 1)
+                }
+            case .left:
+                cycleWatchTab(backward: true)
+            case .right:
+                cycleWatchTab(backward: false)
             default:
                 break
             }
         }
+    }
+
+    private func cycleWatchTab(backward: Bool) {
+        let tabs = HayReelLiveWatchChromeTab.allCases
+        guard let index = tabs.firstIndex(of: watchTab) else { return }
+        let next = backward
+            ? (index - 1 + tabs.count) % tabs.count
+            : (index + 1) % tabs.count
+        session.setLiveWatchChromeTab(tabs[next])
+        revealChrome()
     }
 
     private var topBar: some View {
@@ -133,7 +160,7 @@ struct HayReelPlaybackView: View {
         HStack(spacing: 16) {
             ForEach(HayReelLiveWatchChromeTab.allCases) { tab in
                 Button {
-                    watchTab = tab
+                    session.setLiveWatchChromeTab(tab)
                     revealChrome()
                 } label: {
                     Text(tab.title)
@@ -168,8 +195,8 @@ struct HayReelPlaybackView: View {
                     revealChrome()
                 },
                 onOpenGuide: {
-                    session.dismissPlayback()
-                    session.openLiveTVGuide(channelID: channel.id, jumpToNow: true)
+                    session.setLiveWatchChromeTab(.guide)
+                    revealChrome()
                 },
                 onPrevious: {
                     session.zap(offset: -1)
@@ -181,6 +208,30 @@ struct HayReelPlaybackView: View {
                 }
             )
         }
+    }
+
+    @ViewBuilder
+    private var liveWatchGuideContent: some View {
+        HayReelLiveWatchGuidePanel(
+            channels: session.watchGuideNeighbors(around: liveChannelID),
+            currentChannelID: liveChannelID,
+            now: now,
+            currentProgram: { session.currentProgram(for: $0, at: now) },
+            isFavorite: { session.isFavorite($0) },
+            onSelect: { channel in
+                session.tune(to: channel)
+                revealChrome()
+            },
+            onFavorite: { channel in
+                session.toggleFavorite(channel)
+                revealChrome()
+            },
+            onOpenFullGuide: {
+                let channelID = liveChannelID
+                session.dismissPlayback()
+                session.openLiveTVGuide(channelID: channelID, jumpToNow: true)
+            }
+        )
     }
 
     private var liveChannelID: String? {
@@ -260,10 +311,18 @@ struct HayReelPlaybackView: View {
 
             if route.supportsChannelZap {
                 Button {
-                    watchTab = .details
+                    session.setLiveWatchChromeTab(.details)
                     revealChrome()
                 } label: {
                     Label("Details", systemImage: "info.circle")
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    session.setLiveWatchChromeTab(.guide)
+                    revealChrome()
+                } label: {
+                    Label("Guide", systemImage: "list.bullet.rectangle")
                 }
                 .buttonStyle(.bordered)
             }
@@ -403,6 +462,7 @@ struct HayReelPlaybackView: View {
                     chromeVisible = false
                 }
             }
+            // Details / Guide tabs keep chrome visible while the pinned player continues.
         }
     }
 }

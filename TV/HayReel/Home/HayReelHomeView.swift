@@ -53,6 +53,15 @@ struct HayReelHomeView: View {
                 .foregroundStyle(HayReelTheme.textSecondary)
             HStack(spacing: 20) {
                 Button {
+                    session.openLiveTV(mode: .home, jumpToNow: false)
+                } label: {
+                    Label("Live TV Home", systemImage: LiveTVMode.home.icon(selected: true))
+                        .font(.headline)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 14)
+                }
+                .buttonStyle(.card)
+                Button {
                     session.openLiveTVGuide(
                         channelID: session.recentChannelIDs.first,
                         jumpToNow: true

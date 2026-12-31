@@ -1,0 +1,280 @@
+import SwiftUI
+
+/// Live TV Home for Apple TV: continue watching, favorites lineup, Up Next, and category tiles.
+/// Fresh focus UI over shared `IPTVHomeSections` / `Build111LiveTVCategorySymbol`.
+struct HayReelLiveTVHomeView: View {
+    @Environment(HayReelSession.self) private var session
+    @State private var now = Date.now
+
+    private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        let sections = session.liveTVHomeSections(now: now)
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 32) {
+                header
+                quickDestinations
+                if !sections.continueWatching.isEmpty {
+                    cardRail(
+                        title: "Continue Watching",
+                        subtitle: "Pick up where you left off",
+                        cards: sections.continueWatching
+                    )
+                }
+                if !sections.recentlyWatched.isEmpty {
+                    cardRail(
+                        title: "Recently Watched",
+                        subtitle: nil,
+                        cards: sections.recentlyWatched
+                    )
+                }
+                if !sections.favorites.isEmpty {
+                    cardRail(
+                        title: "Favorites",
+                        subtitle: "\(sections.favorites.count) channels",
+                        cards: sections.favorites
+                    )
+                }
+                upNextRail(sections.upNext)
+                categoryTiles
+            }
+            .padding(.horizontal, 60)
+            .padding(.vertical, 28)
+        }
+        .onReceive(clock) { now = $0 }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Live TV Home")
+                .font(.largeTitle.weight(.bold))
+                .foregroundStyle(HayReelTheme.textPrimary)
+            Text(
+                session.usingPreviewCatalog
+                    ? "Preview lineup — tune a card, open the Guide, or browse Channels."
+                    : "\(session.channels.count) channels · \(session.favoriteChannelIDs.count) favorites"
+            )
+            .font(.title3)
+            .foregroundStyle(HayReelTheme.textSecondary)
+        }
+        .focusSection()
+    }
+
+    private var quickDestinations: some View {
+        HStack(spacing: 20) {
+            Button {
+                session.openLiveTV(mode: .guide, jumpToNow: true)
+            } label: {
+                Label("Guide", systemImage: LiveTVMode.guide.icon(selected: false))
+                    .font(.headline)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 14)
+            }
+            .buttonStyle(.card)
+
+            Button {
+                session.openLiveTV(mode: .channels, jumpToNow: false)
+            } label: {
+                Label("All Channels", systemImage: LiveTVMode.channels.icon(selected: false))
+                    .font(.headline)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 14)
+            }
+            .buttonStyle(.card)
+
+            Button {
+                session.openLiveTV(mode: .favorites, jumpToNow: false)
+            } label: {
+                Label("Favorites", systemImage: LiveTVMode.favorites.icon(selected: true))
+                    .font(.headline)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 14)
+            }
+            .buttonStyle(.card)
+
+            Button {
+                session.openLiveTV(mode: .search, jumpToNow: false)
+            } label: {
+                Label("Search", systemImage: LiveTVMode.search.icon(selected: false))
+                    .font(.headline)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 14)
+            }
+            .buttonStyle(.card)
+        }
+        .focusSection()
+    }
+
+    private func cardRail(title: String, subtitle: String?, cards: [IPTVHomeCard]) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(title: title, subtitle: subtitle)
+            ScrollView(.horizontal) {
+                HStack(spacing: 24) {
+                    ForEach(cards) { card in
+                        Button {
+                            session.tune(to: card.channel)
+                        } label: {
+                            liveCard(card)
+                        }
+                        .buttonStyle(.card)
+                    }
+                }
+                .padding(.vertical, 8)
+            }
+        }
+        .focusSection()
+    }
+
+    private func liveCard(_ card: IPTVHomeCard) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(card.channel.number.map { "#\($0)" } ?? "LIVE")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(HayReelTheme.live)
+                Spacer()
+                if session.isFavorite(card.channel) {
+                    Image(systemName: "star.fill")
+                        .font(.caption)
+                        .foregroundStyle(HayReelTheme.highlight)
+                }
+            }
+            Text(card.channel.name)
+                .font(.headline)
+                .foregroundStyle(HayReelTheme.textPrimary)
+                .lineLimit(2)
+            if let current = card.current {
+                Text(current.title)
+                    .font(.subheadline)
+                    .foregroundStyle(HayReelTheme.textSecondary)
+                    .lineLimit(2)
+            } else if let next = card.next {
+                Text("Up next · \(next.title)")
+                    .font(.subheadline)
+                    .foregroundStyle(HayReelTheme.textSecondary)
+                    .lineLimit(2)
+            } else {
+                Text(card.channel.category)
+                    .font(.subheadline)
+                    .foregroundStyle(HayReelTheme.textSecondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(24)
+        .frame(width: HayReelTheme.shelfCardWidth, height: HayReelTheme.shelfCardHeight, alignment: .topLeading)
+        .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func upNextRail(_ items: [IPTVHomeUpNext]) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: "Up Next",
+                subtitle: items.isEmpty
+                    ? "Favorite a channel to see upcoming listings here."
+                    : "\(items.count) upcoming from favorites"
+            )
+            if items.isEmpty {
+                Button {
+                    session.openLiveTV(mode: .guide, jumpToNow: true)
+                } label: {
+                    Text("Open Guide")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 72)
+                }
+                .buttonStyle(.bordered)
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 24) {
+                        ForEach(items) { item in
+                            Button {
+                                session.tune(to: item.channel)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack {
+                                        Text(item.channel.number.map { "#\($0)" } ?? item.channel.name)
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(HayReelTheme.accent)
+                                        Spacer()
+                                        Text(item.program.startDate.formatted(date: .omitted, time: .shortened))
+                                            .font(.caption.monospacedDigit().weight(.semibold))
+                                            .foregroundStyle(HayReelTheme.textSecondary)
+                                    }
+                                    Text(item.program.title)
+                                        .font(.headline)
+                                        .foregroundStyle(HayReelTheme.textPrimary)
+                                        .lineLimit(2)
+                                    Text(item.channel.name)
+                                        .font(.caption)
+                                        .foregroundStyle(HayReelTheme.textSecondary)
+                                        .lineLimit(1)
+                                }
+                                .padding(24)
+                                .frame(
+                                    width: HayReelTheme.shelfCardWidth,
+                                    height: HayReelTheme.shelfCardHeight,
+                                    alignment: .topLeading
+                                )
+                                .background(
+                                    HayReelTheme.surfaceElevated,
+                                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                )
+                            }
+                            .buttonStyle(.card)
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+            }
+        }
+        .focusSection()
+    }
+
+    private var categoryTiles: some View {
+        let names = Build111LiveTVHomeSelection.categories(
+            from: session.categories.map(\.name),
+            limit: 12
+        )
+        return VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: "Categories",
+                subtitle: names.isEmpty ? "No categories in this catalog." : "Jump into Channels by category"
+            )
+            if !names.isEmpty {
+                LazyVGrid(
+                    columns: [
+                        GridItem(.adaptive(minimum: 200), spacing: 20)
+                    ],
+                    spacing: 20
+                ) {
+                    ForEach(names, id: \.self) { name in
+                        let count = session.categories.first(where: { $0.name == name })?.channelCount ?? 0
+                        Button {
+                            session.openLiveTV(mode: .channels, jumpToNow: false, category: name)
+                        } label: {
+                            VStack(spacing: 12) {
+                                Image(systemName: Build111LiveTVCategorySymbol.symbol(for: name))
+                                    .font(.title2)
+                                    .foregroundStyle(HayReelTheme.accent)
+                                Text(name)
+                                    .font(.headline)
+                                    .foregroundStyle(HayReelTheme.textPrimary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.center)
+                                Text("\(count)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(HayReelTheme.textSecondary)
+                            }
+                            .padding(20)
+                            .frame(maxWidth: .infinity, minHeight: 140)
+                            .background(
+                                HayReelTheme.surface,
+                                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            )
+                        }
+                        .buttonStyle(.card)
+                    }
+                }
+            }
+        }
+        .focusSection()
+    }
+}

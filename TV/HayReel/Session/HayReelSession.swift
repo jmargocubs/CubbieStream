@@ -104,7 +104,8 @@ enum HayReelAudioDetailRoute: Equatable, Identifiable {
     }
 }
 
-/// tvOS shell session. Owns presentation state and currently drives Live TV / Sports /
+/// tvOS shell session. Owns presentation state and currently drives Live TV (classic
+/// Home/Guide/Favorites/Channels/Search modes + in-player Details/Guide) / Sports /
 /// Library / Listen / Requests / Downloads / Watch Together / Notifications from the shared Domain and Sports catalog types.
 /// Full provider wiring lands in a later round once the adapter stack is compiled into this target.
 @MainActor
@@ -112,6 +113,8 @@ enum HayReelAudioDetailRoute: Equatable, Identifiable {
 final class HayReelSession {
     var selectedTab: HayReelTab = .home
     var playback: HayReelPlaybackRoute?
+    /// Survives channel zap / retune while the full-screen player cover stays up.
+    var liveWatchChromeTab: HayReelLiveWatchChromeTab = .player
     var sportsDetail: HayReelSportsDetailRoute?
     var libraryDetail: HayReelLibraryDetailRoute?
     var watchPartyDetail: HayReelWatchPartyRoute?
@@ -124,12 +127,17 @@ final class HayReelSession {
     private(set) var programsByChannelID: [String: [EPGProgram]] = [:]
     private(set) var favoriteChannelIDs: Set<String> = []
     private(set) var recentChannelIDs: [String] = []
+    /// Classic Live TV destinations (Home / Guide / Favorites / Channels / Search).
+    private(set) var liveTVMode: LiveTVMode = .home
     private(set) var guideCategory: String?
     private(set) var guideFavoritesOnly = false
     private(set) var guideQuery = ""
+    /// Dedicated Search-mode query (channel + programme), independent of guide filters.
+    private(set) var liveSearchQuery = ""
     /// Bumped when Home / header asks the guide to jump to now (and optionally a channel).
     private(set) var guideJumpSerial = 0
     private(set) var guideJumpChannelID: String?
+    @ObservationIgnored private var channelSearchDocuments: [IPTVChannelSearchDocument] = []
     private(set) var sportsEvents: [SportsEvent] = []
     private(set) var feedGames: [SportsFeedGame] = []
     private(set) var feedLoading = false
@@ -596,6 +604,7 @@ final class HayReelSession {
             grouped[key]?.sort { $0.startDate < $1.startDate }
         }
         programsByChannelID = grouped
+        channelSearchDocuments = IPTVChannelSearchEngine.build(channels: channels)
         usingPreviewCatalog = preview
         lastRefreshed = now
         let listings = channels.map {
@@ -638,18 +647,107 @@ final class HayReelSession {
         guideQuery = query
     }
 
+    func setLiveSearchQuery(_ query: String) {
+        liveSearchQuery = query
+    }
+
     func clearGuideFilters() {
         guideCategory = nil
         guideFavoritesOnly = false
         guideQuery = ""
     }
 
-    /// Opens Live TV, optionally clearing filters and asking the guide to jump to now.
-    func openLiveTVGuide(channelID: String? = nil, jumpToNow: Bool = true) {
-        clearGuideFilters()
+    func setLiveTVMode(_ mode: LiveTVMode) {
+        liveTVMode = mode
+        switch mode {
+        case .favorites:
+            setGuideFavoritesOnly(true)
+            setGuideCategory(nil)
+        case .guide:
+            // Mode strip entry starts Guide unfiltered; in-guide chips may re-enable Favorites.
+            setGuideFavoritesOnly(false)
+        case .channels:
+            setGuideFavoritesOnly(false)
+        case .home, .search:
+            break
+        }
+    }
+
+    /// Opens Live TV into a classic mode. Guide jumps optionally center Now.
+    func openLiveTV(
+        mode: LiveTVMode = .guide,
+        channelID: String? = nil,
+        jumpToNow: Bool = true,
+        category: String? = nil
+    ) {
         selectedTab = .liveTV
-        guard jumpToNow else { return }
+        if let category {
+            setGuideCategory(category)
+            setGuideFavoritesOnly(false)
+        } else if mode == .guide || mode == .channels {
+            clearGuideFilters()
+        }
+        setLiveTVMode(mode)
+        guard jumpToNow, mode == .guide else { return }
         requestGuideJumpToNow(channelID: channelID ?? recentChannelIDs.first)
+    }
+
+    /// Opens Live TV Guide, optionally clearing filters and asking the guide to jump to now.
+    func openLiveTVGuide(channelID: String? = nil, jumpToNow: Bool = true) {
+        openLiveTV(mode: .guide, channelID: channelID, jumpToNow: jumpToNow)
+    }
+
+    /// Indexed channel-name / category search over the loaded catalog.
+    func searchLiveChannels(query: String, limit: Int = 40) -> [IPTVChannelSearchResult] {
+        IPTVChannelSearchEngine.search(channelSearchDocuments, query: query, limit: limit)
+    }
+
+    /// Programme-title search over imported EPG for the next 24 hours (one hit per channel).
+    func searchLivePrograms(query: String, now: Date = .now, limit: Int = 40) -> [LiveTVProgramMatch] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard needle.count >= 2, limit > 0 else { return [] }
+        let end = now.addingTimeInterval(24 * 3600)
+        var rows: [LiveTVProgramMatch] = []
+        var titleCache: [String: Bool] = [:]
+        for channel in channels {
+            var best: EPGProgram?
+            for program in programs(for: channel) where program.endDate > now && program.startDate < end {
+                if let best, best.startDate <= program.startDate { continue }
+                let match: Bool
+                if let cached = titleCache[program.title] {
+                    match = cached
+                } else {
+                    match = program.title.range(
+                        of: needle,
+                        options: [.caseInsensitive, .diacriticInsensitive]
+                    ) != nil
+                    if titleCache.count < 4096 {
+                        titleCache[program.title] = match
+                    }
+                }
+                if match { best = program }
+            }
+            if let best {
+                rows.append(LiveTVProgramMatch(channel: channel, program: best))
+            }
+            if rows.count >= limit { break }
+        }
+        return rows
+    }
+
+    /// Nearby guide rows for the in-player Guide tab (current ± window).
+    func watchGuideNeighbors(around channelID: String?, window: Int = 8) -> [IPTVChannel] {
+        let catalog = IPTVGuideCatalog(channels: channels, providerID: channels.first?.providerID)
+        let rows = catalog.rows(category: nil, favoritesOnly: false, favoriteIDs: favoriteChannelIDs)
+        guard !rows.isEmpty else { return [] }
+        guard let channelID,
+              let index = rows.firstIndex(where: { $0.id == channelID })
+        else {
+            return Array(rows.prefix(max(1, window * 2 + 1)))
+        }
+        let lower = max(0, index - window)
+        let upper = min(rows.count, index + window + 1)
+        return Array(rows[lower..<upper])
     }
 
     func requestGuideJumpToNow(channelID: String? = nil) {
@@ -1315,7 +1413,12 @@ final class HayReelSession {
             openWatchPartyDetail(id: activeID)
             publishTopShelf()
         }
+        liveWatchChromeTab = .player
         playback = nil
+    }
+
+    func setLiveWatchChromeTab(_ tab: HayReelLiveWatchChromeTab) {
+        liveWatchChromeTab = tab
     }
 
     func channel(id: String) -> IPTVChannel? {

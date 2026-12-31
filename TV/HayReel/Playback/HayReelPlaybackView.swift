@@ -91,6 +91,9 @@ struct HayReelPlaybackView: View {
             }
             clampWatchTab()
             startRoute(route)
+            if route.supportsChannelZap {
+                session.syncLiveProgramSurface()
+            }
             revealChrome()
             refreshSportsGameDetailIfNeeded()
         }
@@ -100,6 +103,9 @@ struct HayReelPlaybackView: View {
             }
             clampWatchTab()
             startRoute(route)
+            if route.supportsChannelZap {
+                session.syncLiveProgramSurface()
+            }
             if watchTab == .player {
                 revealChrome()
             }
@@ -113,8 +119,16 @@ struct HayReelPlaybackView: View {
                 refreshSportsGameDetailIfNeeded()
             }
         }
+        .onChange(of: session.player.phase) { _, _ in
+            if route.supportsChannelZap {
+                session.publishSystemNowPlaying()
+            }
+        }
         .onReceive(clock) { date in
             now = date
+            if route.supportsChannelZap {
+                session.publishSystemNowPlaying()
+            }
             if showsGameChrome {
                 _ = session.refreshSportsFeedWhileWatching(now: date)
             }
@@ -225,7 +239,7 @@ struct HayReelPlaybackView: View {
               let channel = session.channel(id: channelID) else { return nil }
         return HayReelLiveTVPresentation.watchHUD(
             channel: channel,
-            programs: session.programs(for: channel),
+            surface: session.liveProgramSurface,
             at: now
         )
     }
@@ -257,9 +271,10 @@ struct HayReelPlaybackView: View {
     private var liveWatchPanelContent: some View {
         if let channelID = liveChannelID,
            let channel = session.channel(id: channelID) {
+            let surfacePrograms = session.liveSurfacePrograms(for: channel)
             let details = Build111LiveTVWatchDetails.make(
                 channel: channel,
-                programs: session.programs(for: channel),
+                programs: surfacePrograms.isEmpty ? session.programs(for: channel) : surfacePrograms,
                 now: now
             )
             HayReelLiveWatchPanel(

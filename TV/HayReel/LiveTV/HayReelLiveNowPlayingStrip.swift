@@ -13,7 +13,8 @@ struct HayReelLiveNowPlayingStrip: View {
     }
 
     private func strip(for channel: IPTVChannel) -> some View {
-        let program = session.currentProgram(for: channel, at: now)
+        let program = session.liveSurfaceCurrentProgram(for: channel, at: now)
+            ?? session.currentProgram(for: channel, at: now)
         let remaining = program.map { HayReelLiveTVPresentation.remainingText(for: $0, at: now) }
         let subtitle = HayReelLiveTVPresentation.nowPlayingStripSubtitle(
             programTitle: program?.title,

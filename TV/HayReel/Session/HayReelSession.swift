@@ -1,4 +1,5 @@
 import Foundation
+import MediaPlayer
 import Observation
 
 enum HayReelTab: String, CaseIterable, Identifiable {
@@ -193,6 +194,8 @@ final class HayReelSession {
     private(set) var liveTuneNotice: HayReelLiveTVPresentation.TuneNotice?
     /// Channel that owns `liveTuneNotice` (Retry retunes this id).
     private(set) var liveTuneFailedChannelID: String?
+    /// EPG window for the active live channel — player chrome / system Now Playing read this.
+    private(set) var liveProgramSurface: HayReelLiveTVPresentation.ProgramSurface?
 
     private(set) var movies: [MediaItem] = []
     private(set) var series: [MediaItem] = []
@@ -344,6 +347,16 @@ final class HayReelSession {
         case .library, .audio:
             return nil
         }
+    }
+
+    /// Programs for the active live channel via the dedicated surface (empty when mismatched / idle).
+    func liveSurfacePrograms(for channel: IPTVChannel) -> [EPGProgram] {
+        liveProgramSurface?.programs(for: channel) ?? []
+    }
+
+    /// ON NOW listing from the program surface when it matches `channel`.
+    func liveSurfaceCurrentProgram(for channel: IPTVChannel, at date: Date = .now) -> EPGProgram? {
+        liveSurfacePrograms(for: channel).first { $0.isCurrent(at: date) }
     }
 
     /// Whether the in-player chrome should expose the Sports Game tab.
@@ -740,7 +753,63 @@ final class HayReelSession {
             feedError = nil
             lastSportsFeedRefreshAt = now
         }
+        syncLiveProgramSurface()
         publishTopShelf(now: now)
+    }
+
+    /// Rebuilds the active-channel EPG surface for fullscreen HUD / system Now Playing.
+    func syncLiveProgramSurface() {
+        guard let channel = activeLiveChannel else {
+            updateLiveProgramSurface(nil)
+            return
+        }
+        updateLiveProgramSurface(
+            HayReelLiveTVPresentation.ProgramSurface(
+                channel: channel,
+                programs: programs(for: channel)
+            )
+        )
+    }
+
+    /// Pushes (or clears) the Live TV program surface and refreshes system Now Playing.
+    func updateLiveProgramSurface(_ surface: HayReelLiveTVPresentation.ProgramSurface?) {
+        guard let surface else {
+            liveProgramSurface = nil
+            publishSystemNowPlaying()
+            return
+        }
+        guard let channel = activeLiveChannel, surface.matches(channel) else { return }
+        liveProgramSurface = surface
+        publishSystemNowPlaying()
+    }
+
+    /// Siri Remote / Control Center title prefers the ON NOW programme when known.
+    func publishSystemNowPlaying() {
+        guard let channel = activeLiveChannel else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            MPNowPlayingInfoCenter.default().playbackState = .stopped
+            return
+        }
+        let programTitle = liveSurfaceCurrentProgram(for: channel)?.title
+        let title = HayReelLiveTVPresentation.nowPlayingTitle(
+            channelName: channel.name,
+            programTitle: programTitle
+        )
+        let rate: Double = {
+            switch player.phase {
+            case .playing, .rebuffering: return 1
+            default: return 0
+            }
+        }()
+        let snapshot = NowPlayingSnapshot(
+            title: title,
+            duration: 0,
+            position: 0,
+            rate: rate,
+            isLive: true
+        )
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = NowPlayingInfoBuilder.dictionary(snapshot)
+        MPNowPlayingInfoCenter.default().playbackState = rate > 0 ? .playing : .paused
     }
 
     func applyLibrary(
@@ -1839,6 +1908,11 @@ final class HayReelSession {
             liveFailoverEnabled = false
             liveFailoverNote = nil
         }
+        if route.supportsChannelZap {
+            syncLiveProgramSurface()
+        } else {
+            updateLiveProgramSurface(nil)
+        }
     }
 
     /// Leave fullscreen Live TV / Sports and keep the engine running for the sticky strip.
@@ -1852,6 +1926,7 @@ final class HayReelSession {
         if selectedTab != .liveTV && selectedTab != .sports {
             selectedTab = .liveTV
         }
+        publishSystemNowPlaying()
     }
 
     /// Return from the sticky NOW PLAYING strip into the fullscreen watch cover.
@@ -1859,6 +1934,7 @@ final class HayReelSession {
         guard playback?.supportsChannelZap == true else { return }
         livePresentation = .fullscreen
         clearLiveTuneNotice()
+        syncLiveProgramSurface()
     }
 
     /// Full stop: tear down the engine and clear live / VOD session state.
@@ -1884,6 +1960,7 @@ final class HayReelSession {
         liveFailoverNote = nil
         livePresentation = .inactive
         playback = nil
+        updateLiveProgramSurface(nil)
     }
 
     /// Menu / cover dismiss: keep a minimized live session when possible; otherwise full stop.

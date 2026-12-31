@@ -114,6 +114,33 @@ struct HayReelLiveTVPresentationTests {
                 channelName: "ESPN", programTitle: nil, remaining: nil, isPlaying: false)
                 == "NOW PLAYING. ESPN. Live. Paused")
 
+        let surface = HayReelLiveTVPresentation.ProgramSurface(
+            channel: channel("espn"), programs: [program])
+        precondition(surface.matches(channel("espn")))
+        precondition(!surface.matches(channel("a")))
+        precondition(surface.programs(for: channel("espn")).count == 1)
+        precondition(surface.programs(for: channel("a")).isEmpty)
+        let surfaceHUD = HayReelLiveTVPresentation.watchHUD(
+            channel: channel("espn"), surface: surface, at: now)
+        precondition(surfaceHUD.programTitle == "SportsCenter")
+        precondition(surfaceHUD.remaining == "20 min left")
+        let mismatchedHUD = HayReelLiveTVPresentation.watchHUD(
+            channel: channel("espn"),
+            surface: HayReelLiveTVPresentation.ProgramSurface(
+                channel: channel("a"), programs: [program]),
+            at: now)
+        precondition(mismatchedHUD.programTitle == nil && mismatchedHUD.subtitle == "Live")
+        precondition(
+            HayReelLiveTVPresentation.nowPlayingTitle(
+                channelName: "ESPN", programTitle: "SportsCenter")
+                == "SportsCenter")
+        precondition(
+            HayReelLiveTVPresentation.nowPlayingTitle(channelName: "ESPN", programTitle: "  ")
+                == "ESPN")
+        precondition(
+            HayReelLiveTVPresentation.nowPlayingTitle(channelName: "  ", programTitle: nil)
+                == "Live TV")
+
         print("HayReelLiveTVPresentationTests passed")
     }
 }

@@ -15,6 +15,8 @@ final class PlaybackCoordinator {
     private(set) var preparingItem: MediaItem?
     private(set) var currentLiveChannel: IPTVChannel?
     private(set) var liveChannels: [IPTVChannel] = []
+    /// EPG listings for `currentLiveChannel`, pushed by the Live TV owner (IPTVService / shell).
+    private(set) var liveProgramSurface: HayReelLiveTVPresentation.ProgramSurface?
     private(set) var isPictureInPictureAvailable = false
     var pictureInPictureMessage: String?
     @ObservationIgnored private var startTask: Task<Void, Never>?
@@ -78,6 +80,7 @@ final class PlaybackCoordinator {
         preparingItem = nil
         currentLiveChannel = nil
         liveChannels = []
+        liveProgramSurface = nil
         startSession(source: source, itemID: itemID, title: title, item: item,
                      presentation: .fullscreen, onStartupFailed: onStartupFailed)
         PlaybackStartupTrace.event("coordinator_start_requested")
@@ -96,8 +99,11 @@ final class PlaybackCoordinator {
             onStartupFailed?("This channel has no playable stream.")
             return
         }
+        let channelChanged = currentLiveChannel?.id != channel.id
+            || currentLiveChannel?.providerID != channel.providerID
         currentLiveChannel = channel
         liveChannels = channels.filter { $0.streamURL != nil }
+        if channelChanged { liveProgramSurface = nil }
         let ordered = liveChannels
         let inlinePresentation = inline
         startSession(
@@ -120,6 +126,18 @@ final class PlaybackCoordinator {
                 }
                 onStartupFailed?(err)
             })
+    }
+
+    /// Pushes EPG listings for the active live channel (called from the Live TV owner).
+    func updateLiveProgramSurface(_ surface: HayReelLiveTVPresentation.ProgramSurface?) {
+        guard let surface else {
+            liveProgramSurface = nil
+            publishNowPlaying(for: session)
+            return
+        }
+        guard let channel = currentLiveChannel, surface.matches(channel) else { return }
+        liveProgramSurface = surface
+        publishNowPlaying(for: session)
     }
 
     func beginSourcePreparation(for item: MediaItem) {
@@ -248,7 +266,14 @@ final class PlaybackCoordinator {
 
     private func publishNowPlaying(for candidate: PlaybackViewModel?) {
         guard let candidate, candidate === session, let title else { return }
-        systemMediaControls.publish(candidate.nowPlayingSnapshot(title: title, isLive: isLive))
+        let programTitle = liveProgramSurface.flatMap { surface in
+            guard let channel = currentLiveChannel, surface.matches(channel) else { return nil as String? }
+            return surface.programs.first { $0.isCurrent(at: .now) }?.title
+        }
+        let displayTitle = isLive
+            ? HayReelLiveTVPresentation.nowPlayingTitle(channelName: title, programTitle: programTitle)
+            : title
+        systemMediaControls.publish(candidate.nowPlayingSnapshot(title: displayTitle, isLive: isLive))
     }
 
     func startPictureInPicture() {
@@ -278,5 +303,6 @@ final class PlaybackCoordinator {
         currentItem = nil
         currentLiveChannel = nil
         liveChannels = []
+        liveProgramSurface = nil
     }
 }

@@ -1,11 +1,8 @@
 name: HayReel IPA package
 on:
-  workflow_dispatch:
-    inputs:
-      platform:
-        required: true
-        type: choice
-        options: [ios, tvos]
+  push:
+    branches: ["hayreel/ios-cleanroom"]
+    paths: [".github/workflows/hayreel-ipa.yml"]
 jobs:
   package:
     runs-on: macos-26
@@ -25,7 +22,7 @@ jobs:
           fi
       - name: Build and package unsigned IPA
         env:
-          PLATFORM: ${{ inputs.platform }}
+          PLATFORM: ios
         run: |
           set -euo pipefail
           if [ "$PLATFORM" = "ios" ]; then
@@ -51,6 +48,6 @@ jobs:
           shasum -a 256 "$RUNNER_TEMP/$NAME"
       - uses: actions/upload-artifact@v4
         with:
-          name: hayreel-${{ inputs.platform }}-ipa
-          path: ${{ runner.temp }}/HayReel-${{ inputs.platform }}-unsigned.ipa
+          name: hayreel-ios-ipa
+          path: ${{ runner.temp }}/HayReel-ios-unsigned.ipa
           retention-days: 7

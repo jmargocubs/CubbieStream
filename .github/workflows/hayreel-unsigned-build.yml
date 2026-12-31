@@ -1,0 +1,29 @@
+name: HayReel unsigned build
+on:
+  push:
+    branches: ["hayreel/**"]
+  workflow_dispatch:
+concurrency:
+  group: hayreel-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure private AetherEngine fetch
+        env:
+          KEY: ${{ secrets.AETHER_DEPLOY_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then
+            mkdir -p ~/.ssh
+            printf '%s\n' "$KEY" > ~/.ssh/aether_key
+            chmod 600 ~/.ssh/aether_key
+            git config --global url."git@github.com:jmargocubs/AetherEngine.git".insteadOf "https://github.com/jmargocubs/AetherEngine"
+            printf 'Host github.com\n  IdentityFile ~/.ssh/aether_key\n  IdentitiesOnly yes\n' >> ~/.ssh/config
+          fi
+      - name: Build iOS unsigned
+        run: |
+          xcodebuild -project CubbieStreamPlayerLab.xcodeproj -scheme CubbieStreamPlayerLab \
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -50

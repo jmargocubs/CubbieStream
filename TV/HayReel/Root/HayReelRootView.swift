@@ -25,6 +25,9 @@ struct HayReelRootView: View {
         .fullScreenCover(item: $session.watchPartyDetail) { route in
             HayReelWatchPartyLobbyView(partyID: route.id)
         }
+        .fullScreenCover(item: $session.audioDetail) { route in
+            HayReelAudioDetailView(route: route)
+        }
     }
 
     @ViewBuilder
@@ -38,6 +41,8 @@ struct HayReelRootView: View {
             NavigationStack { HayReelSportsHubView() }
         case .library:
             NavigationStack { HayReelLibraryView() }
+        case .listen:
+            NavigationStack { HayReelListenView() }
         case .requests:
             NavigationStack { HayReelRequestsView() }
         case .together:

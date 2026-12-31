@@ -83,7 +83,7 @@ struct HayReelTopShelfSnapshot: Codable, Equatable, Sendable {
 }
 
 enum HayReelDeepLinkTab: String, Codable, Sendable {
-    case home, liveTV, sports, library, requests, together, downloads, settings
+    case home, liveTV, sports, library, listen, requests, together, downloads, settings
 }
 
 /// `hayreel://` URLs for Top Shelf and future remote deep links.
@@ -136,13 +136,31 @@ enum HayReelDeepLink {
         return URL(string: "\(scheme)://open/request/\(id)")!
     }
 
+    static func playAudio(audioID: String) -> URL {
+        let id = audioID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? audioID
+        return URL(string: "\(scheme)://play/audio/\(id)")!
+    }
+
+    static func openAudiobook(bookID: String) -> URL {
+        let id = bookID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? bookID
+        return URL(string: "\(scheme)://open/audiobook/\(id)")!
+    }
+
+    static func openPodcastShow(showID: String) -> URL {
+        let id = showID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? showID
+        return URL(string: "\(scheme)://open/podcast/\(id)")!
+    }
+
     enum Destination: Equatable, Sendable {
         case tab(HayReelDeepLinkTab)
         case playLibrary(itemID: String)
         case playLive(channelID: String)
         case playSports(eventID: String, channelID: String)
+        case playAudio(audioID: String)
         case openSports(eventID: String)
         case openLibrary(itemID: String)
+        case openAudiobook(bookID: String)
+        case openPodcastShow(showID: String)
         case joinWatchParty(code: String)
         case openWatchParty(partyID: String)
         case openRequest(requestID: String)
@@ -172,6 +190,9 @@ enum HayReelDeepLink {
                     eventID: parts[1].removingPercentEncoding ?? parts[1],
                     channelID: parts[2].removingPercentEncoding ?? parts[2]
                 )
+            case "audio":
+                guard parts.count >= 2 else { return nil }
+                return .playAudio(audioID: parts[1].removingPercentEncoding ?? parts[1])
             default:
                 return nil
             }
@@ -182,6 +203,8 @@ enum HayReelDeepLink {
             case "sports": return .openSports(eventID: value)
             case "library": return .openLibrary(itemID: value)
             case "request": return .openRequest(requestID: value)
+            case "audiobook": return .openAudiobook(bookID: value)
+            case "podcast": return .openPodcastShow(showID: value)
             default: return nil
             }
         case "together":

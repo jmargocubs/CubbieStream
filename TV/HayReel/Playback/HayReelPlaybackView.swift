@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Full-screen Live TV / Sports / Library playback for Apple TV.
+/// Full-screen Live TV / Sports / Library / Listen playback for Apple TV.
 /// Owns chrome and zap; stream decode runs through `HayReelPlayerController` (AetherEngine).
 struct HayReelPlaybackView: View {
     @Environment(HayReelSession.self) private var session
@@ -167,6 +167,8 @@ struct HayReelPlaybackView: View {
                 return "TOGETHER"
             }
             return "PLAYING"
+        case .audio(let id):
+            return session.audioTitle(forPlayableID: id)?.badge ?? "LISTEN"
         }
     }
 
@@ -178,6 +180,8 @@ struct HayReelPlaybackView: View {
             return session.channel(id: channelID)?.name ?? "Sports"
         case .library(let itemID):
             return session.libraryItem(id: itemID)?.title ?? "Library"
+        case .audio(let id):
+            return session.audioTitle(forPlayableID: id)?.title ?? "Listen"
         }
     }
 
@@ -199,6 +203,8 @@ struct HayReelPlaybackView: View {
                 return "\(item.kind.rawValue) · \(year)"
             }
             return item.subtitle.isEmpty ? item.kind.rawValue : item.subtitle
+        case .audio(let id):
+            return session.audioTitle(forPlayableID: id)?.subtitle ?? "Audio"
         }
     }
 
@@ -228,6 +234,17 @@ struct HayReelPlaybackView: View {
                 return
             }
             guard let url = session.streamURL(forLibraryItemID: itemID) else {
+                session.player.fail("This title has no playable stream yet.")
+                return
+            }
+            session.player.play(url: url, isLive: false)
+
+        case .audio(let id):
+            guard session.audioTitle(forPlayableID: id) != nil else {
+                session.player.fail("Audio title not found.")
+                return
+            }
+            guard let url = session.streamURL(forAudioID: id) else {
                 session.player.fail("This title has no playable stream yet.")
                 return
             }

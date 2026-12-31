@@ -34,6 +34,11 @@ struct HayReelSettingsView: View {
                 )
 
                 infoCard(
+                    title: "Listen",
+                    detail: "\(session.audiobooks.count) audiobooks · \(session.podcastShows.count) shows · \(session.podcastEpisodes.count) episodes · \(session.continueListening.count) continue listening · \(session.favoriteAudiobookIDs.count + session.favoritePodcastShowIDs.count) favorites"
+                )
+
+                infoCard(
                     title: "Downloads",
                     detail: "\(session.readyDownloads.count) ready · \(session.activeDownloads.count) active · \(session.downloads.count) total · \(session.downloadStorageLabel) cached"
                 )

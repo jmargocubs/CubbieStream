@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 enum HayReelTab: String, CaseIterable, Identifiable {
-    case home, liveTV, sports, library, requests, together, downloads, settings
+    case home, liveTV, sports, library, listen, requests, together, downloads, settings
 
     var id: Self { self }
 
@@ -12,6 +12,7 @@ enum HayReelTab: String, CaseIterable, Identifiable {
         case .liveTV: "Live TV"
         case .sports: "Sports"
         case .library: "Library"
+        case .listen: "Listen"
         case .requests: "Requests"
         case .together: "Together"
         case .downloads: "Downloads"
@@ -25,6 +26,7 @@ enum HayReelTab: String, CaseIterable, Identifiable {
         case .liveTV: "tv"
         case .sports: "sportscourt.fill"
         case .library: "square.stack.fill"
+        case .listen: "headphones"
         case .requests: "plus.bubble.fill"
         case .together: "person.3.fill"
         case .downloads: "arrow.down.circle.fill"
@@ -37,19 +39,21 @@ enum HayReelPlaybackRoute: Equatable, Identifiable {
     case live(channelID: String)
     case sports(eventID: String, channelID: String)
     case library(itemID: String)
+    case audio(id: String)
 
     var id: String {
         switch self {
         case .live(let channelID): "live|\(channelID)"
         case .sports(let eventID, let channelID): "sports|\(eventID)|\(channelID)"
         case .library(let itemID): "library|\(itemID)"
+        case .audio(let id): "audio|\(id)"
         }
     }
 
     var supportsChannelZap: Bool {
         switch self {
         case .live, .sports: true
-        case .library: false
+        case .library, .audio: false
         }
     }
 }
@@ -85,8 +89,21 @@ struct HayReelWatchPartyRoute: Equatable, Identifiable {
     let id: String
 }
 
+/// Focus destination for Listen (audiobook / podcast show) detail.
+enum HayReelAudioDetailRoute: Equatable, Identifiable {
+    case audiobook(id: String)
+    case podcastShow(id: String)
+
+    var id: String {
+        switch self {
+        case .audiobook(let id): "audiobook|\(id)"
+        case .podcastShow(let id): "podcast|\(id)"
+        }
+    }
+}
+
 /// tvOS shell session. Owns presentation state and currently drives Live TV / Sports /
-/// Library / Requests / Downloads / Watch Together from the shared Domain and Sports catalog types.
+/// Library / Listen / Requests / Downloads / Watch Together from the shared Domain and Sports catalog types.
 /// Full provider wiring lands in a later round once the adapter stack is compiled into this target.
 @MainActor
 @Observable
@@ -96,6 +113,7 @@ final class HayReelSession {
     var sportsDetail: HayReelSportsDetailRoute?
     var libraryDetail: HayReelLibraryDetailRoute?
     var watchPartyDetail: HayReelWatchPartyRoute?
+    var audioDetail: HayReelAudioDetailRoute?
 
     /// Shared AetherEngine host so channel zap and library play reuse one engine.
     let player = HayReelPlayerController()
@@ -120,6 +138,12 @@ final class HayReelSession {
     private(set) var collections: [MediaCollection] = []
     private(set) var favoriteLibraryIDs: Set<String> = []
     private(set) var collectionMembersByID: [String: [String]] = [:]
+
+    private(set) var audiobooks: [HayReelAudiobook] = []
+    private(set) var podcastShows: [HayReelPodcastShow] = []
+    private(set) var podcastEpisodes: [HayReelPodcastEpisode] = []
+    private(set) var favoriteAudiobookIDs: Set<String> = []
+    private(set) var favoritePodcastShowIDs: Set<String> = []
 
     private(set) var downloads: [HayReelDownloadItem] = []
     private(set) var mediaRequests: [HayReelMediaRequest] = []
@@ -154,6 +178,8 @@ final class HayReelSession {
         favoriteLeagues = Set(defaults.stringArray(forKey: Self.leaguesKey) ?? [])
         favoriteTeams = Set(defaults.stringArray(forKey: Self.teamsKey) ?? [])
         favoriteLibraryIDs = Set(defaults.stringArray(forKey: Self.libraryFavoritesKey) ?? [])
+        favoriteAudiobookIDs = Set(defaults.stringArray(forKey: HayReelAudioProgressStore.favoriteBooksKey) ?? [])
+        favoritePodcastShowIDs = Set(defaults.stringArray(forKey: HayReelAudioProgressStore.favoriteShowsKey) ?? [])
         downloads = HayReelDownloadStore.load(from: defaults)
         mediaRequests = HayReelRequestStore.load(from: defaults)
         watchParties = HayReelWatchTogetherStore.loadParties(from: defaults)
@@ -309,6 +335,53 @@ final class HayReelSession {
         }
     }
 
+    var favoriteAudiobooks: [HayReelAudiobook] {
+        audiobooks.filter { favoriteAudiobookIDs.contains($0.id) }
+    }
+
+    var favoritePodcastShows: [HayReelPodcastShow] {
+        podcastShows.filter { favoritePodcastShowIDs.contains($0.id) }
+    }
+
+    var latestPodcastEpisodes: [HayReelPodcastEpisode] {
+        podcastEpisodes.sorted { $0.publishedAt > $1.publishedAt }
+    }
+
+    /// In-progress audiobooks and podcast episodes for Home / Listen / Top Shelf.
+    var continueListening: [HayReelAudioPlayable] {
+        var items: [HayReelAudioPlayable] = []
+        for book in audiobooks where book.hasProgress {
+            guard let chapter = book.currentChapter else { continue }
+            items.append(
+                HayReelAudioPlayable(
+                    id: "\(book.id)|\(chapter.id)",
+                    source: .audiobookChapter(bookID: book.id, chapterID: chapter.id),
+                    title: book.title,
+                    subtitle: "\(book.author) · \(chapter.title)",
+                    accent: book.accent,
+                    kind: .audiobook,
+                    progressFraction: book.progressFraction,
+                    durationLabel: book.durationLabel
+                )
+            )
+        }
+        for episode in podcastEpisodes where episode.hasProgress {
+            items.append(
+                HayReelAudioPlayable(
+                    id: episode.id,
+                    source: .podcastEpisode(episodeID: episode.id),
+                    title: episode.title,
+                    subtitle: episode.showTitle,
+                    accent: episode.accent,
+                    kind: .podcastEpisode,
+                    progressFraction: episode.progressFraction,
+                    durationLabel: episode.durationLabel
+                )
+            )
+        }
+        return items.sorted { $0.progressFraction > $1.progressFraction }
+    }
+
     private var libraryItems: [MediaItem] {
         movies + series + episodes
     }
@@ -370,7 +443,40 @@ final class HayReelSession {
                 }
             )
         )
+        applyAudioCatalog(
+            audiobooks: HayReelPreviewCatalog.audiobooks(),
+            podcastShows: HayReelPreviewCatalog.podcastShows(),
+            podcastEpisodes: HayReelPreviewCatalog.podcastEpisodes(now: now)
+        )
         requestDiscoverCatalog = HayReelPreviewCatalog.requestDiscoverTitles()
+    }
+
+    func applyAudioCatalog(
+        audiobooks: [HayReelAudiobook],
+        podcastShows: [HayReelPodcastShow],
+        podcastEpisodes: [HayReelPodcastEpisode]
+    ) {
+        let bookProgress = HayReelAudioProgressStore.loadBookProgress(from: defaults)
+        let episodeProgress = HayReelAudioProgressStore.loadEpisodeProgress(from: defaults)
+        self.audiobooks = audiobooks.map { book in
+            var next = book
+            if let saved = bookProgress[book.id] {
+                next.resumeChapterID = saved.resumeChapterID
+                next.resumePositionSeconds = saved.resumePositionSeconds
+                next.isFinished = saved.isFinished
+            }
+            return next
+        }
+        self.podcastShows = podcastShows
+        self.podcastEpisodes = podcastEpisodes.map { episode in
+            var next = episode
+            if let saved = episodeProgress[episode.id] {
+                next.resumePositionSeconds = saved.resumePositionSeconds
+                next.isPlayed = saved.isPlayed
+            }
+            return next
+        }
+        publishTopShelf()
     }
 
     func apply(channels: [IPTVChannel], programs: [EPGProgram], preview: Bool, now: Date = .now) {
@@ -454,7 +560,7 @@ final class HayReelSession {
             channelID = id
         case .sports(_, let id):
             channelID = id
-        case .library, nil:
+        case .library, .audio, nil:
             channelID = nil
         }
         // Zap walks the full catalog order so favorites-only guide filtering
@@ -534,6 +640,143 @@ final class HayReelSession {
         }
         libraryDetail = nil
         playback = .library(itemID: item.id)
+    }
+
+    func audiobook(id: String) -> HayReelAudiobook? {
+        audiobooks.first { $0.id == id }
+    }
+
+    func podcastShow(id: String) -> HayReelPodcastShow? {
+        podcastShows.first { $0.id == id }
+    }
+
+    func podcastEpisode(id: String) -> HayReelPodcastEpisode? {
+        podcastEpisodes.first { $0.id == id }
+    }
+
+    func episodes(forPodcastShowID showID: String) -> [HayReelPodcastEpisode] {
+        podcastEpisodes
+            .filter { $0.showID == showID }
+            .sorted { $0.publishedAt > $1.publishedAt }
+    }
+
+    func openAudioDetail(audiobookID: String) {
+        audioDetail = .audiobook(id: audiobookID)
+    }
+
+    func openAudioDetail(podcastShowID: String) {
+        audioDetail = .podcastShow(id: podcastShowID)
+    }
+
+    func dismissAudioDetail() {
+        audioDetail = nil
+    }
+
+    func isAudiobookFavorite(_ id: String) -> Bool {
+        favoriteAudiobookIDs.contains(id)
+    }
+
+    func toggleAudiobookFavorite(_ id: String) {
+        if !favoriteAudiobookIDs.insert(id).inserted {
+            favoriteAudiobookIDs.remove(id)
+        }
+        defaults.set(Array(favoriteAudiobookIDs).sorted(), forKey: HayReelAudioProgressStore.favoriteBooksKey)
+        publishTopShelf()
+    }
+
+    func isPodcastShowFavorite(_ id: String) -> Bool {
+        favoritePodcastShowIDs.contains(id)
+    }
+
+    func togglePodcastShowFavorite(_ id: String) {
+        if !favoritePodcastShowIDs.insert(id).inserted {
+            favoritePodcastShowIDs.remove(id)
+        }
+        defaults.set(Array(favoritePodcastShowIDs).sorted(), forKey: HayReelAudioProgressStore.favoriteShowsKey)
+        publishTopShelf()
+    }
+
+    func playAudio(_ item: HayReelAudioPlayable) {
+        switch item.source {
+        case .audiobookChapter(let bookID, let chapterID):
+            playAudiobookChapter(bookID: bookID, chapterID: chapterID)
+        case .podcastEpisode(let episodeID):
+            if let episode = podcastEpisode(id: episodeID) {
+                playPodcastEpisode(episode)
+            }
+        }
+    }
+
+    func playAudiobook(_ book: HayReelAudiobook) {
+        let chapterID = book.currentChapter?.id ?? book.chapters.first?.id
+        guard let chapterID else { return }
+        playAudiobookChapter(bookID: book.id, chapterID: chapterID)
+    }
+
+    func playAudiobookChapter(bookID: String, chapterID: String) {
+        guard let index = audiobooks.firstIndex(where: { $0.id == bookID }),
+              audiobooks[index].chapters.contains(where: { $0.id == chapterID })
+        else { return }
+        if audiobooks[index].resumeChapterID != chapterID {
+            audiobooks[index].resumeChapterID = chapterID
+            audiobooks[index].resumePositionSeconds = 0
+            audiobooks[index].isFinished = false
+            persistAudioProgress()
+        }
+        audioDetail = nil
+        selectedTab = .listen
+        playback = .audio(id: chapterID)
+        publishTopShelf()
+    }
+
+    func playPodcastEpisode(_ episode: HayReelPodcastEpisode) {
+        guard podcastEpisode(id: episode.id) != nil else { return }
+        audioDetail = nil
+        selectedTab = .listen
+        playback = .audio(id: episode.id)
+        publishTopShelf()
+    }
+
+    func streamURL(forAudioID id: String) -> URL? {
+        HayReelPreviewCatalog.streamURL(forItemID: id)
+    }
+
+    func audioTitle(forPlayableID id: String) -> (title: String, subtitle: String, badge: String)? {
+        if let book = audiobooks.first(where: { book in
+            book.chapters.contains(where: { $0.id == id })
+        }), let chapter = book.chapters.first(where: { $0.id == id }) {
+            return (book.title, "\(book.author) · \(chapter.title)", "AUDIOBOOK")
+        }
+        if let episode = podcastEpisode(id: id) {
+            return (episode.title, episode.showTitle, "PODCAST")
+        }
+        return nil
+    }
+
+    /// Marks progress when leaving audio playback so Continue Listening stays warm.
+    func markAudioPlaybackProgress(forPlayableID id: String) {
+        if let bookIndex = audiobooks.firstIndex(where: { book in
+            book.chapters.contains(where: { $0.id == id })
+        }) {
+            if audiobooks[bookIndex].resumeChapterID != id {
+                audiobooks[bookIndex].resumeChapterID = id
+                audiobooks[bookIndex].resumePositionSeconds = 90
+            } else if audiobooks[bookIndex].resumePositionSeconds < 90 {
+                audiobooks[bookIndex].resumePositionSeconds = 90
+            }
+            audiobooks[bookIndex].isFinished = false
+            persistAudioProgress()
+            publishTopShelf()
+            return
+        }
+        if let episodeIndex = podcastEpisodes.firstIndex(where: { $0.id == id }) {
+            if podcastEpisodes[episodeIndex].resumePositionSeconds < 90 {
+                podcastEpisodes[episodeIndex].resumePositionSeconds = 90
+            }
+            podcastEpisodes[episodeIndex].isPlayed = false
+            persistAudioProgress()
+            publishTopShelf()
+        }
     }
 
     func download(forItemID id: String) -> HayReelDownloadItem? {
@@ -907,6 +1150,9 @@ final class HayReelSession {
     }
 
     func dismissPlayback() {
+        if case .audio(let id) = playback {
+            markAudioPlaybackProgress(forPlayableID: id)
+        }
         player.stop()
         if let activeID = activeWatchPartyID,
            let index = watchParties.firstIndex(where: { $0.id == activeID }),
@@ -1003,6 +1249,7 @@ final class HayReelSession {
             sportsDetail = nil
             libraryDetail = nil
             watchPartyDetail = nil
+            audioDetail = nil
         case .playLibrary(let itemID):
             selectedTab = .library
             if let item = libraryItem(id: itemID), item.kind == .movie || item.kind == .episode {
@@ -1022,6 +1269,13 @@ final class HayReelSession {
             } else if let channel = channel(id: channelID) {
                 tune(to: channel)
             }
+        case .playAudio(let audioID):
+            selectedTab = .listen
+            if audiobooks.contains(where: { $0.chapters.contains(where: { $0.id == audioID }) }) {
+                playback = .audio(id: audioID)
+            } else if let episode = podcastEpisode(id: audioID) {
+                playPodcastEpisode(episode)
+            }
         case .openSports(let eventID):
             selectedTab = .sports
             if let event = sportsEvent(id: eventID) {
@@ -1030,6 +1284,12 @@ final class HayReelSession {
         case .openLibrary(let itemID):
             selectedTab = .library
             openLibraryDetail(itemID: itemID)
+        case .openAudiobook(let bookID):
+            selectedTab = .listen
+            openAudioDetail(audiobookID: bookID)
+        case .openPodcastShow(let showID):
+            selectedTab = .listen
+            openAudioDetail(podcastShowID: showID)
         case .joinWatchParty(let code):
             selectedTab = .together
             _ = joinWatchParty(code: code)
@@ -1054,11 +1314,33 @@ final class HayReelSession {
         case .liveTV: .liveTV
         case .sports: .sports
         case .library: .library
+        case .listen: .listen
         case .requests: .requests
         case .together: .together
         case .downloads: .downloads
         case .settings: .settings
         }
+    }
+
+    private func persistAudioProgress() {
+        var books: [String: HayReelAudioProgressStore.ProgressBlob] = [:]
+        for book in audiobooks {
+            books[book.id] = .init(
+                resumeChapterID: book.resumeChapterID,
+                resumePositionSeconds: book.resumePositionSeconds,
+                isFinished: book.isFinished
+            )
+        }
+        HayReelAudioProgressStore.saveBookProgress(books, to: defaults)
+
+        var episodes: [String: HayReelAudioProgressStore.EpisodeProgressBlob] = [:]
+        for episode in podcastEpisodes {
+            episodes[episode.id] = .init(
+                resumePositionSeconds: episode.resumePositionSeconds,
+                isPlayed: episode.isPlayed
+            )
+        }
+        HayReelAudioProgressStore.saveEpisodeProgress(episodes, to: defaults)
     }
 
     private func persistDownloads() {

@@ -21,6 +21,44 @@ enum HayReelTopShelfPublisher {
             sections.append(.init(id: "continue", title: "Continue Watching", items: Array(continueItems)))
         }
 
+        let continueListenItems = session.continueListening.prefix(6).map { item -> HayReelTopShelfSnapshot.Item in
+            let deepLink: String
+            switch item.source {
+            case .audiobookChapter(_, let chapterID):
+                deepLink = HayReelDeepLink.playAudio(audioID: chapterID).absoluteString
+            case .podcastEpisode(let episodeID):
+                deepLink = HayReelDeepLink.playAudio(audioID: episodeID).absoluteString
+            }
+            return HayReelTopShelfSnapshot.Item(
+                id: "cl-\(item.id)",
+                title: item.title,
+                subtitle: item.subtitle,
+                badge: item.kind == .audiobook ? "BOOK" : "PODCAST",
+                imageShape: .landscape,
+                deepLink: deepLink
+            )
+        }
+        if !continueListenItems.isEmpty {
+            sections.append(.init(id: "continue-listen", title: "Continue Listening", items: Array(continueListenItems)))
+        } else if !session.audiobooks.isEmpty || !session.podcastShows.isEmpty {
+            sections.append(
+                .init(
+                    id: "listen",
+                    title: "Listen",
+                    items: [
+                        HayReelTopShelfSnapshot.Item(
+                            id: "listen-hub",
+                            title: "Audiobooks & Podcasts",
+                            subtitle: "\(session.audiobooks.count) books · \(session.podcastShows.count) shows",
+                            badge: nil,
+                            imageShape: .landscape,
+                            deepLink: HayReelDeepLink.tab(.listen).absoluteString
+                        )
+                    ]
+                )
+            )
+        }
+
         let favoriteLive = session.favoriteChannels.prefix(8).map { channel in
             let program = session.currentProgram(for: channel)
             return HayReelTopShelfSnapshot.Item(

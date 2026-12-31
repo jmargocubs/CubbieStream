@@ -1,6 +1,6 @@
 import Foundation
 
-/// Sample Live TV + Sports + Library data so the tvOS shell can demonstrate focus
+/// Sample Live TV + Sports + Library + Listen data so the tvOS shell can demonstrate focus
 /// navigation before a provider is connected. Uses shared `IPTVChannel` / `EPGProgram`
 /// / `MediaItem` / sports catalog types from this repo's Domain and Sports modules.
 enum HayReelPreviewCatalog {
@@ -213,6 +213,99 @@ enum HayReelPreviewCatalog {
             return previewStreamURL
         }
         return nil
+    }
+
+    /// Preview audiobooks with chapter lists and seeded resume progress.
+    static func audiobooks() -> [HayReelAudiobook] {
+        audiobookSpecs.enumerated().map { index, spec in
+            let bookID = "preview|audiobook|\(spec.id)"
+            let chapters: [HayReelAudioChapter] = spec.chapterTitles.enumerated().map { chapterIndex, title in
+                HayReelAudioChapter(
+                    id: "\(bookID)|ch\(chapterIndex + 1)",
+                    index: chapterIndex + 1,
+                    title: title,
+                    durationSeconds: TimeInterval(spec.chapterMinutes[chapterIndex]) * 60
+                )
+            }
+            let resumeChapter = spec.resumeChapterIndex.flatMap { idx -> HayReelAudioChapter? in
+                guard idx >= 0, idx < chapters.count else { return nil }
+                return chapters[idx]
+            }
+            return HayReelAudiobook(
+                id: bookID,
+                title: spec.title,
+                author: spec.author,
+                narrator: spec.narrator,
+                overview: spec.overview,
+                year: spec.year,
+                genres: spec.genres,
+                accent: accent(at: index + 2),
+                chapters: chapters,
+                resumeChapterID: resumeChapter?.id,
+                resumePositionSeconds: resumeChapter == nil ? 0 : spec.resumeSeconds,
+                isFinished: false
+            )
+        }
+    }
+
+    /// Preview podcast shows and their episode IDs.
+    static func podcastShows() -> [HayReelPodcastShow] {
+        podcastShowSpecs.enumerated().map { index, spec in
+            let showID = "preview|podcast|\(spec.id)"
+            let episodeIDs = (1...spec.episodeCount).map { "\(showID)|ep\($0)" }
+            return HayReelPodcastShow(
+                id: showID,
+                title: spec.title,
+                publisher: spec.publisher,
+                overview: spec.overview,
+                genres: spec.genres,
+                accent: accent(at: index + 4),
+                episodeIDs: episodeIDs
+            )
+        }
+    }
+
+    /// Preview podcast episodes across shows, newest first within each show.
+    static func podcastEpisodes(now: Date = .now) -> [HayReelPodcastEpisode] {
+        var episodes: [HayReelPodcastEpisode] = []
+        for (showIndex, spec) in podcastShowSpecs.enumerated() {
+            let showID = "preview|podcast|\(spec.id)"
+            for number in 1...spec.episodeCount {
+                let published = Calendar.current.date(
+                    byAdding: .day,
+                    value: -((spec.episodeCount - number) * 7 + showIndex),
+                    to: now
+                ) ?? now
+                let resume: TimeInterval
+                let played: Bool
+                if showIndex == 0 && number == spec.episodeCount {
+                    resume = 12 * 60
+                    played = false
+                } else if showIndex == 1 && number == spec.episodeCount - 1 {
+                    resume = 0
+                    played = true
+                } else {
+                    resume = 0
+                    played = false
+                }
+                episodes.append(
+                    HayReelPodcastEpisode(
+                        id: "\(showID)|ep\(number)",
+                        showID: showID,
+                        showTitle: spec.title,
+                        title: "\(spec.episodePrefix) \(number)",
+                        subtitle: spec.episodeSubtitle,
+                        overview: "\(spec.episodePrefix) \(number): \(spec.overview)",
+                        publishedAt: published,
+                        durationSeconds: Double(spec.episodeMinutes) * 60,
+                        accent: accent(at: showIndex + 4),
+                        resumePositionSeconds: resume,
+                        isPlayed: played
+                    )
+                )
+            }
+        }
+        return episodes.sorted { $0.publishedAt > $1.publishedAt }
     }
 
     /// Titles absent from the preview library so Requests can demonstrate discover → available.
@@ -432,6 +525,124 @@ enum HayReelPreviewCatalog {
             year: 2022,
             overview: "A desert county sheriff maps a crime wave that follows the same dry riverbed each season.",
             genres: ["Western", "Crime"]
+        ),
+    ]
+
+    private struct AudiobookSpec {
+        let id: String
+        let title: String
+        let author: String
+        let narrator: String
+        let overview: String
+        let year: Int
+        let genres: [String]
+        let chapterTitles: [String]
+        let chapterMinutes: [Int]
+        /// Zero-based chapter index with resume progress, or nil for unstarted.
+        let resumeChapterIndex: Int?
+        let resumeSeconds: TimeInterval
+    }
+
+    private struct PodcastShowSpec {
+        let id: String
+        let title: String
+        let publisher: String
+        let overview: String
+        let genres: [String]
+        let episodeCount: Int
+        let episodePrefix: String
+        let episodeSubtitle: String
+        let episodeMinutes: Int
+    }
+
+    private static let audiobookSpecs: [AudiobookSpec] = [
+        .init(
+            id: "midnight-atlas",
+            title: "Midnight Atlas",
+            author: "Elena Voss",
+            narrator: "Marcus Hale",
+            overview: "A cartographer inherits a book of maps that redraw themselves every night.",
+            year: 2024,
+            genres: ["Fantasy", "Mystery"],
+            chapterTitles: ["The First Fold", "River of Ink", "False North", "The Quiet Key", "Last Contour"],
+            chapterMinutes: [42, 38, 45, 40, 36],
+            resumeChapterIndex: 1,
+            resumeSeconds: 18 * 60
+        ),
+        .init(
+            id: "signal-room",
+            title: "The Signal Room",
+            author: "Jonah Pierce",
+            narrator: "Ava Quinn",
+            overview: "Operators at a Cold War listening post hear a message meant for tomorrow.",
+            year: 2023,
+            genres: ["Thriller", "History"],
+            chapterTitles: ["Headphones On", "Static Protocol", "Name Without Face", "Tape 17", "Clear Channel"],
+            chapterMinutes: [35, 41, 39, 44, 33],
+            resumeChapterIndex: nil,
+            resumeSeconds: 0
+        ),
+        .init(
+            id: "glass-harbor",
+            title: "Glass Harbor",
+            author: "Mira Chen",
+            narrator: "Devon Blake",
+            overview: "A coastal town rebuilds after a storm that left every window intact and every door open.",
+            year: 2022,
+            genres: ["Literary", "Drama"],
+            chapterTitles: ["High Tide", "Broken Pier", "Letters in Salt", "The Lighthouse Keeper", "Homecoming"],
+            chapterMinutes: [30, 34, 37, 32, 29],
+            resumeChapterIndex: 3,
+            resumeSeconds: 8 * 60
+        ),
+        .init(
+            id: "orbit-notes",
+            title: "Orbit Notes",
+            author: "Dr. Samir Okonkwo",
+            narrator: "Priya Nair",
+            overview: "Field notes from a year aboard a research station that orbits a silent moon.",
+            year: 2025,
+            genres: ["Science", "Memoir"],
+            chapterTitles: ["Launch Window", "Day 47", "Silent Side", "Supply Drift", "Reentry Brief"],
+            chapterMinutes: [28, 31, 33, 36, 27],
+            resumeChapterIndex: nil,
+            resumeSeconds: 0
+        ),
+    ]
+
+    private static let podcastShowSpecs: [PodcastShowSpec] = [
+        .init(
+            id: "after-dark-grid",
+            title: "After Dark Grid",
+            publisher: "Northline Audio",
+            overview: "Night-shift stories from the people who keep cities running after midnight.",
+            genres: ["Society", "Stories"],
+            episodeCount: 5,
+            episodePrefix: "Night Shift",
+            episodeSubtitle: "Living-room listen",
+            episodeMinutes: 48
+        ),
+        .init(
+            id: "scoreline",
+            title: "Scoreline Daily",
+            publisher: "HayReel Sports Desk",
+            overview: "Quick-hit analysis of tonight's games, trades, and injury reports.",
+            genres: ["Sports"],
+            episodeCount: 4,
+            episodePrefix: "Daily Brief",
+            episodeSubtitle: "Sports desk",
+            episodeMinutes: 22
+        ),
+        .init(
+            id: "reel-notes",
+            title: "Reel Notes",
+            publisher: "Cubbie House",
+            overview: "Directors, editors, and composers break down the cuts you felt but could not name.",
+            genres: ["Film", "Culture"],
+            episodeCount: 4,
+            episodePrefix: "Cut Room",
+            episodeSubtitle: "Film culture",
+            episodeMinutes: 55
         ),
     ]
 

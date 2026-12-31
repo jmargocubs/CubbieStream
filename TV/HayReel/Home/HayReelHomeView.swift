@@ -18,6 +18,7 @@ struct HayReelHomeView: View {
                 myLeagues
                 upcomingSports
                 continueWatching
+                continueListening
                 requestsShelf
                 watchTogetherShelf
                 downloadsReady
@@ -44,8 +45,8 @@ struct HayReelHomeView: View {
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(HayReelTheme.textPrimary)
             Text(session.usingPreviewCatalog
-                 ? "Preview catalog — Live TV, Sports, Library, Requests, Watch Together, Downloads, and AetherEngine playback are ready."
-                 : "Your movies, shows, live TV, sports, requests, Watch Together, and downloads.")
+                 ? "Preview catalog — Live TV, Sports, Library, Listen, Requests, Watch Together, Downloads, and AetherEngine playback are ready."
+                 : "Your movies, shows, live TV, sports, audiobooks, podcasts, requests, Watch Together, and downloads.")
                 .font(.title3)
                 .foregroundStyle(HayReelTheme.textSecondary)
         }
@@ -278,6 +279,48 @@ struct HayReelHomeView: View {
             items: Array(session.continueWatching.prefix(10)),
             emptyActionTitle: "Browse Library"
         )
+    }
+
+    private var continueListening: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: "Continue Listening",
+                subtitle: session.continueListening.isEmpty
+                    ? "Audiobooks and podcasts resume here."
+                    : nil
+            )
+            if session.continueListening.isEmpty {
+                Button {
+                    session.selectedTab = .listen
+                } label: {
+                    Text("Open Listen")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 72)
+                }
+                .buttonStyle(.bordered)
+                .focusSection()
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 24) {
+                        ForEach(session.continueListening.prefix(10)) { item in
+                            HayReelAudioShelfCard(
+                                title: item.title,
+                                subtitle: item.subtitle,
+                                badge: item.kind == .audiobook ? "BOOK" : "PODCAST",
+                                accentHex: item.accent,
+                                progress: item.progressFraction,
+                                meta: item.durationLabel,
+                                systemImage: item.kind.systemImage
+                            ) {
+                                session.playAudio(item)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+                .focusSection()
+            }
+        }
     }
 
     private var requestsShelf: some View {

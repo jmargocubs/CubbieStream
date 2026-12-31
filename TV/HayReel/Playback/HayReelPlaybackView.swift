@@ -16,6 +16,14 @@ struct HayReelPlaybackView: View {
         session.liveWatchChromeTab
     }
 
+    private var showsGameChrome: Bool {
+        route.supportsChannelZap && session.showsSportsWatchChrome
+    }
+
+    private var availableWatchTabs: [HayReelLiveWatchChromeTab] {
+        HayReelLiveWatchChromeTab.available(showsGame: showsGameChrome)
+    }
+
     var body: some View {
         ZStack {
             playerSurface
@@ -40,6 +48,13 @@ struct HayReelPlaybackView: View {
                     if route.supportsChannelZap, watchTab == .details {
                         HStack {
                             liveWatchPanelContent
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.bottom, 20)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    } else if route.supportsChannelZap, watchTab == .game, showsGameChrome {
+                        HStack {
+                            sportsWatchPanelContent
                             Spacer(minLength: 0)
                         }
                         .padding(.bottom, 20)
@@ -69,16 +84,28 @@ struct HayReelPlaybackView: View {
             if !route.supportsChannelZap {
                 session.setLiveWatchChromeTab(.player)
             }
+            clampWatchTab()
             startRoute(route)
             revealChrome()
+            refreshSportsGameDetailIfNeeded()
         }
         .onChange(of: route.id) { _, _ in
             if !route.supportsChannelZap {
                 session.setLiveWatchChromeTab(.player)
             }
+            clampWatchTab()
             startRoute(route)
             if watchTab == .player {
                 revealChrome()
+            }
+            refreshSportsGameDetailIfNeeded(force: true)
+        }
+        .onChange(of: showsGameChrome) { _, available in
+            if !available, watchTab == .game {
+                session.setLiveWatchChromeTab(.player)
+            }
+            if available {
+                refreshSportsGameDetailIfNeeded()
             }
         }
         .onReceive(clock) { date in
@@ -122,13 +149,25 @@ struct HayReelPlaybackView: View {
     }
 
     private func cycleWatchTab(backward: Bool) {
-        let tabs = HayReelLiveWatchChromeTab.allCases
-        guard let index = tabs.firstIndex(of: watchTab) else { return }
+        let tabs = availableWatchTabs
+        guard let index = tabs.firstIndex(of: watchTab) else {
+            session.setLiveWatchChromeTab(tabs.first ?? .player)
+            revealChrome()
+            return
+        }
         let next = backward
             ? (index - 1 + tabs.count) % tabs.count
             : (index + 1) % tabs.count
         session.setLiveWatchChromeTab(tabs[next])
         revealChrome()
+        if tabs[next] == .game {
+            refreshSportsGameDetailIfNeeded(force: true)
+        }
+    }
+
+    private func clampWatchTab() {
+        guard !availableWatchTabs.contains(watchTab) else { return }
+        session.setLiveWatchChromeTab(.player)
     }
 
     private var topBar: some View {
@@ -158,10 +197,13 @@ struct HayReelPlaybackView: View {
 
     private var watchTabStrip: some View {
         HStack(spacing: 16) {
-            ForEach(HayReelLiveWatchChromeTab.allCases) { tab in
+            ForEach(availableWatchTabs) { tab in
                 Button {
                     session.setLiveWatchChromeTab(tab)
                     revealChrome()
+                    if tab == .game {
+                        refreshSportsGameDetailIfNeeded(force: true)
+                    }
                 } label: {
                     Text(tab.title)
                         .font(.headline)
@@ -232,6 +274,71 @@ struct HayReelPlaybackView: View {
                 session.openLiveTVGuide(channelID: channelID, jumpToNow: true)
             }
         )
+    }
+
+    @ViewBuilder
+    private var sportsWatchPanelContent: some View {
+        let watching = session.nowWatchingSports
+        let game = session.activeSportsWatchGame
+        let league = session.activeSportsWatchLeague ?? game?.league
+        HayReelSportsWatchPanel(
+            title: watching?.title
+                ?? game?.title
+                ?? title,
+            detail: watching?.detail
+                ?? subtitle,
+            league: league,
+            game: game,
+            sameLeagueLive: session.sameLeagueLiveGames,
+            detailPayload: session.sportsGameDetail,
+            detailLoading: session.sportsGameDetailLoading,
+            detailStale: session.sportsGameDetailStale,
+            detailError: session.sportsGameDetailError,
+            isFavoriteAway: game.map { session.isFavoriteTeam($0.away, league: $0.league) } ?? false,
+            isFavoriteHome: game.map { session.isFavoriteTeam($0.home, league: $0.league) } ?? false,
+            isFavoriteLeague: league.map { session.isFavoriteLeague($0) } ?? false,
+            onToggleAway: {
+                guard let game else { return }
+                session.toggleFavoriteTeam(game.away, league: game.league)
+                revealChrome()
+            },
+            onToggleHome: {
+                guard let game else { return }
+                session.toggleFavoriteTeam(game.home, league: game.league)
+                revealChrome()
+            },
+            onToggleLeague: {
+                guard let league else { return }
+                session.toggleFavoriteLeague(league)
+                revealChrome()
+            },
+            onRetryDetail: {
+                refreshSportsGameDetailIfNeeded(force: true)
+            },
+            onWatchLiveGame: { liveGame in
+                guard let channel = liveGame.channels.first else { return }
+                session.watchSports(game: liveGame, channel: channel)
+                revealChrome()
+            },
+            onOpenMatchup: { liveGame in
+                session.dismissPlayback()
+                session.openSportsDetail(game: liveGame)
+            },
+            onOpenFullSports: {
+                session.dismissPlayback()
+                session.selectedTab = .sports
+            }
+        )
+    }
+
+    private func refreshSportsGameDetailIfNeeded(force: Bool = false) {
+        guard showsGameChrome, let game = session.activeSportsWatchGame else { return }
+        if !force,
+           session.sportsGameDetail != nil,
+           !session.sportsGameDetailLoading {
+            return
+        }
+        Task { await session.loadSportsGameDetail(for: game) }
     }
 
     private var liveChannelID: String? {
@@ -317,6 +424,17 @@ struct HayReelPlaybackView: View {
                     Label("Details", systemImage: "info.circle")
                 }
                 .buttonStyle(.bordered)
+
+                if showsGameChrome {
+                    Button {
+                        session.setLiveWatchChromeTab(.game)
+                        revealChrome()
+                        refreshSportsGameDetailIfNeeded(force: true)
+                    } label: {
+                        Label("Game", systemImage: "sportscourt")
+                    }
+                    .buttonStyle(.bordered)
+                }
 
                 Button {
                     session.setLiveWatchChromeTab(.guide)

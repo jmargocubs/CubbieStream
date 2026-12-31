@@ -182,6 +182,56 @@ struct SportsHubTests {
             in: table, away: "Boston Celtics", home: "Los Angeles Lakers")
         precondition(matchup.map(\.team.name) == ["Boston Celtics"])
 
+        precondition(
+            SportsHubPresentation.showsInPlayerGameChrome(
+                hasSportsPlaybackRoute: true,
+                hasLiveProgramSportsParse: false,
+                hasPinnedSportsWatch: false
+            )
+        )
+        precondition(
+            SportsHubPresentation.showsInPlayerGameChrome(
+                hasSportsPlaybackRoute: false,
+                hasLiveProgramSportsParse: true,
+                hasPinnedSportsWatch: false
+            )
+        )
+        precondition(
+            !SportsHubPresentation.showsInPlayerGameChrome(
+                hasSportsPlaybackRoute: false,
+                hasLiveProgramSportsParse: false,
+                hasPinnedSportsWatch: false
+            )
+        )
+        let otherLive = SportsFeedGame(
+            id: "fixture.other", league: .nba, away: "Miami Heat", home: "Chicago Bulls",
+            start: now, state: .live, awayScore: "88", homeScore: "90", status: "Q3",
+            venue: nil, broadcast: nil, source: "fixture", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [], sets: [], channels: []
+        )
+        let resolved = SportsHubPresentation.resolveActiveFeedGame(
+            eventID: nil,
+            league: .nba,
+            away: "Boston Celtics",
+            home: "Los Angeles Lakers",
+            feedGames: [live, otherLive, scheduled]
+        )
+        precondition(resolved?.id == live.id, "matchup resolve prefers live scoreboard row")
+        let byID = SportsHubPresentation.resolveActiveFeedGame(
+            eventID: scheduled.id,
+            league: .nba,
+            away: "Boston Celtics",
+            home: "Los Angeles Lakers",
+            feedGames: [live, otherLive, scheduled]
+        )
+        precondition(byID?.id == scheduled.id, "exact feed id wins over matchup")
+        let alsoLive = SportsHubPresentation.sameLeagueLiveGames(
+            from: [live, otherLive, scheduled],
+            league: .nba,
+            excludingID: live.id
+        )
+        precondition(alsoLive.map(\.id) == [otherLive.id], "same-league live excludes active game")
+
         print("SportsHubTests passed")
     }
 }

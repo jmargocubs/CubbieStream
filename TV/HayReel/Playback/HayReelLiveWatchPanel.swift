@@ -161,6 +161,7 @@ struct HayReelLiveWatchPanel: View {
 enum HayReelLiveWatchChromeTab: String, CaseIterable, Identifiable {
     case player
     case details
+    case game
     case guide
 
     var id: Self { self }
@@ -169,7 +170,13 @@ enum HayReelLiveWatchChromeTab: String, CaseIterable, Identifiable {
         switch self {
         case .player: return "Player"
         case .details: return "Details"
+        case .game: return "Game"
         case .guide: return "Guide"
         }
+    }
+
+    /// Living-room chrome tabs for the current live/sports watch context.
+    static func available(showsGame: Bool) -> [Self] {
+        showsGame ? allCases : [.player, .details, .guide]
     }
 }

@@ -105,7 +105,7 @@ enum HayReelAudioDetailRoute: Equatable, Identifiable {
 }
 
 /// tvOS shell session. Owns presentation state and currently drives Live TV (classic
-/// Home/Guide/Favorites/Channels/Search modes + in-player Details/Guide) / Sports /
+/// Home/Guide/Favorites/Channels/Search modes + in-player Details/Game/Guide) / Sports /
 /// Library / Listen / Requests / Downloads / Watch Together / Notifications from the shared Domain and Sports catalog types.
 /// Full provider wiring lands in a later round once the adapter stack is compiled into this target.
 @MainActor
@@ -278,14 +278,70 @@ final class HayReelSession {
 
     /// Other live feed games in the same league as the current sports watch context.
     var sameLeagueLiveGames: [SportsFeedGame] {
-        guard let watching = nowWatchingSports,
-              let leagueName = watching.league,
-              let league = SportsLeague(rawValue: leagueName)
-        else { return [] }
-        let playingID = watching.eventID
-        return feedGames.filter { game in
-            game.league == league && game.isLive && game.id != playingID
+        guard let league = activeSportsWatchLeague else { return [] }
+        return SportsHubPresentation.sameLeagueLiveGames(
+            from: feedGames,
+            league: league,
+            excludingID: activeSportsWatchGame?.id ?? nowWatchingSports?.eventID
+        )
+    }
+
+    /// Whether the in-player chrome should expose the Sports Game tab.
+    var showsSportsWatchChrome: Bool {
+        let hasSportsRoute: Bool = {
+            if case .sports = playback { return true }
+            return false
+        }()
+        let hasLiveParse: Bool = {
+            guard case .live(let channelID) = playback,
+                  let channel = channel(id: channelID),
+                  let program = currentProgram(for: channel)
+            else { return false }
+            return SportsHubCatalog.parse(program.title, channel: channel) != nil
+        }()
+        return SportsHubPresentation.showsInPlayerGameChrome(
+            hasSportsPlaybackRoute: hasSportsRoute,
+            hasLiveProgramSportsParse: hasLiveParse,
+            hasPinnedSportsWatch: pinnedSportsWatch != nil && playback?.supportsChannelZap == true
+        )
+    }
+
+    /// League for the active sports watch context (route, live parse, or pin).
+    var activeSportsWatchLeague: SportsLeague? {
+        if let name = nowWatchingSports?.league {
+            return SportsLeague(rawValue: name)
         }
+        return nil
+    }
+
+    /// Scoreboard game driving in-player Game chrome, when resolvable.
+    var activeSportsWatchGame: SportsFeedGame? {
+        let watching = nowWatchingSports
+        if let eventID = watching?.eventID, let game = feedGame(id: eventID) {
+            return game
+        }
+        var league = watching?.league.flatMap(SportsLeague.init(rawValue:))
+        var away: String?
+        var home: String?
+        if let eventID = watching?.eventID, let event = sportsEvent(id: eventID) {
+            league = event.league
+            away = event.away
+            home = event.home
+        } else if case .live(let channelID) = playback,
+                  let channel = channel(id: channelID),
+                  let program = currentProgram(for: channel),
+                  let parsed = SportsHubCatalog.parse(program.title, channel: channel) {
+            league = parsed.league
+            away = parsed.away
+            home = parsed.home
+        }
+        return SportsHubPresentation.resolveActiveFeedGame(
+            eventID: watching?.eventID,
+            league: league,
+            away: away,
+            home: home,
+            feedGames: feedGames
+        )
     }
 
     func clearPinnedSportsWatch() {

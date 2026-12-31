@@ -119,7 +119,55 @@ enum SportsHubPresentation {
         return rows
     }
 
-    private static func teamMatches(_ team: String, expected: String) -> Bool {
+    /// In-player Sports Game chrome appears for an explicit sports route, a guide
+    /// parse of the live program, or a pinned sports watch context.
+    static func showsInPlayerGameChrome(
+        hasSportsPlaybackRoute: Bool,
+        hasLiveProgramSportsParse: Bool,
+        hasPinnedSportsWatch: Bool
+    ) -> Bool {
+        hasSportsPlaybackRoute || hasLiveProgramSportsParse || hasPinnedSportsWatch
+    }
+
+    /// Resolve the scoreboard game for in-player Game chrome.
+    /// Prefers an exact feed id, then league + away/home matchup (either order).
+    static func resolveActiveFeedGame(
+        eventID: String?,
+        league: SportsLeague?,
+        away: String?,
+        home: String?,
+        feedGames: [SportsFeedGame]
+    ) -> SportsFeedGame? {
+        if let eventID, let exact = feedGames.first(where: { $0.id == eventID }) {
+            return exact
+        }
+        guard let league, let away, let home else { return nil }
+        if let direct = feedGames.first(where: {
+            $0.league == league
+                && teamMatches($0.away, expected: away)
+                && teamMatches($0.home, expected: home)
+        }) {
+            return direct
+        }
+        return feedGames.first(where: {
+            $0.league == league
+                && teamMatches($0.away, expected: home)
+                && teamMatches($0.home, expected: away)
+        })
+    }
+
+    /// Other live scoreboard games in the same league, excluding the active id.
+    static func sameLeagueLiveGames(
+        from feedGames: [SportsFeedGame],
+        league: SportsLeague,
+        excludingID: String?
+    ) -> [SportsFeedGame] {
+        feedGames.filter { game in
+            game.league == league && game.isLive && game.id != excludingID
+        }
+    }
+
+    static func teamMatches(_ team: String, expected: String) -> Bool {
         let left = team.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let right = expected.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !left.isEmpty, !right.isEmpty else { return false }

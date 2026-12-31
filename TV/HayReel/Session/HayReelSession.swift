@@ -30,11 +30,20 @@ enum HayReelTab: String, CaseIterable, Identifiable {
 enum HayReelPlaybackRoute: Equatable, Identifiable {
     case live(channelID: String)
     case sports(eventID: String, channelID: String)
+    case library(itemID: String)
 
     var id: String {
         switch self {
         case .live(let channelID): "live|\(channelID)"
         case .sports(let eventID, let channelID): "sports|\(eventID)|\(channelID)"
+        case .library(let itemID): "library|\(itemID)"
+        }
+    }
+
+    var supportsChannelZap: Bool {
+        switch self {
+        case .live, .sports: true
+        case .library: false
         }
     }
 }
@@ -52,17 +61,31 @@ enum HayReelSportsDetailRoute: Equatable, Identifiable {
     }
 }
 
-/// tvOS shell session. Owns presentation state and currently drives Live TV / Sports
-/// from the shared Domain and Sports catalog types. Full `IPTVService` wiring lands
-/// in a later round once the provider stack is compiled into this target.
+/// Focus destination for Library title / collection detail.
+enum HayReelLibraryDetailRoute: Equatable, Identifiable {
+    case item(id: String)
+    case collection(id: String)
+
+    var id: String {
+        switch self {
+        case .item(let id): "item|\(id)"
+        case .collection(let id): "collection|\(id)"
+        }
+    }
+}
+
+/// tvOS shell session. Owns presentation state and currently drives Live TV / Sports /
+/// Library from the shared Domain and Sports catalog types. Full provider wiring lands
+/// in a later round once the adapter stack is compiled into this target.
 @MainActor
 @Observable
 final class HayReelSession {
     var selectedTab: HayReelTab = .home
     var playback: HayReelPlaybackRoute?
     var sportsDetail: HayReelSportsDetailRoute?
+    var libraryDetail: HayReelLibraryDetailRoute?
 
-    /// Shared AetherEngine host so channel zap reuses one engine across tunes.
+    /// Shared AetherEngine host so channel zap and library play reuse one engine.
     let player = HayReelPlayerController()
 
     private(set) var channels: [IPTVChannel] = []
@@ -78,6 +101,14 @@ final class HayReelSession {
     private(set) var selectedLeague: SportsLeague?
     private(set) var favoriteLeagues: Set<String> = []
     private(set) var favoriteTeams: Set<String> = []
+
+    private(set) var movies: [MediaItem] = []
+    private(set) var series: [MediaItem] = []
+    private(set) var episodes: [MediaItem] = []
+    private(set) var collections: [MediaCollection] = []
+    private(set) var favoriteLibraryIDs: Set<String> = []
+    private(set) var collectionMembersByID: [String: [String]] = [:]
+
     private(set) var usingPreviewCatalog = true
     private(set) var lastRefreshed: Date?
 
@@ -89,6 +120,7 @@ final class HayReelSession {
     private static let recentsKey = "hayreel.tv.recents"
     private static let leaguesKey = "hayreel.tv.sports.leagues"
     private static let teamsKey = "hayreel.tv.sports.teams"
+    private static let libraryFavoritesKey = "hayreel.tv.library.favorites"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -96,6 +128,7 @@ final class HayReelSession {
         recentChannelIDs = defaults.stringArray(forKey: Self.recentsKey) ?? []
         favoriteLeagues = Set(defaults.stringArray(forKey: Self.leaguesKey) ?? [])
         favoriteTeams = Set(defaults.stringArray(forKey: Self.teamsKey) ?? [])
+        favoriteLibraryIDs = Set(defaults.stringArray(forKey: Self.libraryFavoritesKey) ?? [])
         loadPreviewCatalog()
     }
 
@@ -160,12 +193,65 @@ final class HayReelSession {
         sportsEvents.filter { favoriteLeagues.contains($0.league.rawValue) }
     }
 
+    var continueWatching: [MediaItem] {
+        (movies + episodes)
+            .filter { $0.resumePositionTicks > 0 && !$0.isPlayed }
+            .sorted { $0.resumePositionTicks > $1.resumePositionTicks }
+    }
+
+    var favoriteLibraryItems: [MediaItem] {
+        libraryItems.filter { favoriteLibraryIDs.contains($0.id) }
+    }
+
+    var favoriteMovies: [MediaItem] {
+        favoriteLibraryItems.filter { $0.kind == .movie }
+    }
+
+    var favoriteSeries: [MediaItem] {
+        favoriteLibraryItems.filter { $0.kind == .series }
+    }
+
+    var recentlyAddedMovies: [MediaItem] {
+        movies.sorted { ($0.year ?? 0) > ($1.year ?? 0) }
+    }
+
+    var recentlyAddedSeries: [MediaItem] {
+        series.sorted { ($0.year ?? 0) > ($1.year ?? 0) }
+    }
+
+    private var libraryItems: [MediaItem] {
+        movies + series + episodes
+    }
+
     func sportsEvent(id: String) -> SportsEvent? {
         sportsEvents.first { $0.id == id }
     }
 
     func feedGame(id: String) -> SportsFeedGame? {
         feedGames.first { $0.id == id }
+    }
+
+    func libraryItem(id: String) -> MediaItem? {
+        libraryItems.first { $0.id == id }
+    }
+
+    func collection(id: String) -> MediaCollection? {
+        collections.first { $0.id == id }
+    }
+
+    func collectionMembers(id: String) -> [MediaItem] {
+        let ids = collectionMembersByID[id] ?? []
+        return ids.compactMap { libraryItem(id: $0) }
+    }
+
+    func episodes(forSeriesID seriesID: String) -> [MediaItem] {
+        episodes
+            .filter { $0.seriesID == seriesID }
+            .sorted {
+                let lhs = ($0.seasonNumber ?? 0, $0.episodeNumber ?? 0)
+                let rhs = ($1.seasonNumber ?? 0, $1.episodeNumber ?? 0)
+                return lhs < rhs
+            }
     }
 
     func programs(for channel: IPTVChannel) -> [EPGProgram] {
@@ -183,6 +269,17 @@ final class HayReelSession {
         let previewChannels = HayReelPreviewCatalog.channels(now: now)
         let previewPrograms = HayReelPreviewCatalog.programs(for: previewChannels, now: now)
         apply(channels: previewChannels, programs: previewPrograms, preview: true, now: now)
+        applyLibrary(
+            movies: HayReelPreviewCatalog.movies(),
+            series: HayReelPreviewCatalog.series(),
+            episodes: HayReelPreviewCatalog.episodes(),
+            collections: HayReelPreviewCatalog.collections(),
+            collectionMembers: Dictionary(
+                uniqueKeysWithValues: HayReelPreviewCatalog.collections().map {
+                    ($0.id, HayReelPreviewCatalog.collectionMemberIDs(for: $0.id))
+                }
+            )
+        )
     }
 
     func apply(channels: [IPTVChannel], programs: [EPGProgram], preview: Bool, now: Date = .now) {
@@ -201,6 +298,20 @@ final class HayReelSession {
             SportsListing(channel: $0, programs: self.programs(for: $0))
         }
         sportsEvents = SportsHubCatalog.events(from: listings, now: now)
+    }
+
+    func applyLibrary(
+        movies: [MediaItem],
+        series: [MediaItem],
+        episodes: [MediaItem],
+        collections: [MediaCollection],
+        collectionMembers: [String: [String]]
+    ) {
+        self.movies = movies
+        self.series = series
+        self.episodes = episodes
+        self.collections = collections
+        collectionMembersByID = collectionMembers
     }
 
     func setGuideCategory(_ category: String?) {
@@ -241,13 +352,14 @@ final class HayReelSession {
     }
 
     func zap(offset: Int) {
+        guard playback?.supportsChannelZap != false else { return }
         let channelID: String?
         switch playback {
         case .live(let id):
             channelID = id
         case .sports(_, let id):
             channelID = id
-        case nil:
+        case .library, nil:
             channelID = nil
         }
         // Zap walks the full catalog order so favorites-only guide filtering
@@ -294,6 +406,42 @@ final class HayReelSession {
         recordRecent(channel)
         sportsDetail = nil
         playback = .live(channelID: channel.id)
+    }
+
+    func openLibraryDetail(itemID: String) {
+        libraryDetail = .item(id: itemID)
+    }
+
+    func openLibraryDetail(collectionID: String) {
+        libraryDetail = .collection(id: collectionID)
+    }
+
+    func dismissLibraryDetail() {
+        libraryDetail = nil
+    }
+
+    func toggleLibraryFavorite(_ item: MediaItem) {
+        if !favoriteLibraryIDs.insert(item.id).inserted {
+            favoriteLibraryIDs.remove(item.id)
+        }
+        defaults.set(Array(favoriteLibraryIDs).sorted(), forKey: Self.libraryFavoritesKey)
+    }
+
+    func isLibraryFavorite(_ item: MediaItem) -> Bool {
+        favoriteLibraryIDs.contains(item.id)
+    }
+
+    func playLibrary(item: MediaItem) {
+        guard item.kind == .movie || item.kind == .episode else {
+            openLibraryDetail(itemID: item.id)
+            return
+        }
+        libraryDetail = nil
+        playback = .library(itemID: item.id)
+    }
+
+    func streamURL(forLibraryItemID id: String) -> URL? {
+        HayReelPreviewCatalog.streamURL(forItemID: id)
     }
 
     func dismissPlayback() {

@@ -18,6 +18,8 @@ enum HayReelTheme {
     static let guidePointsPerMinute: CGFloat = 6
     static let shelfCardWidth: CGFloat = 360
     static let shelfCardHeight: CGFloat = 200
+    static let posterWidth: CGFloat = 200
+    static let posterHeight: CGFloat = 300
 }
 
 struct HayReelBackdrop: View {

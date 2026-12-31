@@ -1,13 +1,13 @@
 import Foundation
 
-/// Sample Live TV + Sports-shaped data so the tvOS shell can demonstrate focus
+/// Sample Live TV + Sports + Library data so the tvOS shell can demonstrate focus
 /// navigation before a provider is connected. Uses shared `IPTVChannel` / `EPGProgram`
-/// / sports catalog types from this repo's Domain and Sports modules.
+/// / `MediaItem` / sports catalog types from this repo's Domain and Sports modules.
 enum HayReelPreviewCatalog {
     static let providerID = UUID(uuidString: "A1B2C3D4-E5F6-7890-ABCD-EF1234567890")!
 
     /// Public Apple HLS sample used so preview tunes exercise AetherEngine without a provider.
-    /// Real IPTV stream URLs replace this once `IPTVService` is wired into the tvOS target.
+    /// Real IPTV / VOD stream URLs replace this once providers are wired into the tvOS target.
     static let previewStreamURL = URL(
         string: "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8"
     )!
@@ -99,5 +99,269 @@ enum HayReelPreviewCatalog {
             let key = channel.guideID ?? channel.id
             return SportsListing(channel: channel, programs: byGuide[key] ?? [])
         }
+    }
+
+    // MARK: - Library (Movies / TV / Collections)
+
+    /// Preview movies shaped as shared `MediaItem` records. Playable via the sample HLS URL.
+    static func movies() -> [MediaItem] {
+        movieSpecs.enumerated().map { index, spec in
+            MediaItem(
+                id: "preview|movie|\(spec.id)",
+                title: spec.title,
+                subtitle: spec.subtitle,
+                kind: .movie,
+                imageURL: nil,
+                backdropURL: nil,
+                accent: accent(at: index),
+                overview: spec.overview,
+                year: spec.year,
+                genres: spec.genres,
+                runtimeMinutes: spec.runtime,
+                rating: spec.rating,
+                isPlayed: spec.resumeFraction >= 0.95,
+                resumePositionTicks: ticks(fraction: spec.resumeFraction, runtimeMinutes: spec.runtime)
+            )
+        }
+    }
+
+    /// Preview series plus a couple of episodes so detail can offer a season row.
+    static func series() -> [MediaItem] {
+        seriesSpecs.enumerated().map { index, spec in
+            MediaItem(
+                id: "preview|series|\(spec.id)",
+                title: spec.title,
+                subtitle: "\(spec.seasons) seasons",
+                kind: .series,
+                imageURL: nil,
+                backdropURL: nil,
+                accent: accent(at: index + 3),
+                overview: spec.overview,
+                year: spec.year,
+                genres: spec.genres,
+                rating: spec.rating,
+                unplayedItemCount: spec.unplayed
+            )
+        }
+    }
+
+    static func episodes() -> [MediaItem] {
+        var items: [MediaItem] = []
+        for (seriesIndex, series) in seriesSpecs.enumerated() {
+            for season in 1...min(series.seasons, 2) {
+                for episode in 1...4 {
+                    let resume: Double = (seriesIndex == 0 && season == 1 && episode == 2) ? 0.42 : 0
+                    items.append(
+                        MediaItem(
+                            id: "preview|episode|\(series.id)|s\(season)e\(episode)",
+                            title: "\(series.title) S\(season)E\(episode)",
+                            subtitle: "Season \(season) · Episode \(episode)",
+                            kind: .episode,
+                            imageURL: nil,
+                            backdropURL: nil,
+                            accent: accent(at: seriesIndex + season),
+                            overview: "Episode \(episode) of \(series.title).",
+                            year: series.year,
+                            genres: series.genres,
+                            runtimeMinutes: 48,
+                            rating: series.rating,
+                            isPlayed: resume >= 0.95,
+                            resumePositionTicks: ticks(fraction: resume, runtimeMinutes: 48),
+                            seriesName: series.title,
+                            seriesID: "preview|series|\(series.id)",
+                            seasonNumber: season,
+                            episodeNumber: episode
+                        )
+                    )
+                }
+            }
+        }
+        return items
+    }
+
+    static func collections() -> [MediaCollection] {
+        [
+            MediaCollection(
+                id: "preview|collection|space",
+                title: "Space Adventures",
+                imageURL: nil,
+                overview: "Sci-fi movies and series from the preview catalog."
+            ),
+            MediaCollection(
+                id: "preview|collection|drama",
+                title: "Prime-Time Drama",
+                imageURL: nil,
+                overview: "Character-driven stories for the living room."
+            ),
+        ]
+    }
+
+    /// Member title IDs for each preview collection.
+    static func collectionMemberIDs(for collectionID: String) -> [String] {
+        switch collectionID {
+        case "preview|collection|space":
+            ["preview|movie|nebula", "preview|movie|orbit", "preview|series|signal"]
+        case "preview|collection|drama":
+            ["preview|movie|harbor", "preview|series|crown", "preview|series|signal"]
+        default:
+            []
+        }
+    }
+
+    static func streamURL(forItemID id: String) -> URL? {
+        if id.hasPrefix("preview|") {
+            return previewStreamURL
+        }
+        return nil
+    }
+
+    // MARK: - Private library specs
+
+    private struct MovieSpec {
+        let id: String
+        let title: String
+        let subtitle: String
+        let overview: String
+        let year: Int
+        let genres: [String]
+        let runtime: Int
+        let rating: Double
+        let resumeFraction: Double
+    }
+
+    private struct SeriesSpec {
+        let id: String
+        let title: String
+        let overview: String
+        let year: Int
+        let genres: [String]
+        let seasons: Int
+        let rating: Double
+        let unplayed: Int
+    }
+
+    private static let movieSpecs: [MovieSpec] = [
+        .init(
+            id: "nebula",
+            title: "Nebula Run",
+            subtitle: "Action · Sci-Fi",
+            overview: "A courier races a collapsing star lane to deliver a sealed drive before the gate fails.",
+            year: 2024,
+            genres: ["Action", "Sci-Fi"],
+            runtime: 118,
+            rating: 7.8,
+            resumeFraction: 0.35
+        ),
+        .init(
+            id: "harbor",
+            title: "Harbor Lights",
+            subtitle: "Drama",
+            overview: "Two estranged siblings reopen a coastal lighthouse and confront what the town buried.",
+            year: 2023,
+            genres: ["Drama"],
+            runtime: 104,
+            rating: 7.2,
+            resumeFraction: 0
+        ),
+        .init(
+            id: "orbit",
+            title: "Orbit Protocol",
+            subtitle: "Thriller",
+            overview: "An orbital lab loses contact. The rescue team finds a protocol that should not exist.",
+            year: 2025,
+            genres: ["Thriller", "Sci-Fi"],
+            runtime: 126,
+            rating: 8.1,
+            resumeFraction: 0
+        ),
+        .init(
+            id: "ember",
+            title: "Ember Court",
+            subtitle: "Mystery",
+            overview: "A retired detective is drawn back when a cold case reappears in a mountain town festival.",
+            year: 2022,
+            genres: ["Mystery", "Crime"],
+            runtime: 111,
+            rating: 7.5,
+            resumeFraction: 0.62
+        ),
+        .init(
+            id: "glass",
+            title: "Glass Season",
+            subtitle: "Romance · Drama",
+            overview: "A glassblower and a touring musician spend one winter rebuilding what they left unfinished.",
+            year: 2021,
+            genres: ["Romance", "Drama"],
+            runtime: 98,
+            rating: 6.9,
+            resumeFraction: 0
+        ),
+        .init(
+            id: "volt",
+            title: "Volt Line",
+            subtitle: "Action",
+            overview: "Saboteurs hit the high-speed rail grid. One engineer has ninety minutes to keep the line alive.",
+            year: 2024,
+            genres: ["Action"],
+            runtime: 109,
+            rating: 7.0,
+            resumeFraction: 0
+        ),
+    ]
+
+    private static let seriesSpecs: [SeriesSpec] = [
+        .init(
+            id: "signal",
+            title: "Deep Signal",
+            overview: "A deep-space relay crew decodes a message that predates human radio by centuries.",
+            year: 2023,
+            genres: ["Sci-Fi", "Drama"],
+            seasons: 3,
+            rating: 8.4,
+            unplayed: 6
+        ),
+        .init(
+            id: "crown",
+            title: "Crown & Canal",
+            overview: "Political intrigue along a city of canals where every alliance has a tide.",
+            year: 2022,
+            genres: ["Drama", "History"],
+            seasons: 2,
+            rating: 7.9,
+            unplayed: 3
+        ),
+        .init(
+            id: "kitchen",
+            title: "Late Kitchen",
+            overview: "Chefs, critics, and regulars collide after midnight in a city that never closes.",
+            year: 2024,
+            genres: ["Comedy", "Drama"],
+            seasons: 1,
+            rating: 7.3,
+            unplayed: 8
+        ),
+        .init(
+            id: "ridge",
+            title: "North Ridge",
+            overview: "Park rangers protect a wilderness that keeps rewriting its own map.",
+            year: 2021,
+            genres: ["Adventure", "Mystery"],
+            seasons: 4,
+            rating: 8.0,
+            unplayed: 2
+        ),
+    ]
+
+    private static let accents = ["#C7A0E8", "#8F6BB5", "#E08AA0", "#6B8FCE", "#A0D4C7", "#E0C56B"]
+
+    private static func accent(at index: Int) -> String {
+        accents[index % accents.count]
+    }
+
+    /// Jellyfin-style ticks: 10,000,000 per second.
+    private static func ticks(fraction: Double, runtimeMinutes: Int) -> Int64 {
+        guard fraction > 0, fraction < 0.95, runtimeMinutes > 0 else { return 0 }
+        let seconds = Double(runtimeMinutes) * 60.0 * fraction
+        return Int64(seconds * 10_000_000)
     }
 }

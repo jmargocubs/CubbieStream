@@ -8,14 +8,14 @@ struct HayReelSettingsView: View {
             VStack(alignment: .leading, spacing: 28) {
                 HayReelSectionHeader(
                     title: "Settings",
-                    subtitle: "HayReel on Apple TV. Library detail, providers, and Top Shelf follow in later rounds."
+                    subtitle: "HayReel on Apple TV. Providers and Top Shelf follow in later rounds."
                 )
 
                 infoCard(
                     title: "Catalog",
                     detail: session.usingPreviewCatalog
-                        ? "Using the built-in preview Live TV catalog (\(session.channels.count) channels)."
-                        : "\(session.channels.count) channels loaded."
+                        ? "Using the built-in preview catalog (\(session.channels.count) channels · \(session.movies.count) movies · \(session.series.count) series)."
+                        : "\(session.channels.count) channels · \(session.movies.count) movies · \(session.series.count) series."
                 )
 
                 infoCard(
@@ -26,6 +26,11 @@ struct HayReelSettingsView: View {
                 infoCard(
                     title: "Live TV",
                     detail: "\(session.channels.count) channels · \(session.favoriteChannelIDs.count) favorites · \(session.recentChannelIDs.count) recent"
+                )
+
+                infoCard(
+                    title: "Library",
+                    detail: "\(session.movies.count) movies · \(session.series.count) series · \(session.collections.count) collections · \(session.favoriteLibraryIDs.count) favorites · \(session.continueWatching.count) continue watching"
                 )
 
                 Button {
@@ -55,7 +60,7 @@ struct HayReelSettingsView: View {
                         : "AetherEngine \(session.player.engineVersion) · last status: \(session.player.statusText)"
                 )
 
-                Text("Preview channels stream Apple’s public HLS sample so Live TV and Sports tunes exercise the engine before IPTV is connected.")
+                Text("Preview channels and library titles stream Apple’s public HLS sample so Live TV, Sports, and Library playback exercise the engine before providers are connected.")
                     .font(.callout)
                     .foregroundStyle(HayReelTheme.textSecondary)
             }

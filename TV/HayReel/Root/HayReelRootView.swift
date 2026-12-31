@@ -19,6 +19,9 @@ struct HayReelRootView: View {
         .fullScreenCover(item: $session.sportsDetail) { route in
             HayReelSportsEventDetailView(route: route)
         }
+        .fullScreenCover(item: $session.libraryDetail) { route in
+            HayReelTitleDetailView(route: route)
+        }
     }
 
     @ViewBuilder

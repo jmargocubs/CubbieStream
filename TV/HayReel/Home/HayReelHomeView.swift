@@ -17,7 +17,11 @@ struct HayReelHomeView: View {
                 myTeams
                 myLeagues
                 upcomingSports
-                libraryPlaceholder
+                continueWatching
+                favoriteMoviesShelf
+                favoriteSeriesShelf
+                recentlyAddedMovies
+                recentlyAddedSeries
             }
             .padding(.horizontal, 60)
             .padding(.vertical, 40)
@@ -37,7 +41,7 @@ struct HayReelHomeView: View {
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(HayReelTheme.textPrimary)
             Text(session.usingPreviewCatalog
-                 ? "Preview catalog — Live TV, Sports hub, and AetherEngine playback are ready."
+                 ? "Preview catalog — Live TV, Sports, Library, and AetherEngine playback are ready."
                  : "Your movies, shows, live TV, and sports.")
                 .font(.title3)
                 .foregroundStyle(HayReelTheme.textSecondary)
@@ -264,21 +268,85 @@ struct HayReelHomeView: View {
         return game.start.formatted(date: .abbreviated, time: .shortened)
     }
 
-    private var libraryPlaceholder: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HayReelSectionHeader(
-                title: "Library",
-                subtitle: "Movies and TV shelves arrive in a later round."
-            )
-            Button {
-                session.selectedTab = .library
-            } label: {
-                Text("Browse Library")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 80)
+    private var continueWatching: some View {
+        libraryPosterShelf(
+            title: "Continue Watching",
+            subtitle: session.continueWatching.isEmpty ? "Resume progress appears here." : nil,
+            items: Array(session.continueWatching.prefix(10)),
+            emptyActionTitle: "Browse Library"
+        )
+    }
+
+    private var favoriteMoviesShelf: some View {
+        libraryPosterShelf(
+            title: "Favorite Movies",
+            subtitle: session.favoriteMovies.isEmpty ? "Favorite a movie from Library detail." : nil,
+            items: Array(session.favoriteMovies.prefix(10)),
+            emptyActionTitle: session.favoriteMovies.isEmpty ? "Open Library" : nil
+        )
+    }
+
+    private var favoriteSeriesShelf: some View {
+        libraryPosterShelf(
+            title: "Favorite TV Shows",
+            subtitle: session.favoriteSeries.isEmpty ? "Favorite a series from Library detail." : nil,
+            items: Array(session.favoriteSeries.prefix(10)),
+            emptyActionTitle: session.favoriteSeries.isEmpty ? "Open Library" : nil
+        )
+    }
+
+    private var recentlyAddedMovies: some View {
+        libraryPosterShelf(
+            title: "Recently Added Movies",
+            items: Array(session.recentlyAddedMovies.prefix(10))
+        )
+    }
+
+    private var recentlyAddedSeries: some View {
+        libraryPosterShelf(
+            title: "Recently Added TV Shows",
+            items: Array(session.recentlyAddedSeries.prefix(10))
+        )
+    }
+
+    private func libraryPosterShelf(
+        title: String,
+        subtitle: String? = nil,
+        items: [MediaItem],
+        emptyActionTitle: String? = nil
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(title: title, subtitle: subtitle)
+            if items.isEmpty {
+                if let emptyActionTitle {
+                    Button {
+                        session.selectedTab = .library
+                    } label: {
+                        Text(emptyActionTitle)
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 72)
+                    }
+                    .buttonStyle(.bordered)
+                    .focusSection()
+                }
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 24) {
+                        ForEach(items) { item in
+                            HayReelPosterCard(
+                                title: item.title,
+                                subtitle: item.year.map(String.init) ?? item.subtitle,
+                                badge: item.resumePositionTicks > 0 ? "RESUME" : nil,
+                                accentHex: item.accent
+                            ) {
+                                session.openLibraryDetail(itemID: item.id)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+                .focusSection()
             }
-            .buttonStyle(.bordered)
         }
-        .focusSection()
     }
 }

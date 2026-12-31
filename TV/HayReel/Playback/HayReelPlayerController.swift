@@ -4,7 +4,7 @@ import Foundation
 import Observation
 import SwiftUI
 
-/// Lean tvOS AetherEngine host for Live TV / Sports tunes.
+/// Lean tvOS AetherEngine host for Live TV / Sports / Library playback.
 /// Fresh shell code under `TV/` — does not reuse the iOS PlaybackCoordinator UI stack.
 @MainActor
 @Observable

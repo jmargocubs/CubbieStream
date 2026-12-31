@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Full-screen Live TV / Sports playback for Apple TV.
+/// Full-screen Live TV / Sports / Library playback for Apple TV.
 /// Owns chrome and zap; stream decode runs through `HayReelPlayerController` (AetherEngine).
 struct HayReelPlaybackView: View {
     @Environment(HayReelSession.self) private var session
@@ -56,6 +56,7 @@ struct HayReelPlaybackView: View {
         .focusable()
         .onMoveCommand { direction in
             revealChrome()
+            guard route.supportsChannelZap else { return }
             switch direction {
             case .up:
                 session.zap(offset: -1)
@@ -80,9 +81,9 @@ struct HayReelPlaybackView: View {
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 6) {
-                Text("LIVE")
+                Text(badgeLabel)
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(HayReelTheme.live)
+                    .foregroundStyle(route.supportsChannelZap ? HayReelTheme.live : HayReelTheme.accent)
                 if !session.player.engineVersion.isEmpty {
                     Text("Aether \(session.player.engineVersion)")
                         .font(.caption2)
@@ -108,13 +109,15 @@ struct HayReelPlaybackView: View {
 
     private var controls: some View {
         HStack(spacing: 28) {
-            Button {
-                session.zap(offset: -1)
-                revealChrome()
-            } label: {
-                Label("Previous", systemImage: "chevron.up")
+            if route.supportsChannelZap {
+                Button {
+                    session.zap(offset: -1)
+                    revealChrome()
+                } label: {
+                    Label("Previous", systemImage: "chevron.up")
+                }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.bordered)
 
             Button {
                 session.player.togglePlayPause()
@@ -134,13 +137,15 @@ struct HayReelPlaybackView: View {
             }
             .buttonStyle(.bordered)
 
-            Button {
-                session.zap(offset: 1)
-                revealChrome()
-            } label: {
-                Label("Next", systemImage: "chevron.down")
+            if route.supportsChannelZap {
+                Button {
+                    session.zap(offset: 1)
+                    revealChrome()
+                } label: {
+                    Label("Next", systemImage: "chevron.down")
+                }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.bordered)
         }
         .focusSection()
     }
@@ -151,12 +156,21 @@ struct HayReelPlaybackView: View {
         session.player.surface
     }
 
+    private var badgeLabel: String {
+        switch route {
+        case .live, .sports: "LIVE"
+        case .library: "PLAYING"
+        }
+    }
+
     private var title: String {
         switch route {
         case .live(let channelID):
             return session.channel(id: channelID)?.name ?? "Live TV"
         case .sports(_, let channelID):
             return session.channel(id: channelID)?.name ?? "Sports"
+        case .library(let itemID):
+            return session.libraryItem(id: itemID)?.title ?? "Library"
         }
     }
 
@@ -172,6 +186,12 @@ struct HayReelPlaybackView: View {
             return session.sportsEvent(id: eventID)?.title
                 ?? session.feedGame(id: eventID)?.title
                 ?? "Sports event"
+        case .library(let itemID):
+            guard let item = session.libraryItem(id: itemID) else { return "Title" }
+            if let year = item.year {
+                return "\(item.kind.rawValue) · \(year)"
+            }
+            return item.subtitle.isEmpty ? item.kind.rawValue : item.subtitle
         }
     }
 
@@ -181,24 +201,31 @@ struct HayReelPlaybackView: View {
     }
 
     private func startRoute(_ route: HayReelPlaybackRoute) {
-        let channelID: String
         switch route {
-        case .live(let id):
-            channelID = id
-        case .sports(_, let id):
-            channelID = id
+        case .live(let channelID), .sports(_, let channelID):
+            guard let channel = session.channel(id: channelID) else {
+                session.player.fail("Channel not found.")
+                return
+            }
+            guard let url = channel.streamURL else {
+                session.player.fail("This channel has no playable stream.")
+                return
+            }
+            // Preview catalog uses a finite public HLS sample; treat real IPTV as live.
+            let isLive = !session.usingPreviewCatalog
+            session.player.play(url: url, isLive: isLive)
+
+        case .library(let itemID):
+            guard session.libraryItem(id: itemID) != nil else {
+                session.player.fail("Title not found.")
+                return
+            }
+            guard let url = session.streamURL(forLibraryItemID: itemID) else {
+                session.player.fail("This title has no playable stream yet.")
+                return
+            }
+            session.player.play(url: url, isLive: false)
         }
-        guard let channel = session.channel(id: channelID) else {
-            session.player.fail("Channel not found.")
-            return
-        }
-        guard let url = channel.streamURL else {
-            session.player.fail("This channel has no playable stream.")
-            return
-        }
-        // Preview catalog uses a finite public HLS sample; treat real IPTV as live.
-        let isLive = !session.usingPreviewCatalog
-        session.player.play(url: url, isLive: isLive)
     }
 
     private func revealChrome() {

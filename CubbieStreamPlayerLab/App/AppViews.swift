@@ -125,6 +125,7 @@ struct CubbieStreamRootView: View {
         .environment(model.watchTogether)
         .environment(model.requests)
         .environment(model.listen)
+        .environment(model.understory)
         .task(id: model.serviceGeneration) {
             model.downloads.resolveSource = { [weak model] item in
                 guard let model else { throw MediaServerError.unauthorized }
@@ -640,6 +641,12 @@ struct SettingsView: View {
                     Label(model.listen.settingsLabel, systemImage: "headphones")
                 }
                 .buttonStyle(.bordered)
+                NavigationLink {
+                    HayReelUnderstoryHubView(store: model.understory)
+                } label: {
+                    Label(model.understory.settingsLabel, systemImage: "text.book.closed")
+                }
+                .buttonStyle(.bordered)
                 NavigationLink { UniversalHomeCustomization() } label: {
                     Label("Customize Home", systemImage: "slider.horizontal.3")
                 }
@@ -937,6 +944,7 @@ struct FullScreenPlaybackView: View {
     let service: LibraryService?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(HayReelWatchTogetherStore.self) private var watchTogether
+    @Environment(HayReelUnderstoryStore.self) private var understory
 #if DEBUG
     @State private var controls = PlayerControlState(delay: KyroFixtureMode.isEnabled ? .seconds(30) : .seconds(3))
 #else
@@ -1040,6 +1048,20 @@ struct FullScreenPlaybackView: View {
                     }
                     .zIndex(3)
                     .allowsHitTesting(true)
+                }
+
+                if understory.isEnabled {
+                    VStack {
+                        Spacer()
+                        HayReelUnderstoryPlayerChrome(
+                            store: understory,
+                            currentTime: model.diagnostics.currentTime,
+                            controlsVisible: controls.isVisible && !showSettings
+                        )
+                        .padding(.bottom, controls.isVisible && !showSettings ? 150 : 36)
+                    }
+                    .zIndex(2)
+                    .allowsHitTesting(false)
                 }
 
                 // Dimmer and Controls
@@ -1243,6 +1265,7 @@ struct FullScreenPlaybackView: View {
             seekSuppressionUntil = .now
             nextEpisodeItem = nil; nextEpisodeLookupFailed = false
             nextEpisodeTriggerRetryUsed = false; nextEpisodeLookupInFlight = false
+            prepareUnderstorySession()
             Task { await checkNextEpisode() }
         }
         .onChange(of: service?.artworkScope) { _, _ in
@@ -1282,8 +1305,12 @@ struct FullScreenPlaybackView: View {
             brightnessLevel = Double(UIScreen.main.brightness)
             playback.refreshPictureInPicture()
             playback.fullscreenDidAppear()
+            prepareUnderstorySession()
             await checkNextEpisode()
             evaluateUpNext()
+        }
+        .onChange(of: model.diagnostics.duration) { _, _ in
+            prepareUnderstorySession()
         }
         .task(id: segmentLoadKey) {
             let requestKey = segmentLoadKey
@@ -1675,6 +1702,18 @@ struct FullScreenPlaybackView: View {
         segmentLoad = load
         segmentLoadCompletedKey = requestKey
         evaluateUpNext()
+    }
+
+    private func prepareUnderstorySession() {
+        guard let item = model.mediaItem ?? playback.currentItem else { return }
+        let duration = model.diagnostics.duration > 0
+            ? model.diagnostics.duration
+            : TimeInterval((item.runtimeMinutes ?? 90) * 60)
+        if understory.session?.mediaID == item.id,
+           abs((understory.session?.durationSeconds ?? 0) - duration) < 1 {
+            return
+        }
+        understory.prepare(for: item, durationSeconds: duration)
     }
 
     /// The planned Next Up trigger, then the latest outcome once one exists.
@@ -2363,6 +2402,7 @@ struct PlaybackSettingsPanel: View {
     var markerSummary = ""
     var nextUpSummary = ""
     let onDismiss: () -> Void
+    @Environment(HayReelUnderstoryStore.self) private var understory
 
     var body: some View {
         VStack(spacing: 0) {
@@ -2639,6 +2679,35 @@ struct PlaybackSettingsPanel: View {
 
     private var subtitlesSection: some View {
         VStack(alignment: .leading, spacing: 16) {
+            sectionHeader("UNDERSTORY")
+            Toggle(isOn: Binding(
+                get: { understory.preferences.isEnabled },
+                set: { understory.setEnabled($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Story captions")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                    Text(understory.preferences.isEnabled
+                         ? "On · \(understory.preferences.density.title.lowercased()) · \(understory.visibleCueCount) cues"
+                         : "Contextual cards during playback")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+            }
+            .tint(KyroTheme.accent)
+
+            Toggle(isOn: Binding(
+                get: { understory.preferences.spoilerSafe },
+                set: { value in understory.updatePreferences { $0.spoilerSafe = value } }
+            )) {
+                Text("Spoiler-safe Understory")
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+            }
+            .tint(KyroTheme.accent)
+            .disabled(!understory.preferences.isEnabled)
+
             sectionHeader("SUBTITLE TRACKS")
             // Off Option
             let isOff = model.activeSubtitleTrackID == nil

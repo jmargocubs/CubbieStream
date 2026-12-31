@@ -56,6 +56,10 @@ Requests hub: Overseerr/Jellyseerr-compatible connect + search + queue, local dr
 
 Listen hub: audiobooks + podcasts preview catalog, continue listening, favorites, chapter/episode detail, resume progress persistence, Settings entry. Provider audio libraries plug in via `applyCatalog` later.
 
+### Round 14 — 2026-12-30
+
+Understory: on-device AI-style story captions during playback (density/style/language/spoiler-safe prefs), Settings hub + player chrome + Subtitles panel toggles. Remote AI cue providers can replace generated cues via `replaceCues`.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files.
@@ -64,4 +68,4 @@ Listen hub: audiobooks + podcasts preview catalog, continue listening, favorites
 
 ## Next
 
-AI subtitles/Understory-style; notifications; rooms-style home; provider-backed Listen catalogs. Temporary `Silo*` typealiases can be retired as call sites migrate.
+Notifications; rooms-style home; provider-backed Listen catalogs; remote AI Understory provider. Temporary `Silo*` typealiases can be retired as call sites migrate.

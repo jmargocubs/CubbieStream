@@ -12,6 +12,7 @@ struct HayReelLiveTVChannelsView: View {
     /// Skim the list to Recently Watched order (intersects Favorites / category when active).
     @State private var recentsOnly = false
     @State private var showsChannelNumberPad = false
+    @State private var showsCategoryPicker = false
 
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
@@ -65,8 +66,25 @@ struct HayReelLiveTVChannelsView: View {
                 .transition(.opacity)
                 .zIndex(20)
             }
+
+            if showsCategoryPicker {
+                HayReelLiveTVCategoryPickerOverlay(
+                    categories: session.categories,
+                    channels: session.channels,
+                    favoriteIDs: session.favoriteChannelIDs,
+                    selected: session.guideCategory,
+                    onSelect: { choice in
+                        recentsOnly = false
+                        session.setGuideCategory(choice)
+                    },
+                    onClose: { showsCategoryPicker = false }
+                )
+                .transition(.opacity)
+                .zIndex(21)
+            }
         }
         .animation(.easeOut(duration: 0.18), value: showsChannelNumberPad)
+        .animation(.easeOut(duration: 0.18), value: showsCategoryPicker)
         .onReceive(clock) { now = $0 }
         .onChange(of: session.guideCategory) { _, _ in
             pager.reset()
@@ -213,7 +231,12 @@ struct HayReelLiveTVChannelsView: View {
     }
 
     private var categoryStrip: some View {
-        ScrollView(.horizontal) {
+        let frequent = HayReelLiveTVPresentation.frequentCategoryNames(
+            categories: session.categories,
+            channels: session.channels,
+            favoriteIDs: session.favoriteChannelIDs
+        )
+        return ScrollView(.horizontal) {
             HStack(spacing: 16) {
                 categoryChip(
                     title: "All",
@@ -235,15 +258,43 @@ struct HayReelLiveTVChannelsView: View {
                         }
                     }
                 }
-                ForEach(session.categories) { category in
-                    categoryChip(
-                        title: category.name,
-                        selected: session.guideCategory == category.name
-                    ) {
-                        recentsOnly = false
-                        session.setGuideCategory(
-                            session.guideCategory == category.name ? nil : category.name
+                Button {
+                    showsCategoryPicker = true
+                } label: {
+                    Label(
+                        HayReelLiveTVPresentation.categoriesButtonTitle(
+                            selected: session.guideCategory
+                        ),
+                        systemImage: HayReelLiveTVPresentation.categoriesButtonSystemImage(
+                            hasSelection: session.guideCategory != nil
                         )
+                    )
+                    .font(.headline)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                }
+                .buttonStyle(.card)
+                .tint(
+                    session.guideCategory != nil
+                        ? HayReelTheme.accent
+                        : HayReelTheme.textSecondary
+                )
+                .accessibilityLabel(
+                    HayReelLiveTVPresentation.categoriesButtonAccessibilityLabel(
+                        selected: session.guideCategory
+                    )
+                )
+                .accessibilityIdentifier("hayreel.live.channels.categories")
+
+                ForEach(frequent, id: \.self) { name in
+                    if session.guideCategory != name {
+                        categoryChip(
+                            title: name,
+                            selected: false
+                        ) {
+                            recentsOnly = false
+                            session.setGuideCategory(name)
+                        }
                     }
                 }
             }
@@ -251,6 +302,7 @@ struct HayReelLiveTVChannelsView: View {
             .padding(.vertical, 8)
         }
         .focusSection()
+        .accessibilityIdentifier("hayreel.live.channels.categoryStrip")
     }
 
     private func categoryChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {

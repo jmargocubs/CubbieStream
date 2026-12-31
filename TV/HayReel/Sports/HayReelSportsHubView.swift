@@ -839,6 +839,42 @@ struct HayReelSportsHubView: View {
                                 session.openSportsDetail(game: game)
                             }
                             .contextMenu {
+                                if SportsHubPresentation.canFollowScheduleTeam(game.away) {
+                                    let awayFavorite = session.isFavoriteTeam(
+                                        game.away, league: game.league
+                                    )
+                                    Button {
+                                        session.toggleFavoriteTeam(game.away, league: game.league)
+                                    } label: {
+                                        Label(
+                                            SportsHubPresentation.followTeamAccessibilityLabel(
+                                                teamName: game.away,
+                                                isFavorite: awayFavorite
+                                            ),
+                                            systemImage: SportsHubPresentation.followTeamSystemImage(
+                                                isFavorite: awayFavorite
+                                            )
+                                        )
+                                    }
+                                }
+                                if SportsHubPresentation.canFollowScheduleTeam(game.home) {
+                                    let homeFavorite = session.isFavoriteTeam(
+                                        game.home, league: game.league
+                                    )
+                                    Button {
+                                        session.toggleFavoriteTeam(game.home, league: game.league)
+                                    } label: {
+                                        Label(
+                                            SportsHubPresentation.followTeamAccessibilityLabel(
+                                                teamName: game.home,
+                                                isFavorite: homeFavorite
+                                            ),
+                                            systemImage: SportsHubPresentation.followTeamSystemImage(
+                                                isFavorite: homeFavorite
+                                            )
+                                        )
+                                    }
+                                }
                                 if SportsHubPresentation.canRemindTipOff(for: game)
                                     || session.hasTipOffReminder(gameID: game.id) {
                                     Button {

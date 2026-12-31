@@ -1416,6 +1416,36 @@ enum SportsHubPresentation {
         hasSportsWatchChrome && bug != nil
     }
 
+    // MARK: - Schedule Follow team (living-room My Teams)
+
+    static var followTeamButtonTitle: String { "Follow" }
+
+    static var unfollowTeamButtonTitle: String { "Unfollow" }
+
+    static func followTeamButtonTitle(isFavorite: Bool) -> String {
+        isFavorite ? unfollowTeamButtonTitle : followTeamButtonTitle
+    }
+
+    static func followTeamSystemImage(isFavorite: Bool) -> String {
+        isFavorite ? "star.slash" : "star"
+    }
+
+    /// Menu / VoiceOver label: "Follow Heat" / "Unfollow Heat".
+    static func followTeamAccessibilityLabel(
+        teamName: String,
+        isFavorite: Bool
+    ) -> String {
+        let name = teamName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let action = followTeamButtonTitle(isFavorite: isFavorite)
+        if name.isEmpty { return action }
+        return "\(action) \(name)"
+    }
+
+    /// True when a schedule card should offer Follow/Unfollow for a side.
+    static func canFollowScheduleTeam(_ teamName: String) -> Bool {
+        !teamName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     /// Focus / select on the score bug opens the in-player Game chrome tab.
     static var scoreBugOpenGameHint: String {
         "Shows the Game panel with scores, box score, and news"

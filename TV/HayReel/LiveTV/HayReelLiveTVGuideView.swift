@@ -22,6 +22,7 @@ struct HayReelLiveTVGuideView: View {
     @State private var channelZapPeekProgress: Double = 0
     @State private var channelZapSettleTask: Task<Void, Never>?
     @State private var showsChannelNumberPad = false
+    @State private var showsCategoryPicker = false
     @FocusState private var searchFocused: Bool
     @FocusState private var focusedListChannelID: String?
 
@@ -71,9 +72,27 @@ struct HayReelLiveTVGuideView: View {
                 .transition(.opacity)
                 .zIndex(20)
             }
+
+            if showsCategoryPicker {
+                HayReelLiveTVCategoryPickerOverlay(
+                    categories: session.categories,
+                    channels: session.channels,
+                    favoriteIDs: session.favoriteChannelIDs,
+                    selected: session.guideCategory,
+                    onSelect: { choice in
+                        session.setGuideFavoritesOnly(false)
+                        session.setGuideRecentsOnly(false)
+                        session.setGuideCategory(choice)
+                    },
+                    onClose: { showsCategoryPicker = false }
+                )
+                .transition(.opacity)
+                .zIndex(21)
+            }
         }
         .animation(.easeOut(duration: 0.16), value: channelZapPeek?.channelName)
         .animation(.easeOut(duration: 0.18), value: showsChannelNumberPad)
+        .animation(.easeOut(duration: 0.18), value: showsCategoryPicker)
         .background(HayReelBackdrop())
         .navigationTitle("Live TV")
         .onReceive(clock) { date in
@@ -426,7 +445,12 @@ struct HayReelLiveTVGuideView: View {
     }
 
     private var categoryStrip: some View {
-        ScrollView(.horizontal) {
+        let frequent = HayReelLiveTVPresentation.frequentCategoryNames(
+            categories: session.categories,
+            channels: session.channels,
+            favoriteIDs: session.favoriteChannelIDs
+        )
+        return ScrollView(.horizontal) {
             HStack(spacing: 16) {
                 categoryChip(
                     title: "All",
@@ -450,14 +474,44 @@ struct HayReelLiveTVGuideView: View {
                 ) {
                     session.setGuideRecentsOnly(!session.guideRecentsOnly)
                 }
-                ForEach(session.categories) { category in
-                    categoryChip(
-                        title: category.name,
-                        selected: session.guideCategory == category.name
-                    ) {
-                        session.setGuideCategory(
-                            session.guideCategory == category.name ? nil : category.name
+                Button {
+                    showsCategoryPicker = true
+                } label: {
+                    Label(
+                        HayReelLiveTVPresentation.categoriesButtonTitle(
+                            selected: session.guideCategory
+                        ),
+                        systemImage: HayReelLiveTVPresentation.categoriesButtonSystemImage(
+                            hasSelection: session.guideCategory != nil
                         )
+                    )
+                    .font(.headline)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                }
+                .buttonStyle(.card)
+                .tint(
+                    session.guideCategory != nil
+                        ? HayReelTheme.accent
+                        : HayReelTheme.textSecondary
+                )
+                .accessibilityLabel(
+                    HayReelLiveTVPresentation.categoriesButtonAccessibilityLabel(
+                        selected: session.guideCategory
+                    )
+                )
+                .accessibilityIdentifier("hayreel.live.guide.categories")
+
+                ForEach(frequent, id: \.self) { name in
+                    if session.guideCategory != name {
+                        categoryChip(
+                            title: name,
+                            selected: false
+                        ) {
+                            session.setGuideFavoritesOnly(false)
+                            session.setGuideRecentsOnly(false)
+                            session.setGuideCategory(name)
+                        }
                     }
                 }
             }
@@ -465,6 +519,7 @@ struct HayReelLiveTVGuideView: View {
             .padding(.vertical, 8)
         }
         .focusSection()
+        .accessibilityIdentifier("hayreel.live.guide.categoryStrip")
     }
 
     private var searchRow: some View {

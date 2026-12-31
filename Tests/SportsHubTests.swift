@@ -1071,6 +1071,36 @@ struct SportsHubTests {
                 interactive.contains(SportsHubPresentation.scoreBugOpenGameHint))
         }
 
+        // Schedule Follow team (living-room My Teams).
+        precondition(SportsHubPresentation.followTeamButtonTitle == "Follow")
+        precondition(SportsHubPresentation.unfollowTeamButtonTitle == "Unfollow")
+        precondition(
+            SportsHubPresentation.followTeamButtonTitle(isFavorite: false) == "Follow")
+        precondition(
+            SportsHubPresentation.followTeamButtonTitle(isFavorite: true) == "Unfollow")
+        precondition(
+            SportsHubPresentation.followTeamSystemImage(isFavorite: false) == "star")
+        precondition(
+            SportsHubPresentation.followTeamSystemImage(isFavorite: true) == "star.slash")
+        precondition(
+            SportsHubPresentation.followTeamAccessibilityLabel(
+                teamName: "Heat", isFavorite: false)
+                == "Follow Heat")
+        precondition(
+            SportsHubPresentation.followTeamAccessibilityLabel(
+                teamName: "Heat", isFavorite: true)
+                == "Unfollow Heat")
+        precondition(
+            SportsHubPresentation.followTeamAccessibilityLabel(
+                teamName: "  ", isFavorite: false)
+                == "Follow")
+        precondition(SportsHubPresentation.canFollowScheduleTeam("Heat"))
+        precondition(!SportsHubPresentation.canFollowScheduleTeam("   "))
+        precondition(
+            SportsHubPresentation.canFollowScheduleTeam(liveScored.away))
+        precondition(
+            SportsHubPresentation.canFollowScheduleTeam(liveScored.home))
+
         print("SportsHubTests passed")
     }
 }

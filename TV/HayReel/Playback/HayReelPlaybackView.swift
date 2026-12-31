@@ -529,6 +529,9 @@ struct HayReelPlaybackView: View {
     private var liveWatchGuideContent: some View {
         HayReelLiveWatchGuidePanel(
             channels: session.watchGuideNeighbors(around: liveChannelID),
+            allChannels: session.channels,
+            categories: session.categories,
+            favoriteIDs: session.favoriteChannelIDs,
             currentChannelID: liveChannelID,
             now: now,
             currentProgram: { session.currentProgram(for: $0, at: now) },

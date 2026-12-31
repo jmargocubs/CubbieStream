@@ -825,6 +825,86 @@ struct HayReelLiveTVPresentationTests {
             !featuredCards[0].featuredCardAccessibilityLabel(isFavorite: false)
                 .contains("Favorite"))
 
+        // Categories picker (living-room Guide / Channels).
+        precondition(HayReelLiveTVPresentation.categoriesPickerTitle == "Categories")
+        precondition(HayReelLiveTVPresentation.allCategoriesRowTitle == "All Categories")
+        precondition(
+            HayReelLiveTVPresentation.frequentCategoriesSectionTitle == "Frequently used")
+        precondition(
+            HayReelLiveTVPresentation.allCategoriesSectionTitle == "All categories")
+        precondition(
+            HayReelLiveTVPresentation.categoriesSearchPrompt == "Search categories")
+        precondition(HayReelLiveTVPresentation.categoriesDoneButtonTitle == "Done")
+        precondition(
+            HayReelLiveTVPresentation.categoriesButtonTitle(selected: nil) == "Categories")
+        precondition(
+            HayReelLiveTVPresentation.categoriesButtonTitle(selected: "  Sports  ")
+                == "Sports")
+        precondition(
+            HayReelLiveTVPresentation.categoriesButtonSystemImage(hasSelection: false)
+                == "line.3.horizontal.decrease.circle")
+        precondition(
+            HayReelLiveTVPresentation.categoriesButtonSystemImage(hasSelection: true)
+                == "line.3.horizontal.decrease.circle.fill")
+        precondition(
+            HayReelLiveTVPresentation.categoriesButtonAccessibilityLabel(selected: nil)
+                == "Browse categories")
+        precondition(
+            HayReelLiveTVPresentation.categoriesButtonAccessibilityLabel(selected: "News")
+                == "Categories, News selected")
+        let catNews = IPTVCategory(id: "News", name: "News", channelCount: 5)
+        let catSports = IPTVCategory(id: "Sports", name: "Sports", channelCount: 9)
+        let catKids = IPTVCategory(id: "Kids", name: "Kids", channelCount: 9)
+        let catMusic = IPTVCategory(id: "Music", name: "Music", channelCount: 1)
+        let frequent = HayReelLiveTVPresentation.frequentCategoryNames(
+            categories: [catNews, catSports, catKids, catMusic],
+            channels: [
+                channel("n1").withCategory("News"),
+                channel("n2").withCategory("News"),
+                channel("m1").withCategory("Music")
+            ],
+            favoriteIDs: ["m1"],
+            limit: 3
+        )
+        precondition(frequent == ["Music", "Sports", "Kids"], "favorites first: \(frequent)")
+        let groups = HayReelLiveTVPresentation.categoryPickerGroups(
+            categoryNames: ["News", "Sports", "Kids", "Music"],
+            query: "",
+            frequent: ["Sports"]
+        )
+        precondition(groups.frequent == ["Sports"])
+        precondition(!groups.remaining.contains("Sports"))
+        let searching = HayReelLiveTVPresentation.categoryPickerGroups(
+            categoryNames: ["News", "Sports", "Kids", "Music"],
+            query: "s",
+            frequent: ["Sports"]
+        )
+        precondition(searching.frequent.isEmpty)
+        precondition(searching.remaining.contains("Sports"))
+        precondition(
+            HayReelLiveTVPresentation.categoryRowAccessibilityLabel(
+                name: "Sports", channelCount: 9, isSelected: true)
+                == "Sports, 9 channels, selected")
+        precondition(
+            HayReelLiveTVPresentation.categoryRowAccessibilityLabel(
+                name: "News", channelCount: 1, isSelected: false)
+                == "News, 1 channel")
+
         print("HayReelLiveTVPresentationTests passed")
+    }
+}
+
+private extension IPTVChannel {
+    func withCategory(_ category: String) -> IPTVChannel {
+        IPTVChannel(
+            id: id,
+            providerID: providerID,
+            guideID: guideID,
+            name: name,
+            streamURL: streamURL,
+            logoURL: logoURL,
+            category: category,
+            number: number
+        )
     }
 }

@@ -1525,4 +1525,86 @@ enum HayReelLiveTVPresentation {
         if count == 1 { return "1 featured channel" }
         return "\(count) featured channels"
     }
+
+    // MARK: - Categories picker (living-room Guide / Channels)
+
+    static var categoriesPickerTitle: String { "Categories" }
+
+    static var allCategoriesRowTitle: String { "All Categories" }
+
+    static var frequentCategoriesSectionTitle: String { "Frequently used" }
+
+    static var allCategoriesSectionTitle: String { "All categories" }
+
+    static var categoriesSearchPrompt: String { "Search categories" }
+
+    static var categoriesDoneButtonTitle: String { "Done" }
+
+    static var categoriesEmptySearchMessage: String {
+        "No categories match that search."
+    }
+
+    /// Chip / button label: selected category name, or the generic Categories title.
+    static func categoriesButtonTitle(selected: String?) -> String {
+        let name = selected?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? categoriesPickerTitle : name
+    }
+
+    static func categoriesButtonSystemImage(hasSelection: Bool) -> String {
+        hasSelection
+            ? "line.3.horizontal.decrease.circle.fill"
+            : "line.3.horizontal.decrease.circle"
+    }
+
+    /// VoiceOver for the strip control that opens the Categories picker.
+    static func categoriesButtonAccessibilityLabel(selected: String?) -> String {
+        let name = selected?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if name.isEmpty { return "Browse categories" }
+        return "Categories, \(name) selected"
+    }
+
+    /// Rank categories by favorites held, then size, then catalog order.
+    static func frequentCategoryNames(
+        categories: [IPTVCategory],
+        channels: [IPTVChannel],
+        favoriteIDs: Set<String>,
+        limit: Int = 4
+    ) -> [String] {
+        IPTVGuideCategoryPickerModel.frequentCategories(
+            categories: categories,
+            channels: channels,
+            favoriteIDs: favoriteIDs,
+            limit: limit
+        )
+    }
+
+    /// Searchable frequent + remaining groups for the living-room Categories overlay.
+    static func categoryPickerGroups(
+        categoryNames: [String],
+        query: String,
+        frequent: [String]
+    ) -> (frequent: [String], remaining: [String]) {
+        let projection = IPTVGuideCategoryPickerModel.projection(
+            categories: categoryNames,
+            query: query,
+            frequent: frequent
+        )
+        return (projection.frequent, projection.remaining)
+    }
+
+    /// Accessibility for a single category row in the picker.
+    static func categoryRowAccessibilityLabel(
+        name: String,
+        channelCount: Int?,
+        isSelected: Bool
+    ) -> String {
+        var parts = [name]
+        if let channelCount, channelCount > 0 {
+            parts.append(
+                channelCount == 1 ? "1 channel" : "\(channelCount) channels"
+            )
+        }
+        if isSelected { parts.append("selected") }
+        return parts.joined(separator: ", ")
+    }
 }

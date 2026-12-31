@@ -119,7 +119,7 @@ enum HayReelAudioDetailRoute: Equatable, Identifiable {
 
 /// tvOS shell session. Owns presentation state and currently drives Live TV (classic
 /// Home/Guide/Favorites/Channels/Search modes + in-player Details/Game/Guide) / Sports
-/// (Live Now confidence + ranked stream failover + manual channel pick + live score refresh) /
+/// (Live Now diagnostics board + ranked evidence + failover + manual pick + score refresh) /
 /// Library / Listen / Requests / Downloads / Watch Together / Notifications from the shared
 /// Domain and Sports catalog types.
 /// Full provider wiring lands in a later round once the adapter stack is compiled into this target.
@@ -700,6 +700,13 @@ final class HayReelSession {
             SportsListing(channel: $0, programs: self.programs(for: $0))
         }
         sportsEvents = SportsHubCatalog.events(from: listings, now: now)
+        if preview {
+            // Seed Live Now diagnostics immediately; network refresh merges real scores later.
+            feedGames = HayReelPreviewCatalog.liveNowDemoGames(listings: listings, now: now)
+            feedStale = false
+            feedError = nil
+            lastSportsFeedRefreshAt = now
+        }
         publishTopShelf(now: now)
     }
 
@@ -1833,6 +1840,9 @@ final class HayReelSession {
             }
         }
         guard generation == feedGeneration else { return }
+        if usingPreviewCatalog {
+            games = Self.mergePreviewLiveNowDemos(into: games, listings: listings, now: now)
+        }
         if !games.isEmpty || failures == 0 {
             feedGames = games.sorted { $0.start < $1.start }
             feedStale = false
@@ -1846,6 +1856,33 @@ final class HayReelSession {
         refreshDerivedNotifications(now: now)
         publishTopShelf()
         await loadStandings()
+    }
+
+    /// Adds preview guide-backed live rows when the network scoreboard has no matching matchup.
+    /// Keeps ESPN/Sleeper rows authoritative; demos only fill gaps for the Live Now board.
+    private static func mergePreviewLiveNowDemos(
+        into games: [SportsFeedGame],
+        listings: [SportsListing],
+        now: Date
+    ) -> [SportsFeedGame] {
+        let demos = HayReelPreviewCatalog.liveNowDemoGames(listings: listings, now: now)
+        guard !demos.isEmpty else { return games }
+        var merged = games
+        for demo in demos {
+            let exists = merged.contains { game in
+                game.league == demo.league
+                    && SportsHubPresentation.teamMatches(game.away, expected: demo.away)
+                    && SportsHubPresentation.teamMatches(game.home, expected: demo.home)
+            } || merged.contains { game in
+                game.league == demo.league
+                    && SportsHubPresentation.teamMatches(game.away, expected: demo.home)
+                    && SportsHubPresentation.teamMatches(game.home, expected: demo.away)
+            }
+            if !exists {
+                merged.append(demo)
+            }
+        }
+        return merged
     }
 
     func loadStandings() async {

@@ -162,7 +162,9 @@ struct HayReelSettingsView: View {
     }
 
     private var sportsDetailText: String {
+        let liveNow = SportsHubPresentation.liveNowSummary(from: session.feedGames)
         var parts = [
+            liveNow.headline,
             "\(session.sportsEvents.count) guide matchups",
             "\(session.feedGames.count) feed games",
             "\(session.favoriteTeams.count) teams",

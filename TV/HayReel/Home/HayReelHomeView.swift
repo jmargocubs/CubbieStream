@@ -82,6 +82,15 @@ struct HayReelHomeView: View {
                         .padding(.vertical, 14)
                 }
                 .buttonStyle(.card)
+                NavigationLink {
+                    HayReelSportsLiveNowView()
+                } label: {
+                    Label("Live Now", systemImage: "dot.radiowaves.left.and.right")
+                        .font(.headline)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 14)
+                }
+                .buttonStyle(.card)
             }
         }
         .focusSection()
@@ -247,22 +256,43 @@ struct HayReelHomeView: View {
     }
 
     private var sportsToday: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let liveRows = SportsHubPresentation.liveNowRows(from: session.feedGames)
+        let summary = SportsHubPresentation.liveNowSummary(from: session.feedGames)
+        return VStack(alignment: .leading, spacing: 16) {
             HayReelSectionHeader(
                 title: "Sports Today",
-                subtitle: session.liveSportsEvents.isEmpty ? "No live matchups in the guide right now." : nil
+                subtitle: liveRows.isEmpty && session.liveSportsEvents.isEmpty
+                    ? "No live scoreboard or guide matchups right now."
+                    : summary.headline
             )
-            if !session.liveSportsEvents.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 24) {
-                        ForEach(session.liveSportsEvents.prefix(10)) { event in
-                            sportsEventCard(event)
-                        }
+            ScrollView(.horizontal) {
+                HStack(spacing: 24) {
+                    NavigationLink {
+                        HayReelSportsLiveNowView()
+                    } label: {
+                        HayReelSportsEventCardLabel(
+                            league: "Live Now",
+                            title: summary.liveCount == 0 ? "Open diagnostics" : "\(summary.matchedCount) matched",
+                            detail: summary.detail,
+                            badge: summary.liveCount > 0 ? "LIVE" : nil,
+                            matchLine: liveRows.first.flatMap {
+                                SportsHubPresentation.liveNowMatchLine(for: $0.game)
+                            },
+                            matchEmphasis: liveRows.first?.bestConfidence == .high
+                        )
                     }
-                    .padding(.vertical, 8)
+                    .buttonStyle(.card)
+
+                    ForEach(liveRows.prefix(8)) { row in
+                        sportsGameCard(row.game)
+                    }
+                    ForEach(session.liveSportsEvents.prefix(8)) { event in
+                        sportsEventCard(event)
+                    }
                 }
-                .focusSection()
+                .padding(.vertical, 8)
             }
+            .focusSection()
         }
     }
 

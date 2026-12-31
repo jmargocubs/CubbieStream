@@ -26,6 +26,143 @@ enum SportsHubPresentation {
         "\(candidate.confidence.label) — \(candidate.evidence)"
     }
 
+    // MARK: - Live Now diagnostics board
+
+    /// Focus filters for the Sports Live Now evidence board.
+    enum LiveNowFilter: String, CaseIterable, Identifiable, Sendable {
+        case all = "All"
+        case matched = "Matched"
+        case unmatched = "Unmatched"
+        case myTeams = "My Teams"
+
+        var id: String { rawValue }
+    }
+
+    /// One live scoreboard row with ranked IPTV evidence (or an explicit unmatched state).
+    struct LiveNowBoardRow: Identifiable, Sendable {
+        let game: SportsFeedGame
+
+        var id: String { game.id }
+
+        var candidates: [SportsStreamCandidate] {
+            if !game.streamCandidates.isEmpty { return game.streamCandidates }
+            return game.channels.map {
+                SportsStreamCandidate(
+                    channel: $0,
+                    confidence: .low,
+                    evidence: "Channel attached without ranked evidence"
+                )
+            }
+        }
+
+        var isMatched: Bool { !candidates.isEmpty }
+        var bestConfidence: SportsStreamConfidence? { candidates.map(\.confidence).max() }
+    }
+
+    struct LiveNowBoardSummary: Equatable, Sendable {
+        let liveCount: Int
+        let matchedCount: Int
+        let unmatchedCount: Int
+        let highMatchCount: Int
+
+        var headline: String {
+            if liveCount == 0 { return "No live scoreboard games" }
+            let matchWord = matchedCount == 1 ? "match" : "matches"
+            return "\(liveCount) live · \(matchedCount) \(matchWord) · \(unmatchedCount) unmatched"
+        }
+
+        var detail: String {
+            if liveCount == 0 {
+                return "Live games from ESPN/Sleeper appear here with ranked IPTV evidence."
+            }
+            if highMatchCount > 0 {
+                let word = highMatchCount == 1 ? "high-confidence stream" : "high-confidence streams"
+                return "\(highMatchCount) \(word). Evidence never proves rights — only title match strength."
+            }
+            if matchedCount > 0 {
+                return "Matched streams are ranked by guide/channel evidence. Startup failures try the next stream."
+            }
+            return "No IPTV titles currently name both opponents. Open a matchup to pick a channel manually."
+        }
+    }
+
+    /// Live scoreboard games only, strongest evidence first.
+    static func liveNowRows(
+        from games: [SportsFeedGame],
+        filter: LiveNowFilter = .all,
+        isFavoriteTeam: (String, SportsLeague) -> Bool = { _, _ in false }
+    ) -> [LiveNowBoardRow] {
+        let live = games.filter(\.isLive).sorted(by: liveNowSort)
+        let rows = live.map(LiveNowBoardRow.init)
+        switch filter {
+        case .all:
+            return rows
+        case .matched:
+            return rows.filter(\.isMatched)
+        case .unmatched:
+            return rows.filter { !$0.isMatched }
+        case .myTeams:
+            return rows.filter {
+                isFavoriteTeam($0.game.away, $0.game.league)
+                    || isFavoriteTeam($0.game.home, $0.game.league)
+            }
+        }
+    }
+
+    static func liveNowSummary(from games: [SportsFeedGame]) -> LiveNowBoardSummary {
+        let rows = liveNowRows(from: games)
+        let matched = rows.filter(\.isMatched)
+        return LiveNowBoardSummary(
+            liveCount: rows.count,
+            matchedCount: matched.count,
+            unmatchedCount: rows.count - matched.count,
+            highMatchCount: matched.filter { $0.bestConfidence == .high }.count
+        )
+    }
+
+    /// Stronger confidence first, then more streams, then earlier tip-off, then id.
+    static func liveNowSort(_ lhs: SportsFeedGame, _ rhs: SportsFeedGame) -> Bool {
+        let left = lhs.bestStreamConfidence?.rank ?? -1
+        let right = rhs.bestStreamConfidence?.rank ?? -1
+        if left != right { return left > right }
+        if lhs.channels.count != rhs.channels.count {
+            return lhs.channels.count > rhs.channels.count
+        }
+        if lhs.start != rhs.start { return lhs.start < rhs.start }
+        return lhs.id < rhs.id
+    }
+
+    static func liveNowScoreLine(for game: SportsFeedGame) -> String {
+        var parts: [String] = []
+        if let away = game.awayScore, let home = game.homeScore {
+            parts.append("\(away)–\(home)")
+        }
+        if let status = game.status, !status.isEmpty {
+            parts.append(status)
+        } else if game.state == .live {
+            parts.append("In progress")
+        }
+        if let sets = tennisSetLine(for: game) {
+            parts.append(sets)
+        }
+        if parts.isEmpty {
+            parts.append(game.start.formatted(date: .omitted, time: .shortened))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Compact tennis set string (e.g. "6-4, 3-6, 5-4"); nil when no sets.
+    static func tennisSetLine(for game: SportsFeedGame) -> String? {
+        guard !game.sets.isEmpty else { return nil }
+        let parts = game.sets.map { set in
+            "\(set.away ?? "—")-\(set.home ?? "—")"
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    /// Max ranked candidates shown per Live Now row before "more" truncation.
+    static let liveNowCandidatePreviewLimit = 4
+
     /// Manual IPTV picks are allowed only for a source-reported live game (or live guide event).
     /// Stale scoreboard data must not open an unverified stream as if it were current.
     static func allowsManualChannelPick(isLive: Bool, feedStale: Bool) -> Bool {

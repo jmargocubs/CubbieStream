@@ -45,17 +45,17 @@ enum HayReelPreviewCatalog {
     }
 
     static func programs(for channels: [IPTVChannel], now: Date = .now) -> [EPGProgram] {
-        // League prefixes so SportsHubCatalog.parse can classify guide matchups
-        // the same way a real EPG with "NBA: …" / "NFL: …" titles does.
+        // Full opponent names so SportsFeedMatcher can attach ranked Live Now evidence
+        // the same way a real EPG with "NBA: Away at Home" titles does.
         let titles: [String: [String]] = [
             "Sports": [
-                "NBA: Lakers vs Celtics",
-                "NFL: Chiefs vs Bills",
-                "NHL: Rangers vs Bruins",
-                "MLB: Yankees vs Red Sox",
+                "NBA: Boston Celtics at Los Angeles Lakers",
+                "NFL: Kansas City Chiefs at Buffalo Bills",
+                "NHL: New York Rangers at Boston Bruins",
+                "MLB: New York Yankees at Boston Red Sox",
                 "Premier League: Arsenal vs Chelsea",
-                "NBA: Warriors vs Suns",
-                "NFL: Eagles vs Cowboys",
+                "NBA: Golden State Warriors at Phoenix Suns",
+                "NFL: Philadelphia Eagles at Dallas Cowboys",
                 "SportsCenter",
             ],
             "News": ["Evening News", "World Report", "Politics Now", "Market Watch"],
@@ -98,6 +98,85 @@ enum HayReelPreviewCatalog {
         return channels.map { channel in
             let key = channel.guideID ?? channel.id
             return SportsListing(channel: channel, programs: byGuide[key] ?? [])
+        }
+    }
+
+    /// Preview-only Live Now scoreboard rows built from currently airing guide matchups.
+    /// Lets the diagnostics board demonstrate ranked evidence without inventing ESPN data.
+    static func liveNowDemoGames(
+        listings: [SportsListing]? = nil,
+        now: Date = .now
+    ) -> [SportsFeedGame] {
+        let sourceListings = listings ?? self.listings(now: now)
+        let liveEvents = SportsHubCatalog.events(from: sourceListings, now: now)
+            .filter { $0.isLive(at: now) }
+        return liveEvents.prefix(8).map { event in
+            let game = SportsFeedGame(
+                id: "preview|live|\(event.id)",
+                league: event.league,
+                away: event.away,
+                home: event.home,
+                start: event.start,
+                state: .live,
+                awayScore: demoAwayScore(for: event),
+                homeScore: demoHomeScore(for: event),
+                status: demoStatus(for: event),
+                venue: nil,
+                broadcast: event.channels.first?.name,
+                source: "Preview",
+                competition: nil,
+                competitionKey: nil,
+                round: nil,
+                playerIDs: [],
+                sets: [],
+                channels: event.channels
+            )
+            let ranked = SportsFeedMatcher.candidates(for: game, listings: sourceListings, now: now)
+            if ranked.isEmpty {
+                // Guide already attached channels; surface them as low-confidence evidence.
+                let fallback = event.channels.prefix(4).map {
+                    SportsStreamCandidate(
+                        channel: $0,
+                        confidence: .medium,
+                        evidence: "Preview guide lists this matchup on \($0.name)"
+                    )
+                }
+                return game.withStreamCandidates(Array(fallback))
+            }
+            return game.withStreamCandidates(ranked)
+        }
+    }
+
+    private static func demoAwayScore(for event: SportsEvent) -> String {
+        switch event.league {
+        case .nba, .collegeBasketball, .collegeBasketballWomen: return "98"
+        case .nfl, .collegeFootball: return "17"
+        case .nhl: return "2"
+        case .mlb: return "3"
+        case .soccer: return "1"
+        default: return "1"
+        }
+    }
+
+    private static func demoHomeScore(for event: SportsEvent) -> String {
+        switch event.league {
+        case .nba, .collegeBasketball, .collegeBasketballWomen: return "101"
+        case .nfl, .collegeFootball: return "21"
+        case .nhl: return "3"
+        case .mlb: return "2"
+        case .soccer: return "1"
+        default: return "0"
+        }
+    }
+
+    private static func demoStatus(for event: SportsEvent) -> String {
+        switch event.league {
+        case .nba, .collegeBasketball, .collegeBasketballWomen: return "Q4 3:12"
+        case .nfl, .collegeFootball: return "Q3 8:44"
+        case .nhl: return "2nd"
+        case .mlb: return "Bot 7"
+        case .soccer: return "67'"
+        default: return "In progress"
         }
     }
 

@@ -281,6 +281,66 @@ struct SportsHubTests {
         precondition(manualEvent.id == live.id && manualEvent.isLive(at: now))
         precondition(SportsHubPresentation.liveScoreRefreshInterval == 120)
 
+        // Live Now diagnostics board: matched / unmatched filters and confidence sort.
+        let unmatchedLive = SportsFeedGame(
+            id: "fixture.unmatched", league: .nba, away: "Miami Heat", home: "Orlando Magic",
+            start: now, state: .live, awayScore: "70", homeScore: "68", status: "Q3",
+            venue: nil, broadcast: nil, source: "fixture", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [], sets: [], channels: []
+        )
+        let boardGames = [
+            live.withStreamCandidates(ranked),
+            unmatchedLive,
+            otherLive,
+            scheduled
+        ]
+        let summary = SportsHubPresentation.liveNowSummary(from: boardGames)
+        precondition(summary.liveCount == 3, "scheduled games stay off Live Now")
+        precondition(summary.matchedCount == 1 && summary.unmatchedCount == 2)
+        precondition(summary.highMatchCount == 1)
+        precondition(summary.headline.contains("3 live"))
+        let allRows = SportsHubPresentation.liveNowRows(from: boardGames)
+        precondition(allRows.first?.id == live.id,
+                     "matched high-confidence rows sort ahead of unmatched")
+        precondition(Set(allRows.map(\.id)) == [live.id, unmatchedLive.id, otherLive.id])
+        let matchedOnly = SportsHubPresentation.liveNowRows(from: boardGames, filter: .matched)
+        precondition(matchedOnly.map(\.id) == [live.id])
+        let unmatchedOnly = SportsHubPresentation.liveNowRows(from: boardGames, filter: .unmatched)
+        precondition(Set(unmatchedOnly.map(\.id)) == [unmatchedLive.id, otherLive.id])
+        let myTeamsRows = SportsHubPresentation.liveNowRows(
+            from: boardGames,
+            filter: .myTeams
+        ) { name, league in
+            league == .nba && SportsHubPresentation.teamMatches(name, expected: "Boston Celtics")
+        }
+        precondition(myTeamsRows.map(\.id) == [live.id], "My Teams filter uses favorite callback")
+        precondition(
+            SportsHubPresentation.liveNowScoreLine(for: live).contains("98–101"),
+            "Live Now score line includes published scores"
+        )
+        precondition(
+            SportsHubPresentation.liveNowScoreLine(for: live).contains("Q4 2:14")
+        )
+        let tennisLive = SportsFeedGame(
+            id: "fixture.tennis", league: .atp, away: "Player A", home: "Player B",
+            start: now, state: .live, awayScore: "1", homeScore: "1", status: "Set 3",
+            venue: nil, broadcast: nil, source: "fixture", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [],
+            sets: [
+                .init(number: 1, away: "6", home: "4"),
+                .init(number: 2, away: "3", home: "6"),
+                .init(number: 3, away: "5", home: "4")
+            ],
+            channels: []
+        )
+        precondition(
+            SportsHubPresentation.tennisSetLine(for: tennisLive) == "6-4, 3-6, 5-4"
+        )
+        precondition(
+            SportsHubPresentation.liveNowScoreLine(for: tennisLive).contains("6-4, 3-6, 5-4")
+        )
+        precondition(SportsHubPresentation.liveNowCandidatePreviewLimit == 4)
+
         print("SportsHubTests passed")
     }
 }

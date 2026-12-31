@@ -10,6 +10,7 @@ struct HayReelSportsHubView: View {
             VStack(alignment: .leading, spacing: 32) {
                 header
                 nowWatchingStrip
+                liveNowEntry
                 scheduleDayStrip
                 leagueFilters
                 myTeamsShelf
@@ -53,10 +54,48 @@ struct HayReelSportsHubView: View {
         .focusSection()
     }
 
+    private var liveNowSummary: SportsHubPresentation.LiveNowBoardSummary {
+        SportsHubPresentation.liveNowSummary(from: session.feedGames)
+    }
+
+    private var liveNowEntry: some View {
+        NavigationLink {
+            HayReelSportsLiveNowView()
+        } label: {
+            HStack(spacing: 20) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Live Now Diagnostics")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(HayReelTheme.textPrimary)
+                    Text(liveNowSummary.headline)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(HayReelTheme.accent)
+                    Text(liveNowSummary.detail)
+                        .font(.callout)
+                        .foregroundStyle(HayReelTheme.textSecondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 12)
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .font(.largeTitle)
+                    .foregroundStyle(HayReelTheme.live)
+            }
+            .padding(28)
+            .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
+            .background(HayReelTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(HayReelTheme.live.opacity(0.4), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.card)
+        .focusSection()
+    }
+
     private var scheduleSubtitle: String {
         let day = session.selectedSportsDay.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
         if session.isSportsDayToday {
-            return "Scores, standings, and schedules for today (\(day)). Open a card for streams and My Teams."
+            return "Scores, standings, and schedules for today (\(day)). Open Live Now for ranked stream evidence."
         }
         return "Schedule for \(day). Pick another day below, then open a card for streams."
     }
@@ -261,15 +300,31 @@ struct HayReelSportsHubView: View {
     }
 
     private var liveShelf: some View {
-        HayReelSportsShelf(
+        let scoreboardLive = SportsHubPresentation.liveNowRows(from: session.visibleFeedGames)
+        return HayReelSportsShelf(
             title: "Live Now",
-            subtitle: filteredLiveEvents.isEmpty ? "No live guide matchups" : nil
+            subtitle: scoreboardLive.isEmpty && filteredLiveEvents.isEmpty
+                ? "No live scoreboard or guide matchups"
+                : liveNowSummary.headline
         ) {
-            ForEach(filteredLiveEvents) { event in
+            ForEach(scoreboardLive.prefix(12)) { row in
+                HayReelSportsEventCard(
+                    league: row.game.league.rawValue,
+                    title: row.game.title,
+                    detail: SportsHubPresentation.liveNowScoreLine(for: row.game),
+                    badge: "LIVE",
+                    matchLine: SportsHubPresentation.liveNowMatchLine(for: row.game),
+                    matchEmphasis: row.bestConfidence == .high
+                ) {
+                    session.openSportsDetail(game: row.game)
+                }
+            }
+
+            ForEach(filteredLiveEvents.prefix(8)) { event in
                 HayReelSportsEventCard(
                     league: event.league.rawValue,
                     title: event.title,
-                    detail: "\(event.channels.count) channel\(event.channels.count == 1 ? "" : "s")",
+                    detail: "Guide · \(event.channels.count) channel\(event.channels.count == 1 ? "" : "s")",
                     badge: "LIVE"
                 ) {
                     session.openSportsDetail(event: event)

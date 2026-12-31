@@ -18,6 +18,7 @@ struct HayReelHomeView: View {
                 myLeagues
                 upcomingSports
                 continueWatching
+                downloadsReady
                 favoriteMoviesShelf
                 favoriteSeriesShelf
                 recentlyAddedMovies
@@ -41,8 +42,8 @@ struct HayReelHomeView: View {
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(HayReelTheme.textPrimary)
             Text(session.usingPreviewCatalog
-                 ? "Preview catalog — Live TV, Sports, Library, and AetherEngine playback are ready."
-                 : "Your movies, shows, live TV, and sports.")
+                 ? "Preview catalog — Live TV, Sports, Library, Downloads, and AetherEngine playback are ready."
+                 : "Your movies, shows, live TV, sports, and downloads.")
                 .font(.title3)
                 .foregroundStyle(HayReelTheme.textSecondary)
         }
@@ -275,6 +276,45 @@ struct HayReelHomeView: View {
             items: Array(session.continueWatching.prefix(10)),
             emptyActionTitle: "Browse Library"
         )
+    }
+
+    private var downloadsReady: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: "Downloads Ready",
+                subtitle: session.readyDownloads.isEmpty
+                    ? "Cached titles for living-room playback."
+                    : "\(session.readyDownloads.count) ready · \(session.activeDownloads.count) active"
+            )
+            if session.readyDownloads.isEmpty {
+                Button {
+                    session.selectedTab = .downloads
+                } label: {
+                    Text("Open Downloads")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 72)
+                }
+                .buttonStyle(.bordered)
+                .focusSection()
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 24) {
+                        ForEach(session.readyDownloads.prefix(10)) { item in
+                            HayReelPosterCard(
+                                title: item.title,
+                                subtitle: item.subtitle,
+                                badge: "READY",
+                                accentHex: item.accent
+                            ) {
+                                session.playDownload(item)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+                .focusSection()
+            }
+        }
     }
 
     private var favoriteMoviesShelf: some View {

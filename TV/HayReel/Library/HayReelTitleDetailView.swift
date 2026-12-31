@@ -146,6 +146,10 @@ struct HayReelTitleDetailView: View {
                 }
             }
 
+            if item.kind == .movie || item.kind == .episode {
+                downloadButton(for: item)
+            }
+
             Button {
                 session.toggleLibraryFavorite(item)
             } label: {
@@ -158,6 +162,49 @@ struct HayReelTitleDetailView: View {
             .buttonStyle(.bordered)
         }
         .focusSection()
+    }
+
+    @ViewBuilder
+    private func downloadButton(for item: MediaItem) -> some View {
+        if let download = session.download(forItemID: item.id) {
+            switch download.status {
+            case .ready:
+                Button {
+                    session.selectedTab = .downloads
+                    session.dismissLibraryDetail()
+                } label: {
+                    Label("Downloaded", systemImage: "checkmark.circle.fill")
+                        .frame(minWidth: 180, minHeight: 64)
+                }
+                .buttonStyle(.bordered)
+            case .downloading, .queued:
+                Button {
+                    session.selectedTab = .downloads
+                    session.dismissLibraryDetail()
+                } label: {
+                    Label("Downloading \(download.percentLabel)", systemImage: "arrow.down.circle")
+                        .frame(minWidth: 220, minHeight: 64)
+                }
+                .buttonStyle(.bordered)
+            case .paused, .failed:
+                Button {
+                    session.resumeDownload(id: download.id)
+                } label: {
+                    Label(download.status == .failed ? "Retry Download" : "Resume Download",
+                          systemImage: "arrow.clockwise")
+                        .frame(minWidth: 200, minHeight: 64)
+                }
+                .buttonStyle(.bordered)
+            }
+        } else {
+            Button {
+                session.enqueueDownload(item)
+            } label: {
+                Label("Download", systemImage: "arrow.down.circle")
+                    .frame(minWidth: 180, minHeight: 64)
+            }
+            .buttonStyle(.bordered)
+        }
     }
 
     private func episodeShelf(for series: MediaItem) -> some View {

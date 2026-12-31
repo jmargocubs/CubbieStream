@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 enum HayReelTab: String, CaseIterable, Identifiable {
-    case home, liveTV, sports, library, settings
+    case home, liveTV, sports, library, downloads, settings
 
     var id: Self { self }
 
@@ -12,6 +12,7 @@ enum HayReelTab: String, CaseIterable, Identifiable {
         case .liveTV: "Live TV"
         case .sports: "Sports"
         case .library: "Library"
+        case .downloads: "Downloads"
         case .settings: "Settings"
         }
     }
@@ -22,6 +23,7 @@ enum HayReelTab: String, CaseIterable, Identifiable {
         case .liveTV: "tv"
         case .sports: "sportscourt.fill"
         case .library: "square.stack.fill"
+        case .downloads: "arrow.down.circle.fill"
         case .settings: "gearshape.fill"
         }
     }
@@ -75,8 +77,8 @@ enum HayReelLibraryDetailRoute: Equatable, Identifiable {
 }
 
 /// tvOS shell session. Owns presentation state and currently drives Live TV / Sports /
-/// Library from the shared Domain and Sports catalog types. Full provider wiring lands
-/// in a later round once the adapter stack is compiled into this target.
+/// Library / Downloads from the shared Domain and Sports catalog types. Full provider
+/// wiring lands in a later round once the adapter stack is compiled into this target.
 @MainActor
 @Observable
 final class HayReelSession {
@@ -109,6 +111,8 @@ final class HayReelSession {
     private(set) var favoriteLibraryIDs: Set<String> = []
     private(set) var collectionMembersByID: [String: [String]] = [:]
 
+    private(set) var downloads: [HayReelDownloadItem] = []
+
     private(set) var usingPreviewCatalog = true
     private(set) var lastRefreshed: Date?
     private(set) var topShelfSnapshot = HayReelTopShelfStore.loadOrEmpty()
@@ -117,12 +121,14 @@ final class HayReelSession {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let feed = SportsFeedClient()
     @ObservationIgnored private var feedGeneration = 0
+    @ObservationIgnored private var downloadPumpTask: Task<Void, Never>?
 
     private static let favoritesKey = "hayreel.tv.favorites"
     private static let recentsKey = "hayreel.tv.recents"
     private static let leaguesKey = "hayreel.tv.sports.leagues"
     private static let teamsKey = "hayreel.tv.sports.teams"
     private static let libraryFavoritesKey = "hayreel.tv.library.favorites"
+    private static let maxConcurrentDownloads = 2
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -131,8 +137,11 @@ final class HayReelSession {
         favoriteLeagues = Set(defaults.stringArray(forKey: Self.leaguesKey) ?? [])
         favoriteTeams = Set(defaults.stringArray(forKey: Self.teamsKey) ?? [])
         favoriteLibraryIDs = Set(defaults.stringArray(forKey: Self.libraryFavoritesKey) ?? [])
+        downloads = HayReelDownloadStore.load(from: defaults)
         loadPreviewCatalog()
+        seedPreviewDownloadsIfNeeded()
         publishTopShelf()
+        ensureDownloadPumpRunning()
     }
 
     var categories: [IPTVCategory] {
@@ -220,6 +229,26 @@ final class HayReelSession {
 
     var recentlyAddedSeries: [MediaItem] {
         series.sorted { ($0.year ?? 0) > ($1.year ?? 0) }
+    }
+
+    var readyDownloads: [HayReelDownloadItem] {
+        downloads.filter { $0.status == .ready }
+    }
+
+    var activeDownloads: [HayReelDownloadItem] {
+        downloads.filter { $0.status == .downloading || $0.status == .queued }
+    }
+
+    var downloadStorageLabel: String {
+        let bytes = downloads
+            .filter { $0.status == .ready || $0.status == .downloading }
+            .reduce(Int64(0)) { partial, item in
+                partial + Int64(Double(item.estimatedBytes) * min(max(item.progress, 0), 1))
+            }
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useMB, .useGB]
+        return formatter.string(fromByteCount: bytes)
     }
 
     private var libraryItems: [MediaItem] {
@@ -448,6 +477,86 @@ final class HayReelSession {
         playback = .library(itemID: item.id)
     }
 
+    func download(forItemID id: String) -> HayReelDownloadItem? {
+        downloads.first { $0.id == id }
+    }
+
+    @discardableResult
+    func enqueueDownload(_ item: MediaItem) -> HayReelDownloadItem? {
+        guard item.kind == .movie || item.kind == .episode else { return nil }
+        if let existing = download(forItemID: item.id) {
+            if existing.status == .failed || existing.status == .paused {
+                resumeDownload(id: existing.id)
+            }
+            return download(forItemID: item.id)
+        }
+        let next = HayReelDownloadItem.enqueue(from: item)
+        downloads.insert(next, at: 0)
+        promoteQueuedDownloads()
+        persistDownloads()
+        ensureDownloadPumpRunning()
+        publishTopShelf()
+        return download(forItemID: item.id)
+    }
+
+    func pauseDownload(id: String) {
+        guard let index = downloads.firstIndex(where: { $0.id == id }) else { return }
+        guard downloads[index].status == .downloading || downloads[index].status == .queued else { return }
+        downloads[index].status = .paused
+        downloads[index].updatedAt = .now
+        promoteQueuedDownloads()
+        persistDownloads()
+    }
+
+    func resumeDownload(id: String) {
+        guard let index = downloads.firstIndex(where: { $0.id == id }) else { return }
+        let prior = downloads[index].status
+        guard prior == .paused || prior == .failed else { return }
+        if prior == .failed {
+            downloads[index].progress = min(downloads[index].progress, 0.95)
+        }
+        downloads[index].status = .queued
+        downloads[index].errorMessage = nil
+        downloads[index].updatedAt = .now
+        promoteQueuedDownloads()
+        persistDownloads()
+        ensureDownloadPumpRunning()
+    }
+
+    func removeDownload(id: String) {
+        downloads.removeAll { $0.id == id }
+        promoteQueuedDownloads()
+        persistDownloads()
+        publishTopShelf()
+        ensureDownloadPumpRunning()
+    }
+
+    func playDownload(_ item: HayReelDownloadItem) {
+        guard item.isPlayable, let media = libraryItem(id: item.id) else {
+            openLibraryDetail(itemID: item.id)
+            return
+        }
+        selectedTab = .downloads
+        playLibrary(item: media)
+    }
+
+    func ensureDownloadPumpRunning() {
+        promoteQueuedDownloads()
+        guard downloadPumpTask == nil else { return }
+        guard downloads.contains(where: { $0.status == .downloading }) else { return }
+        downloadPumpTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let advanced = self.tickDownloads()
+                if !advanced {
+                    self.downloadPumpTask = nil
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(400))
+            }
+        }
+    }
+
     func streamURL(forLibraryItemID id: String) -> URL? {
         HayReelPreviewCatalog.streamURL(forItemID: id)
     }
@@ -573,7 +682,64 @@ final class HayReelSession {
         case .liveTV: .liveTV
         case .sports: .sports
         case .library: .library
+        case .downloads: .downloads
         case .settings: .settings
         }
+    }
+
+    private func persistDownloads() {
+        HayReelDownloadStore.save(downloads, to: defaults)
+    }
+
+    private func promoteQueuedDownloads() {
+        var active = downloads.filter { $0.status == .downloading }.count
+        for index in downloads.indices {
+            guard active < Self.maxConcurrentDownloads else { break }
+            guard downloads[index].status == .queued else { continue }
+            downloads[index].status = .downloading
+            downloads[index].updatedAt = .now
+            active += 1
+        }
+    }
+
+    @discardableResult
+    private func tickDownloads(now: Date = .now) -> Bool {
+        var changed = false
+        var becameReady = false
+        for index in downloads.indices where downloads[index].status == .downloading {
+            // Preview pump: ~8 seconds to complete at ~5% per tick.
+            let next = min(1, downloads[index].progress + 0.05)
+            downloads[index].progress = next
+            downloads[index].updatedAt = now
+            if next >= 1 {
+                downloads[index].status = .ready
+                downloads[index].progress = 1
+                becameReady = true
+            }
+            changed = true
+        }
+        if changed {
+            promoteQueuedDownloads()
+            persistDownloads()
+            if becameReady {
+                publishTopShelf(now: now)
+            }
+        }
+        return downloads.contains(where: { $0.status == .downloading })
+    }
+
+    private func seedPreviewDownloadsIfNeeded() {
+        guard usingPreviewCatalog, downloads.isEmpty else { return }
+        guard let movie = movies.first(where: { $0.kind == .movie }) else { return }
+        var ready = HayReelDownloadItem.enqueue(from: movie)
+        ready.status = .ready
+        ready.progress = 1
+        ready.updatedAt = .now
+        downloads = [ready]
+        if let episode = episodes.first {
+            downloads.append(HayReelDownloadItem.enqueue(from: episode))
+        }
+        promoteQueuedDownloads()
+        persistDownloads()
     }
 }

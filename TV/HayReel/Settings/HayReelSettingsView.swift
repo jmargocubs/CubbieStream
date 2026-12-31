@@ -33,6 +33,11 @@ struct HayReelSettingsView: View {
                     detail: "\(session.movies.count) movies · \(session.series.count) series · \(session.collections.count) collections · \(session.favoriteLibraryIDs.count) favorites · \(session.continueWatching.count) continue watching"
                 )
 
+                infoCard(
+                    title: "Downloads",
+                    detail: "\(session.readyDownloads.count) ready · \(session.activeDownloads.count) active · \(session.downloads.count) total · \(session.downloadStorageLabel) cached"
+                )
+
                 topShelfSection
 
                 Button {

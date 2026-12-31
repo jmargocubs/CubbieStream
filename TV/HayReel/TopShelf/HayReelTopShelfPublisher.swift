@@ -103,6 +103,37 @@ enum HayReelTopShelfPublisher {
             sections.append(.init(id: "favorite-movies", title: "Favorite Movies", items: Array(favoriteMovies)))
         }
 
+        let readyDownloads = session.readyDownloads.prefix(6).map { item in
+            HayReelTopShelfSnapshot.Item(
+                id: "dl-\(item.id)",
+                title: item.title,
+                subtitle: item.subtitle,
+                badge: "READY",
+                imageShape: .poster,
+                deepLink: HayReelDeepLink.playLibrary(itemID: item.id).absoluteString
+            )
+        }
+        if !readyDownloads.isEmpty {
+            sections.append(.init(id: "downloads-ready", title: "Downloads Ready", items: Array(readyDownloads)))
+        } else if !session.downloads.isEmpty {
+            sections.append(
+                .init(
+                    id: "downloads",
+                    title: "Downloads",
+                    items: [
+                        HayReelTopShelfSnapshot.Item(
+                            id: "downloads-hub",
+                            title: "Downloads",
+                            subtitle: "\(session.activeDownloads.count) active",
+                            badge: nil,
+                            imageShape: .landscape,
+                            deepLink: HayReelDeepLink.tab(.downloads).absoluteString
+                        )
+                    ]
+                )
+            )
+        }
+
         if sections.isEmpty {
             return .previewFallback(now: now)
         }

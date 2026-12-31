@@ -83,7 +83,7 @@ struct HayReelTopShelfSnapshot: Codable, Equatable, Sendable {
 }
 
 enum HayReelDeepLinkTab: String, Codable, Sendable {
-    case home, liveTV, sports, library, settings
+    case home, liveTV, sports, library, downloads, settings
 }
 
 /// `hayreel://` URLs for Top Shelf and future remote deep links.

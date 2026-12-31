@@ -326,6 +326,7 @@ struct LiveTVView: View {
     }
 
     /// Quick-tune strip for starred channels while browsing the full guide.
+    /// Shows the current program under each favorite so the rail matches a tuned Live TV dock.
     private var guideFavoritesRail: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("FAVORITES")
@@ -335,31 +336,44 @@ struct LiveTVView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(model.favoriteChannels.prefix(24)) { channel in
+                        let nowTitle = service.currentProgram(for: channel)?.title
+                        let isPlaying = playback.currentLiveChannel?.id == channel.id
                         Button {
                             open(channel)
                         } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "star.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(Build111LiveTVAccent.ember)
-                                Text(channel.name)
-                                    .font(.caption.weight(.semibold))
-                                    .lineLimit(1)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "star.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(Build111LiveTVAccent.ember)
+                                    Text(channel.name)
+                                        .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
+                                }
+                                if let nowTitle, !nowTitle.isEmpty {
+                                    Text(nowTitle)
+                                        .font(.caption2)
+                                        .foregroundStyle(IPTVPalette.textSecondary)
+                                        .lineLimit(1)
+                                }
                             }
                             .foregroundStyle(IPTVPalette.textPrimary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
-                            .background(IPTVPalette.surface, in: Capsule())
+                            .frame(minWidth: 128, alignment: .leading)
+                            .background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .overlay(
-                                Capsule().stroke(
-                                    playback.currentLiveChannel?.id == channel.id
+                                RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(
+                                    isPlaying
                                         ? Build111LiveTVAccent.primaryText.opacity(0.7)
                                         : IPTVPalette.textSecondary.opacity(0.25),
                                     lineWidth: 1)
                             )
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Favorite \(channel.name)")
+                        .accessibilityLabel(
+                            nowTitle.map { "Favorite \(channel.name), now \($0)" } ?? "Favorite \(channel.name)"
+                        )
                     }
                 }
             }

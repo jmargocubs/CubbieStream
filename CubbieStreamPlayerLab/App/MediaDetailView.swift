@@ -17,6 +17,7 @@ struct MediaDetailView: View {
     }
 
     @Environment(PlaybackCoordinator.self) private var playback
+    @Environment(HayReelDownloadStore.self) private var downloads
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var seasons: [MediaItem] = []
     @State private var episodes: [MediaItem] = []
@@ -292,6 +293,13 @@ struct MediaDetailView: View {
                         Task { await startPlayback(playable, fromStart: true) }
                     }
                 }
+                if let playable = primaryPlayable, HayReelDownloadPresentation.canEnqueue(kind: playable.kind) {
+                    HayReelLabeledAction(icon: downloadActionIcon(for: playable),
+                                         label: downloadActionLabel(for: playable),
+                                         accessibilityLabelOverride: downloadActionAccessibility(for: playable)) {
+                        handleDownloadAction(for: playable)
+                    }
+                }
                 if item.kind == .series {
                     HayReelLabeledAction(icon: "list.bullet.rectangle", label: "Episodes") {
                         withAnimation(reduceMotion ? nil : .easeInOut) { proxy.scrollTo(DetailAnchor.episodes, anchor: .top) }
@@ -427,6 +435,47 @@ struct MediaDetailView: View {
         }
     }
 
+    private func downloadRecord(for playable: MediaItem) -> HayReelDownloadRecord? {
+        downloads.record(forMediaID: playable.id, scope: service.artworkScope)
+    }
+
+    private func handleDownloadAction(for playable: MediaItem) {
+        if downloadRecord(for: playable)?.state == .ready {
+            Task { await startPlayback(playable) }
+            return
+        }
+        _ = downloads.enqueue(playable, providerScope: service.artworkScope)
+    }
+
+    private func downloadActionIcon(for playable: MediaItem) -> String {
+        switch downloadRecord(for: playable)?.state {
+        case .ready: return "checkmark.circle.fill"
+        case .downloading, .queued: return "arrow.down.circle.fill"
+        case .failed, .unsupported: return "exclamationmark.arrow.circlepath"
+        default: return "arrow.down.circle"
+        }
+    }
+
+    private func downloadActionLabel(for playable: MediaItem) -> String {
+        switch downloadRecord(for: playable)?.state {
+        case .ready: return "Downloaded"
+        case .downloading, .queued: return "Downloading"
+        case .failed: return "Retry"
+        case .unsupported: return "Unavailable"
+        default: return "Download"
+        }
+    }
+
+    private func downloadActionAccessibility(for playable: MediaItem) -> String {
+        switch downloadRecord(for: playable)?.state {
+        case .ready: return "Downloaded, available offline"
+        case .downloading, .queued: return "Download in progress"
+        case .failed: return "Retry download"
+        case .unsupported: return "Offline download unavailable for this title"
+        default: return "Download for offline viewing"
+        }
+    }
+
     @MainActor private func startPlayback(_ playableItem: MediaItem, fromStart: Bool = false) async {
         let sessionScope = service.artworkScope
         guard librarySessionMatches, itemSessionScope == sessionScope else { return }
@@ -449,7 +498,10 @@ struct MediaDetailView: View {
         }
         do {
             let source = try await playback.prepareSource(for: playableItem) {
-                try await service.playbackSource(for: playableItem)
+                if let local = downloads.localPlaybackSource(mediaID: playableItem.id, providerScope: sessionScope) {
+                    return local
+                }
+                return try await service.playbackSource(for: playableItem)
             }
             guard service.artworkScope == sessionScope,
                   requiredSessionScope == nil || requiredSessionScope == sessionScope else { return }

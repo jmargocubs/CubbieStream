@@ -121,6 +121,13 @@ struct CubbieStreamRootView: View {
             discoverPath = []
         }
         .environment(playback)
+        .environment(model.downloads)
+        .task(id: model.serviceGeneration) {
+            model.downloads.resolveSource = { [weak model] item in
+                guard let model else { throw MediaServerError.unauthorized }
+                return try await model.libraryService.playbackSource(for: item)
+            }
+        }
         .fullScreenCover(isPresented: Binding(
             get: { playback.presentation == .fullscreen },
             set: { if !$0 { playback.dismissFullscreen() } }
@@ -563,11 +570,31 @@ struct SettingsView: View {
     @AppStorage(AutoplayPreferences.nextEpisodeKey) private var autoplayNextEpisode = true
     @AppStorage(AutoplayPreferences.recommendedMoviesKey) private var autoplayRecommendedMovies = true
     @AppStorage(AutoplayPreferences.countdownSecondsKey) private var autoplayCountdownSeconds = AutoplayPreferences.defaultCountdownSeconds
+
+    private var downloadsSettingsLabel: String {
+        let ready = model.downloads.ready.count
+        let active = model.downloads.downloading.count
+        if active > 0 { return "Downloads (\(active) active)" }
+        if ready > 0 { return "Downloads (\(ready))" }
+        return "Downloads"
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 LibraryHeading(title: "Settings", count: nil)
                 ProfileSettingsSection()
+                NavigationLink {
+                    HayReelDownloadsHubView(store: model.downloads) { record in
+                        if let source = model.downloads.localPlaybackSource(
+                            mediaID: record.mediaID, providerScope: record.providerScope) {
+                            playback.start(source: source, itemID: record.mediaID, title: record.title)
+                        }
+                    }
+                } label: {
+                    Label(downloadsSettingsLabel, systemImage: "arrow.down.circle")
+                }
+                .buttonStyle(.bordered)
                 NavigationLink { UniversalHomeCustomization() } label: {
                     Label("Customize Home", systemImage: "slider.horizontal.3")
                 }

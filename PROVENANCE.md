@@ -40,6 +40,10 @@ Sports Details/pregame: countdown + venue/broadcast pregame panel, pinned score 
 
 Sports standings tables (ESPN v2, league-filtered, collapsible groups, favorite-from-row) + watching chrome: NOW WATCHING strip, other live same-league rail, Details “IN THE TABLE” matchup rows.
 
+### Round 10 — 2026-12-30
+
+Downloads hub (queue/store, Settings hub, detail Download action, local playback prefer) + Live TV Guide favorites rail Now-program chrome.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files.
@@ -48,4 +52,4 @@ Sports standings tables (ESPN v2, league-filtered, collapsible groups, favorite-
 
 ## Next
 
-Downloads hub (behavior parity); then Watch Together, requests, audiobooks/podcasts, … Temporary `Silo*` typealiases can be retired as call sites migrate.
+Watch Together (behavior parity); then requests, audiobooks/podcasts, AI subtitles/Understory-style, notifications, rooms-style home. Temporary `Silo*` typealiases can be retired as call sites migrate.

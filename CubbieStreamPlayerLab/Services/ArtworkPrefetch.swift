@@ -31,7 +31,7 @@ enum ArtworkPrefetch {
             guard await ArtworkPrefetchBudget.shared.acquire() else { return }
             defer { Task { await ArtworkPrefetchBudget.shared.release() } }
             if item.tmdbID == nil, item.kind != .episode,
-               let url = SiloArtworkPlan.candidates(for: item, style: wide ? .still : .poster).first,
+               let url = HayReelArtworkPlan.candidates(for: item, style: wide ? .still : .poster).first,
                let key = ArtworkDecoding.requestKey(at: url, service: service, targetPixelWidth: targetPixelWidth) {
                 _ = await ArtworkDecoding.image(for: key, service: service, lane: ArtworkFetchLane(visible: false))
                 return

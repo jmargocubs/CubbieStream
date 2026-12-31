@@ -36,7 +36,7 @@ struct UnifiedSeriesDetailView: View {
     private var display: MediaItem {
         artwork.flatMap { $0.key == artworkKey ? $0.item : nil } ?? runtime.mediaItem(series)
     }
-    private var loader: SiloArtworkLoader { .unified(runtime, providerID: artworkSource?.providerID) }
+    private var loader: HayReelArtworkLoader { .unified(runtime, providerID: artworkSource?.providerID) }
     private var current: UnifiedLibraryItem? { selectedEpisode.flatMap { episodesByID[$0] } }
     private var currentCard: MediaItem? { cards.first { $0.id == selectedEpisode } }
     private var showResume: Bool { current.flatMap(MoviePlaybackIntent.resumeSource(for:)) != nil }
@@ -44,7 +44,7 @@ struct UnifiedSeriesDetailView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let height = SiloDetailScroll.heroHeight(width: geometry.size.width)
+            let height = HayReelDetailScroll.heroHeight(width: geometry.size.width)
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 32) {
@@ -52,14 +52,14 @@ struct UnifiedSeriesDetailView: View {
                         episodesSection.id("episodes")
                         if !display.genres.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
-                                SiloDetailSectionHeader(title: "Genres")
-                                Text(display.genres.joined(separator: " · ")).font(.siloBody)
-                                    .foregroundStyle(SiloColor.secondaryText)
-                            }.padding(.horizontal, SiloMetrics.safePadding)
+                                HayReelDetailSectionHeader(title: "Genres")
+                                Text(display.genres.joined(separator: " · ")).font(.hayBody)
+                                    .foregroundStyle(HayReelColor.secondaryText)
+                            }.padding(.horizontal, HayReelMetrics.safePadding)
                         }
                     }.padding(.bottom, 40)
                 }
-                .coordinateSpace(name: SiloDetailScroll.name)
+                .coordinateSpace(name: HayReelDetailScroll.name)
                 .ignoresSafeArea(edges: .top)
                 .kyroBottomClearance(base: 82)
                 .onScrollGeometryChange(for: Bool.self) { scroll in
@@ -70,11 +70,11 @@ struct UnifiedSeriesDetailView: View {
                 }
             }
         }
-        .background { SiloDetailPageSurface { heroArtwork(width: 420) } }
+        .background { HayReelDetailPageSurface { heroArtwork(width: 420) } }
         .navigationTitle(showsBar ? series.title : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .toolbarBackground(SiloColor.background, for: .navigationBar)
+        .toolbarBackground(HayReelColor.background, for: .navigationBar)
         .toolbarBackground(showsBar ? .visible : .hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .task(id: "\(artworkKey)|\(runtime.catalogGeneration)") {
@@ -101,32 +101,32 @@ struct UnifiedSeriesDetailView: View {
     }
 
     private func heroArtwork(width: CGFloat) -> some View {
-        SiloItemArtwork(item: display, loader: loader, style: .hero, targetPixelWidth: width)
+        HayReelItemArtwork(item: display, loader: loader, style: .hero, targetPixelWidth: width)
     }
 
     private func hero(width: CGFloat, proxy: ScrollViewProxy) -> some View {
-        SiloDetailHero(title: series.title, logo: display.logoURL.map { (urls: [$0], loader: loader) },
-                       eyebrow: SiloDetailPresentation.eyebrow(for: display),
-                       metadata: SiloDetailPresentation.metadataTokens(
-                        facts: SiloDetailPresentation.factsLine(for: display),
+        HayReelDetailHero(title: series.title, logo: display.logoURL.map { (urls: [$0], loader: loader) },
+                       eyebrow: HayReelDetailPresentation.eyebrow(for: display),
+                       metadata: HayReelDetailPresentation.metadataTokens(
+                        facts: HayReelDetailPresentation.factsLine(for: display),
                         source: SeriesSeasonPresentation.seasonCountText(seasons).map { [$0] } ?? []),
                        overview: display.overview ?? series.overview, creditText: nil,
                        width: width, artwork: { heroArtwork(width: 1200) }, actions: {
             VStack(spacing: 14) {
-                SiloPrimaryPillButton(icon: "play.fill", title: playTitle, action: {
+                HayReelPrimaryPillButton(icon: "play.fill", title: playTitle, action: {
                     if let current { begin(current) }
                 }, progress: currentCard.flatMap(SeriesEpisodeCaption.progress(for:))).disabled(!playable)
                 HStack(spacing: 28) {
-                    SiloLabeledAction(icon: "list.bullet", label: "Episodes") {
+                    HayReelLabeledAction(icon: "list.bullet", label: "Episodes") {
                         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { proxy.scrollTo("episodes", anchor: .top) }
                     }
-                    SiloLabeledAction(icon: "square.stack", label: "Sources") { openSources() }
+                    HayReelLabeledAction(icon: "square.stack", label: "Sources") { openSources() }
                 }
             }
         }) {
             if let error {
-                Text(error).font(.siloCaption).foregroundStyle(SiloColor.onSurface)
-                    .padding(10).background(SiloColor.error.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+                Text(error).font(.hayCaption).foregroundStyle(HayReelColor.onSurface)
+                    .padding(10).background(HayReelColor.error.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
             }
         }
     }
@@ -161,8 +161,8 @@ struct UnifiedSeriesDetailView: View {
                     if let episode = episodesByID[item.id] { begin(episode) }
                 })
             if (inventory.partial || loaded.partial), !cards.isEmpty {
-                Text("Some episode sources couldn’t be reached.").font(.siloCaption)
-                    .foregroundStyle(SiloColor.secondaryText).padding(.horizontal, SiloMetrics.safePadding)
+                Text("Some episode sources couldn’t be reached.").font(.hayCaption)
+                    .foregroundStyle(HayReelColor.secondaryText).padding(.horizontal, HayReelMetrics.safePadding)
             }
         }
     }
@@ -253,7 +253,7 @@ struct UnifiedSeriesDetailView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(providerName(source.providerID))
                             Text(numbers.isEmpty ? "No seasons confirmed" : numbers.map(seasonLabel).joined(separator: " · "))
-                                .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
+                                .font(.hayCaption).foregroundStyle(HayReelColor.secondaryText)
                         }
                     }
                 }
@@ -285,7 +285,7 @@ struct UnifiedSeriesDetailView: View {
                                                         Text(providerName(source.providerID))
                                                         let facts = sourceFacts(source)
                                                         if !facts.isEmpty {
-                                                            Text(facts).font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
+                                                            Text(facts).font(.hayCaption).foregroundStyle(HayReelColor.secondaryText)
                                                         }
                                                     }
                                                 } icon: { Image(systemName: "play.fill") }
@@ -299,7 +299,7 @@ struct UnifiedSeriesDetailView: View {
                 if loadingSeasons || loadingEpisodes { ProgressView() }
             }
             .scrollContentBackground(.hidden)
-            .background(SiloColor.background)
+            .background(HayReelColor.background)
             .navigationTitle("Sources")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showsSources = false } } }

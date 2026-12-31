@@ -75,8 +75,6 @@ enum HomeFeedMeta {
         return subtitle.isEmpty ? nil : subtitle
     }
 
-    static func siloSecondLine(for item: MediaItem) -> String? { posterSecondLine(for: item) }
-
     static func stillArtworkURL(for item: MediaItem) -> URL? {
         item.backdropURL ?? item.thumbURL ?? item.imageURL
     }

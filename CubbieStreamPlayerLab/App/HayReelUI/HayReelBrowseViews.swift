@@ -343,4 +343,3 @@ struct HayReelFilterSheet: View {
     }
 }
 
-typealias SiloFilterSheet = HayReelFilterSheet

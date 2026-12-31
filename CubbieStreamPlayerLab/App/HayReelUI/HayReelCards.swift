@@ -66,7 +66,7 @@ struct HayReelHomePosterCard: View {
                     Text(HomeFeedMeta.cardTitle(for: item))
                         .font(.footnote.weight(.semibold)).foregroundStyle(HayReelColor.onSurface)
                         .lineLimit(1).truncationMode(.tail)
-                    if let second = HomeFeedMeta.siloSecondLine(for: item) {
+                    if let second = HomeFeedMeta.posterSecondLine(for: item) {
                         Text(second).font(.caption2).foregroundStyle(HayReelColor.onSurface.opacity(0.5))
                             .monospacedDigit().lineLimit(1).truncationMode(.tail)
                     }
@@ -183,7 +183,7 @@ struct HayReelHomeStillCard: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(HomeFeedMeta.cardTitle(for: item))
                 .font(.footnote.weight(.semibold)).foregroundStyle(HayReelColor.onSurface).lineLimit(1)
-            Text(HomeFeedMeta.siloSecondLine(for: item) ?? "")
+            Text(HomeFeedMeta.posterSecondLine(for: item) ?? "")
                 .font(.caption2).foregroundStyle(HayReelColor.onSurface.opacity(0.7))
                 .monospacedDigit().lineLimit(1, reservesSpace: true).truncationMode(.tail)
             if reservesResumeLine || HomeFeedMeta.resumeCaption(for: item) != nil {
@@ -353,7 +353,7 @@ struct HayReelGridPosterCard: View {
                 .font(.haySubheadline).foregroundStyle(HayReelColor.onSurface)
                 .lineLimit(2, reservesSpace: true)
                 .multilineTextAlignment(.leading)
-            let second = HomeFeedMeta.siloSecondLine(for: item)
+            let second = HomeFeedMeta.posterSecondLine(for: item)
             if second != nil || reservesYear {
                 Text(second ?? " ").font(.hayCaption).foregroundStyle(HayReelColor.secondaryText)
                     .lineLimit(1).truncationMode(.tail)
@@ -512,16 +512,3 @@ struct HayReelControlChip: View {
     }
 }
 
-typealias SiloWatchedCheck = HayReelWatchedCheck
-typealias SiloFeedSectionHeader = HayReelFeedSectionHeader
-typealias SiloHomePosterCard = HayReelHomePosterCard
-typealias SiloHomeStillCard = HayReelHomeStillCard
-typealias SiloFeedRow = HayReelFeedRow
-typealias SiloGridPosterCard = HayReelGridPosterCard
-typealias SiloCollectionCard = HayReelCollectionCard
-typealias SiloPosterGrid = HayReelPosterGrid
-typealias SiloPosterSkeletonCard = HayReelPosterSkeletonCard
-typealias SiloPosterRowsSkeleton = HayReelPosterRowsSkeleton
-typealias SiloEmptyStateView = HayReelEmptyStateView
-typealias SiloErrorView = HayReelErrorView
-typealias SiloControlChip = HayReelControlChip

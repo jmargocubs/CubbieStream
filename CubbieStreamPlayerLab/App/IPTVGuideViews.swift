@@ -337,27 +337,40 @@ private struct IPTVGuideRow: View, Equatable {
         .overlay(alignment: .bottom) { Divider().opacity(0.5) }
     }
 
+    /// Current programme on this row, when the guide window covers now.
+    private var airingNow: EPGProgram? {
+        cells.first { IPTVGuideProgramState($0.program, at: now) == .current }?.program
+    }
+
     private var channelCell: some View {
+        let nowTitle = airingNow?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         Button(action: onTuneChannel) {
             HStack(spacing: 8) {
                 Build111LiveTVLogoMark(channel: channel, size: metrics.logoSize)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(channel.name)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(isPlaying ? Build111LiveTVAccent.primaryText : IPTVPalette.textPrimary)
-                        .lineLimit(2)
                     HStack(spacing: 4) {
+                        Text(channel.name)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isPlaying ? Build111LiveTVAccent.primaryText : IPTVPalette.textPrimary)
+                            .lineLimit(1)
                         if isPlaying {
                             Image(systemName: "speaker.wave.2.fill")
+                                .font(.caption2)
                                 .foregroundStyle(Build111LiveTVAccent.primaryText)
                         }
                         if isFavorite {
                             Image(systemName: "star.fill")
+                                .font(.caption2)
                                 .foregroundStyle(Build111LiveTVAccent.ember)
                         }
                     }
-                    .font(.caption2)
                     .accessibilityHidden(true)
+                    if !nowTitle.isEmpty {
+                        Text(nowTitle)
+                            .font(.caption2)
+                            .foregroundStyle(IPTVPalette.textSecondary)
+                            .lineLimit(2)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -387,9 +400,16 @@ private struct IPTVGuideRow: View, Equatable {
                 Label(isFavorite ? "Remove from Favorites" : "Add to Favorites", systemImage: isFavorite ? "star.slash" : "star")
             }
         }
-        .accessibilityLabel(isPlaying ? "\(channel.name), playing now" : "Watch \(channel.name)")
+        .accessibilityLabel(channelAccessibilityLabel(nowTitle: nowTitle))
         .accessibilityHint(isFavorite ? "Favorite channel" : "")
         .accessibilityAddTraits(isPlaying ? .isSelected : [])
+    }
+
+    private func channelAccessibilityLabel(nowTitle: String) -> String {
+        var parts = [isPlaying ? "\(channel.name), playing now" : "Watch \(channel.name)"]
+        if !nowTitle.isEmpty { parts.append("now \(nowTitle)") }
+        if isFavorite { parts.append("favorite") }
+        return parts.joined(separator: ", ")
     }
 }
 

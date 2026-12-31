@@ -155,8 +155,3 @@ enum HayReelEpisodeSelection {
     }
 }
 
-typealias SiloHeroFactToken = HayReelHeroFactToken
-typealias SiloDetailFact = HayReelDetailFact
-typealias SiloCreditNames = HayReelCreditNames
-typealias SiloDetailPresentation = HayReelDetailPresentation
-typealias SiloEpisodeSelection = HayReelEpisodeSelection

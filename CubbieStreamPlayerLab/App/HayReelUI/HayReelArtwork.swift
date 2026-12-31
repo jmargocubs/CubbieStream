@@ -308,7 +308,3 @@ extension HayReelArtworkStyle {
 }
 
 
-typealias SiloArtworkLoader = HayReelArtworkLoader
-typealias SiloArtworkPlaceholder = HayReelArtworkPlaceholder
-typealias SiloURLArtwork = HayReelURLArtwork
-typealias SiloItemArtwork = HayReelItemArtwork

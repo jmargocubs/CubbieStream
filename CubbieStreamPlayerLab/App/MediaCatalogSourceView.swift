@@ -211,4 +211,3 @@ enum HayReelDirectPlayback {
     }
 }
 
-typealias SiloDirectPlayback = HayReelDirectPlayback

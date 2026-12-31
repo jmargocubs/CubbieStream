@@ -4,7 +4,7 @@ import Foundation
 // host-test-extra: CubbieStreamPlayerLab/App/HayReelHomeCardPresentation.swift
 // HayReel presentation rules: artwork fallback, facts/labels, episode selection, tabs, shelves, chips.
 @main
-struct SiloUIPresentationTests {
+struct HayReelUIPresentationTests {
     static let u = { (s: String) in URL(string: "https://example.test/\(s)")! }
 
     static func item(_ id: String, kind: MediaKind = .movie, title: String = "Title", poster: String? = nil,
@@ -24,38 +24,38 @@ struct SiloUIPresentationTests {
         episodeSelection()
         browsePresentation()
         cardCaptions()
-        print("SiloUIPresentationTests passed")
+        print("HayReelUIPresentationTests passed")
     }
 
     static func artworkPlan() {
         let movie = item("m", poster: "p", backdrop: "b", thumb: "t")
-        precondition(SiloArtworkPlan.candidates(for: movie, style: .poster) == [u("p"), u("t"), u("b")])
-        precondition(SiloArtworkPlan.candidates(for: movie, style: .still) == [u("b"), u("t"), u("p")],
+        precondition(HayReelArtworkPlan.candidates(for: movie, style: .poster) == [u("p"), u("t"), u("b")])
+        precondition(HayReelArtworkPlan.candidates(for: movie, style: .still) == [u("b"), u("t"), u("p")],
                      "wide art first, poster last")
-        precondition(SiloArtworkPlan.candidates(for: movie, style: .hero) == [u("b"), u("t"), u("p")])
+        precondition(HayReelArtworkPlan.candidates(for: movie, style: .hero) == [u("b"), u("t"), u("p")])
         // IPTV VOD: one poster only — still and hero fall back to it.
         let vod = item("v", poster: "only")
-        precondition(SiloArtworkPlan.candidates(for: vod, style: .still) == [u("only")])
+        precondition(HayReelArtworkPlan.candidates(for: vod, style: .still) == [u("only")])
         // Episode still: own still, then series art; duplicates removed.
         let series = item("s", kind: .series, poster: "sp", backdrop: "sb", thumb: "st")
-        let fallback = SiloArtworkPlan.seriesStillFallback(series)
+        let fallback = HayReelArtworkPlan.seriesStillFallback(series)
         precondition(fallback == [u("sb"), u("st"), u("sp")])
         let ep = item("e", kind: .episode, poster: "still")
-        precondition(SiloArtworkPlan.candidates(for: ep, style: .still, seriesFallback: fallback)
+        precondition(HayReelArtworkPlan.candidates(for: ep, style: .still, seriesFallback: fallback)
                      == [u("still"), u("sb"), u("st"), u("sp")])
         let bare = item("e2", kind: .episode)
-        precondition(SiloArtworkPlan.candidates(for: bare, style: .still, seriesFallback: fallback) == fallback,
+        precondition(HayReelArtworkPlan.candidates(for: bare, style: .still, seriesFallback: fallback) == fallback,
                      "an episode with no still uses the series backdrop")
-        precondition(SiloArtworkPlan.candidates(for: item("x", kind: .episode, poster: "sb"), style: .still,
+        precondition(HayReelArtworkPlan.candidates(for: item("x", kind: .episode, poster: "sb"), style: .still,
                                                 seriesFallback: fallback) == [u("sb"), u("st"), u("sp")],
                      "duplicates are dropped")
-        precondition(SiloArtworkPlan.seriesStillFallback(nil).isEmpty)
-        precondition(SiloArtworkPlan.placeholderSymbol(for: .movie) == "film")
-        precondition(SiloArtworkPlan.placeholderSymbol(for: .episode) == "tv")
+        precondition(HayReelArtworkPlan.seriesStillFallback(nil).isEmpty)
+        precondition(HayReelArtworkPlan.placeholderSymbol(for: .movie) == "film")
+        precondition(HayReelArtworkPlan.placeholderSymbol(for: .episode) == "tv")
     }
 
     static func detailPresentation() {
-        typealias P = SiloDetailPresentation
+        typealias P = HayReelDetailPresentation
         precondition(P.runtime(minutes: 45) == "45m" && P.runtime(minutes: 60) == "1h 0m"
                      && P.runtime(minutes: 135) == "2h 15m" && P.runtime(minutes: 0) == nil && P.runtime(minutes: nil) == nil)
         let movie = item("m", year: 2019, minutes: 112, rating: 7.84, genres: ["Drama", "Thriller", "Crime"])
@@ -74,7 +74,7 @@ struct SiloUIPresentationTests {
         precondition(P.episodeNumberLabel(season: 2, episode: nil) == "Season 2")
         precondition(P.episodeNumberLabel(season: nil, episode: nil) == nil)
 
-        let credits = SiloCreditNames(directors: ["A", "B", "C"], writers: ["W"], creators: [], cast: ["X", "Y", "Z", "Q"])
+        let credits = HayReelCreditNames(directors: ["A", "B", "C"], writers: ["W"], creators: [], cast: ["X", "Y", "Z", "Q"])
         precondition(P.creditText(for: .movie, credits: credits) == "Directed by A, B")
         precondition(P.creditText(for: .series, credits: credits) == "Starring X, Y, Z")
         precondition(P.creditText(for: .episode, credits: credits) == nil)
@@ -88,11 +88,11 @@ struct SiloUIPresentationTests {
         precondition(P.episodePlayLabel(item("e", kind: .episode, season: 1, episode: 2), isResuming: true) == "Resume S1·E2")
         precondition(P.episodePlayLabel(item("e", kind: .episode), isResuming: false) == "Play")
 
-        let facts = P.detailFacts(for: movie, credits: SiloCreditNames(directors: ["A", "A"], writers: ["1", "2", "3", "4"]))
+        let facts = P.detailFacts(for: movie, credits: HayReelCreditNames(directors: ["A", "A"], writers: ["1", "2", "3", "4"]))
         precondition(facts.map(\.label) == ["Director", "Written by", "Genres", "Released", "Runtime", "Rating"], "\(facts)")
         precondition(facts[0].value == "A", "names de-duplicated")
         precondition(facts[1].value == "1, 2, 3, …")
-        let seriesFacts = P.detailFacts(for: show, credits: SiloCreditNames(creators: ["C"]), seasonCount: 3)
+        let seriesFacts = P.detailFacts(for: show, credits: HayReelCreditNames(creators: ["C"]), seasonCount: 3)
         precondition(seriesFacts.map(\.label) == ["Created by", "First Aired", "Seasons"], "\(seriesFacts)")
         precondition(P.detailFacts(for: item("bare"), credits: .empty).isEmpty)
     }
@@ -100,12 +100,12 @@ struct SiloUIPresentationTests {
     static func episodeSelection() {
         let e1 = item("e1", kind: .episode, season: 1, episode: 1)
         let e2 = item("e2", kind: .episode, ticks: 600_000_000, season: 1, episode: 2)
-        precondition(SiloEpisodeSelection.current(selectedID: nil, loadedEpisodes: [e1, e2], policyEpisode: e1)?.id == "e1")
-        precondition(SiloEpisodeSelection.current(selectedID: "e2", loadedEpisodes: [e1, e2], policyEpisode: e1)?.id == "e2")
-        precondition(SiloEpisodeSelection.current(selectedID: "gone", loadedEpisodes: [e1], policyEpisode: e1)?.id == "e1",
+        precondition(HayReelEpisodeSelection.current(selectedID: nil, loadedEpisodes: [e1, e2], policyEpisode: e1)?.id == "e1")
+        precondition(HayReelEpisodeSelection.current(selectedID: "e2", loadedEpisodes: [e1, e2], policyEpisode: e1)?.id == "e2")
+        precondition(HayReelEpisodeSelection.current(selectedID: "gone", loadedEpisodes: [e1], policyEpisode: e1)?.id == "e1",
                      "a pick outside the loaded season falls back to the policy episode")
-        precondition(SiloEpisodeSelection.current(selectedID: "e1", loadedEpisodes: [e1], policyEpisode: nil)?.id == "e1")
-        precondition(SiloEpisodeSelection.current(selectedID: nil, loadedEpisodes: [], policyEpisode: nil) == nil)
+        precondition(HayReelEpisodeSelection.current(selectedID: "e1", loadedEpisodes: [e1], policyEpisode: nil)?.id == "e1")
+        precondition(HayReelEpisodeSelection.current(selectedID: nil, loadedEpisodes: [], policyEpisode: nil) == nil)
         // Tags.
         precondition(SeriesEpisodeCaption.tag(for: e1, primaryEpisodeID: "e1", pickedByViewer: true) == "NOW VIEWING")
         precondition(SeriesEpisodeCaption.tag(for: e1, primaryEpisodeID: "e1") == "UP NEXT")
@@ -116,13 +116,13 @@ struct SiloUIPresentationTests {
     }
 
     static func browsePresentation() {
-        precondition(SiloLibraryTab.available(supportsRecommended: true, supportsCollections: true)
+        precondition(HayReelLibraryTab.available(supportsRecommended: true, supportsCollections: true)
                      == [.recommended, .library, .collections])
-        precondition(SiloLibraryTab.available(supportsRecommended: false, supportsCollections: false) == [.library],
+        precondition(HayReelLibraryTab.available(supportsRecommended: false, supportsCollections: false) == [.library],
                      "IPTV VOD gets the Library tab only")
-        precondition(SiloLibraryTab.resolved(.collections, in: [.recommended, .library]) == .recommended)
-        precondition(SiloLibraryTab.resolved(.library, in: [.recommended, .library]) == .library)
-        precondition(SiloLibraryTab.resolved(nil, in: [.library]) == .library)
+        precondition(HayReelLibraryTab.resolved(.collections, in: [.recommended, .library]) == .recommended)
+        precondition(HayReelLibraryTab.resolved(.library, in: [.recommended, .library]) == .library)
+        precondition(HayReelLibraryTab.resolved(nil, in: [.library]) == .library)
 
         precondition(LibrarySort.title.siloDirectionLabel == "A–Z" && LibrarySort.dateAdded.siloDirectionLabel == "Newest"
                      && LibrarySort.rating.siloDirectionLabel == "Highest")
@@ -138,30 +138,30 @@ struct SiloUIPresentationTests {
         precondition(withoutGenre.genre == nil && withoutGenre.watchFilter == .unwatched && withoutGenre.sort == .rating)
         precondition(query.removing(.watch(.unwatched)).watchFilter == .all)
 
-        let movieShelves = SiloRecommendedPlan.shelves(for: .movie, genres: ["Drama", " drama", "", "Action", "A", "B", "C"])
+        let movieShelves = HayReelRecommendedPlan.shelves(for: .movie, genres: ["Drama", " drama", "", "Action", "A", "B", "C"])
         precondition(movieShelves.map(\.id) == ["continue", "recent", "unwatched", "top", "released",
                                                 "genre:Drama", "genre:Action", "genre:A", "genre:B"], "\(movieShelves.map(\.id))")
         precondition(movieShelves.first?.usesStills == true && movieShelves.dropFirst().allSatisfy { !$0.usesStills })
-        let tvShelves = SiloRecommendedPlan.shelves(for: .series, genres: [])
+        let tvShelves = HayReelRecommendedPlan.shelves(for: .series, genres: [])
         precondition(tvShelves.prefix(2).map(\.source) == [.continueWatching, .nextUp])
         precondition(tvShelves.prefix(2).allSatisfy(\.usesStills))
         precondition(tvShelves.contains { $0.title == "Unwatched Shows" })
 
         let resume = [item("m"), item("e", kind: .episode), item("s", kind: .series)]
-        precondition(SiloRecommendedPlan.continueWatching(resume, for: .movie).map(\.id) == ["m"])
-        precondition(SiloRecommendedPlan.continueWatching(resume, for: .series).map(\.id) == ["e", "s"])
+        precondition(HayReelRecommendedPlan.continueWatching(resume, for: .movie).map(\.id) == ["m"])
+        precondition(HayReelRecommendedPlan.continueWatching(resume, for: .series).map(\.id) == ["e", "s"])
 
-        precondition(SiloLibrarySelectorLabel.label(sourceName: "Den", kind: .movie, isIPTV: false) == ("Den", "Movies"))
-        precondition(SiloLibrarySelectorLabel.label(sourceName: "Provider", kind: .series, isIPTV: true) == ("Provider", "IPTV · TV Shows"))
-        precondition(SiloLibrarySelectorLabel.label(sourceName: "  ", kind: .series, isIPTV: false) == ("TV Shows", ""))
+        precondition(HayReelLibrarySelectorLabel.label(sourceName: "Den", kind: .movie, isIPTV: false) == ("Den", "Movies"))
+        precondition(HayReelLibrarySelectorLabel.label(sourceName: "Provider", kind: .series, isIPTV: true) == ("Provider", "IPTV · TV Shows"))
+        precondition(HayReelLibrarySelectorLabel.label(sourceName: "  ", kind: .series, isIPTV: false) == ("TV Shows", ""))
     }
 
     static func cardCaptions() {
-        precondition(HomeFeedMeta.siloSecondLine(for: item("m", year: 2021, subtitle: "2021 · 98m")) == "2021",
+        precondition(HomeFeedMeta.posterSecondLine(for: item("m", year: 2021, subtitle: "2021 · 98m")) == "2021",
                      "Silo shows the year alone under posters")
-        precondition(HomeFeedMeta.siloSecondLine(for: item("m", subtitle: "Action")) == "Action")
-        precondition(HomeFeedMeta.siloSecondLine(for: item("m")) == nil)
-        precondition(HomeFeedMeta.siloSecondLine(for: item("e", kind: .episode, title: "Pilot", series: "Show",
+        precondition(HomeFeedMeta.posterSecondLine(for: item("m", subtitle: "Action")) == "Action")
+        precondition(HomeFeedMeta.posterSecondLine(for: item("m")) == nil)
+        precondition(HomeFeedMeta.posterSecondLine(for: item("e", kind: .episode, title: "Pilot", series: "Show",
                                                            season: 1, episode: 2)) == "S01E02 · Pilot")
     }
 }

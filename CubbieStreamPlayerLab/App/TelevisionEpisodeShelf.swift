@@ -12,9 +12,9 @@ struct TelevisionEpisodeShelf: View {
                         Image(systemName: "play.circle.fill")
                             .accessibilityHidden(true)
                     }
-                    Text(feed.kind.rawValue).font(.siloHeadline).tracking(-0.3)
+                    Text(feed.kind.rawValue).font(.hayHeadline).tracking(-0.3)
                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
-                        .foregroundStyle(SiloColor.secondaryText).accessibilityHidden(true)
+                        .foregroundStyle(HayReelColor.secondaryText).accessibilityHidden(true)
                     Spacer(minLength: 0)
                 }
                 .frame(minHeight: 32).contentShape(Rectangle())
@@ -46,7 +46,7 @@ struct TelevisionEpisodeShelfPage: View {
             }.padding(HomeFeedMetrics.gutter)
         }
         .kyroBottomClearance()
-        .background(SiloColor.background.ignoresSafeArea())
+        .background(HayReelColor.background.ignoresSafeArea())
         .navigationTitle(kind.rawValue)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
@@ -60,26 +60,26 @@ private struct TelevisionEpisodeLink: View {
     var body: some View {
         NavigationLink(value: MovieDetailRoute(movie: entry.series, episode: entry.selection)) {
             VStack(alignment: .leading, spacing: 4) {
-                SiloItemArtwork(item: entry.episode, loader: .unified(runtime, providerID: entry.source.providerID,
+                HayReelItemArtwork(item: entry.episode, loader: .unified(runtime, providerID: entry.source.providerID,
                                                                     expectedScope: entry.artworkScope),
                                 style: .still, targetPixelWidth: 720)
                     .frame(width: HomeFeedMetrics.stillWidth, height: HomeFeedMetrics.stillHeight())
                     .clipped()
                     .overlay(alignment: .topTrailing) {
-                        if entry.episode.isPlayed { SiloWatchedCheck(size: 22).padding(8) }
+                        if entry.episode.isPlayed { HayReelWatchedCheck(size: 22).padding(8) }
                     }
                     .overlay(alignment: .bottom) {
                         if let progress = SeriesEpisodeCaption.progress(for: entry.episode) {
-                            SiloProgressBar(value: progress).padding(.horizontal, 8).padding(.bottom, 7)
+                            HayReelProgressBar(value: progress).padding(.horizontal, 8).padding(.bottom, 7)
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: HomeFeedMetrics.stillRadius, style: .continuous))
-                Text(entry.series.title).font(.siloSubheadline).foregroundStyle(SiloColor.onSurface)
+                Text(entry.series.title).font(.haySubheadline).foregroundStyle(HayReelColor.onSurface)
                     .lineLimit(2, reservesSpace: true)
                 Text(SeriesEpisodeCaption.railTitle(for: entry.episode))
-                    .font(.siloCaption).foregroundStyle(SiloColor.secondaryText).lineLimit(1)
+                    .font(.hayCaption).foregroundStyle(HayReelColor.secondaryText).lineLimit(1)
                 if let metadata = HomeFeedMeta.remaining(for: entry.episode) ?? SeriesEpisodeCaption.railMetadata(for: entry.episode) {
-                    Text(metadata).font(.siloCaption).foregroundStyle(SiloColor.secondaryText).lineLimit(1)
+                    Text(metadata).font(.hayCaption).foregroundStyle(HayReelColor.secondaryText).lineLimit(1)
                 }
             }.frame(width: HomeFeedMetrics.stillWidth, alignment: .leading)
         }.buttonStyle(.plain)

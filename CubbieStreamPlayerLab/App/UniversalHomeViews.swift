@@ -126,18 +126,18 @@ struct HomeServiceBrowse: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     Text("Streaming availability by JustWatch via TMDB. Playback uses your connected libraries.")
-                        .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
+                        .font(.hayCaption).foregroundStyle(HayReelColor.secondaryText)
                     if loading {
-                        ProgressView("Checking more titles…").font(.siloCaption)
+                        ProgressView("Checking more titles…").font(.hayCaption)
                     } else if unavailable {
                         Text("The next pages couldn’t be checked. Verified matches are still available.")
-                            .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
+                            .font(.hayCaption).foregroundStyle(HayReelColor.secondaryText)
                     }
                     let matches = matchingItems
                     let matching = Array(matches.prefix(visibleCount))
                     if matching.isEmpty && !loading {
                         Text(paging?.next.isEmpty == false ? "No matches in the pages checked so far." : "No matching library titles found.")
-                            .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
+                            .font(.hayCaption).foregroundStyle(HayReelColor.secondaryText)
                     }
                     grid("Movies", matching.filter { $0.kind == .movie })
                     grid("TV Shows", matching.filter { $0.kind == .series })
@@ -149,12 +149,12 @@ struct HomeServiceBrowse: View {
                     }
                     if paging?.limited == true {
                         Text("Some availability results exceed the metadata provider’s page limit. Coverage may be incomplete.")
-                            .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
+                            .font(.hayCaption).foregroundStyle(HayReelColor.secondaryText)
                     }
                 }
-                .padding(SiloMetrics.padding)
+                .padding(HayReelMetrics.padding)
             }
-            .background(SiloColor.background)
+            .background(HayReelColor.background)
             .searchable(text: $query, prompt: "Search this service")
             .navigationTitle(service.name)
             .navigationBarTitleDisplayMode(.inline)
@@ -201,8 +201,8 @@ struct HomeServiceBrowse: View {
     @ViewBuilder private func grid(_ title: String, _ titles: [UnifiedLibraryItem]) -> some View {
         if !titles.isEmpty {
             Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: SiloPosterGrid.columns(accessibilitySize: dynamicTypeSize.isAccessibilitySize),
-                      spacing: SiloPosterGrid.rowSpacing) {
+            LazyVGrid(columns: HayReelPosterGrid.columns(accessibilitySize: dynamicTypeSize.isAccessibilitySize),
+                      spacing: HayReelPosterGrid.rowSpacing) {
                 ForEach(titles) { item in
                     Button { selected = item } label: { UnifiedPosterCard(item: item, runtime: runtime) }
                         .buttonStyle(.plain)

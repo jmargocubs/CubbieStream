@@ -156,13 +156,13 @@ private struct MoviesFixtureSource: UnifiedLibraryProviderSource {
         let detail = try source("MovieCinematicDetailView")
         let card = movies.components(separatedBy: "struct MoviePosterLink:").last!
             .components(separatedBy: "private struct MovieResumeCard:").first!
-        precondition(card.components(separatedBy: "SiloGridPosterCard(").count == 2 && !card.contains("Text(item.title)"))
-        precondition(movies.contains(".navigationDestination(for: MovieDetailRoute.self)") && movies.contains("SiloPosterSkeletonCard()"))
-        precondition(!movies.contains("All Libraries") && !movies.contains("SiloSourcePickerSheet"))
+        precondition(card.components(separatedBy: "HayReelGridPosterCard(").count == 2 && !card.contains("Text(item.title)"))
+        precondition(movies.contains(".navigationDestination(for: MovieDetailRoute.self)") && movies.contains("HayReelPosterSkeletonCard()"))
+        precondition(!movies.contains("All Libraries") && !movies.contains("HayReelSourcePickerSheet"))
         precondition(movies.contains("case .recommended:") && movies.contains("case .browse:") && movies.contains("case .collections:"))
         precondition(movies.contains("MovieShelfRoute") && movies.contains("runtime.movieCount()"))
         precondition(movies.contains("No matching movies") && movies.contains("No movies available"))
-        precondition(detail.contains("SiloDetailHero(") && detail.contains("playback.prepareSource(for: item)"))
+        precondition(detail.contains("HayReelDetailHero(") && detail.contains("playback.prepareSource(for: item)"))
         precondition(detail.contains("UnifiedPlaybackFallbackController(") && detail.contains(".navigationTitle(\"Sources\")"))
         precondition(detail.contains("begin(intent, selected: source)") && detail.contains("runtime.playbackSource(for: source)"))
     }

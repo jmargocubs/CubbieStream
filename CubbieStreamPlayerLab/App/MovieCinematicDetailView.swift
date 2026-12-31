@@ -44,14 +44,14 @@ struct MovieCinematicDetailView: View {
     private var display: MediaItem {
         displayedSource.flatMap { metadata[$0.id] } ?? runtime.mediaItem(movie)
     }
-    private var loader: SiloArtworkLoader {
+    private var loader: HayReelArtworkLoader {
         let source = displayedSource
         return .unified(runtime, providerID: source?.providerID, expectedScope: source.flatMap { artworkScopes[$0.id] })
     }
 
     var body: some View {
         GeometryReader { geometry in
-            let heroHeight = SiloDetailScroll.heroHeight(width: geometry.size.width)
+            let heroHeight = HayReelDetailScroll.heroHeight(width: geometry.size.width)
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 32) {
                     hero(width: geometry.size.width)
@@ -59,7 +59,7 @@ struct MovieCinematicDetailView: View {
                 }
                 .padding(.bottom, 40)
             }
-            .coordinateSpace(name: SiloDetailScroll.name)
+            .coordinateSpace(name: HayReelDetailScroll.name)
             .ignoresSafeArea(edges: .top)
             .kyroBottomClearance(base: 82)
             .onScrollGeometryChange(for: Bool.self) { scroll in
@@ -69,11 +69,11 @@ struct MovieCinematicDetailView: View {
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showsNavigationBar = shows }
             }
         }
-        .background { SiloDetailPageSurface { artwork(width: 420) } }
+        .background { HayReelDetailPageSurface { artwork(width: 420) } }
         .navigationTitle(showsNavigationBar ? movie.title : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .toolbarBackground(SiloColor.background, for: .navigationBar)
+        .toolbarBackground(HayReelColor.background, for: .navigationBar)
         .toolbarBackground(showsNavigationBar ? .visible : .hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .task(id: "\(movie.id)|\(runtime.catalogGeneration)|\(revision)") { await loadMetadata() }
@@ -90,28 +90,28 @@ struct MovieCinematicDetailView: View {
     }
 
     private func artwork(width: CGFloat) -> some View {
-        SiloItemArtwork(item: display, loader: loader, style: .hero, targetPixelWidth: width)
+        HayReelItemArtwork(item: display, loader: loader, style: .hero, targetPixelWidth: width)
     }
 
-    private var creditNames: SiloCreditNames {
-        SiloCreditNames(directors: credits.directors.map(\.name), writers: credits.writers.map(\.name),
+    private var creditNames: HayReelCreditNames {
+        HayReelCreditNames(directors: credits.directors.map(\.name), writers: credits.writers.map(\.name),
                         cast: credits.cast.isEmpty ? display.cast.map(\.name) : credits.cast.map(\.name))
     }
 
     private func hero(width: CGFloat) -> some View {
         let item = display
-        return SiloDetailHero(title: movie.title, logo: item.logoURL.map { (urls: [$0], loader: loader) },
-                              eyebrow: SiloDetailPresentation.eyebrow(for: item),
-                              metadata: SiloDetailPresentation.metadataTokens(
-                                facts: SiloDetailPresentation.factsLine(for: item),
-                                source: SiloDetailPresentation.sourceTokens(for: item)),
+        return HayReelDetailHero(title: movie.title, logo: item.logoURL.map { (urls: [$0], loader: loader) },
+                              eyebrow: HayReelDetailPresentation.eyebrow(for: item),
+                              metadata: HayReelDetailPresentation.metadataTokens(
+                                facts: HayReelDetailPresentation.factsLine(for: item),
+                                source: HayReelDetailPresentation.sourceTokens(for: item)),
                               overview: item.overview ?? movie.overview,
-                              creditText: SiloDetailPresentation.creditText(for: .movie, credits: creditNames),
+                              creditText: HayReelDetailPresentation.creditText(for: .movie, credits: creditNames),
                               width: width, artwork: { artwork(width: 1200) }, actions: { actions }) {
             if let error {
-                Text(error).font(.siloCaption).foregroundStyle(SiloColor.onSurface)
+                Text(error).font(.hayCaption).foregroundStyle(HayReelColor.onSurface)
                     .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(SiloColor.error.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+                    .background(HayReelColor.error.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
             }
         }
     }
@@ -119,15 +119,15 @@ struct MovieCinematicDetailView: View {
     private var actions: some View {
         let intent: MoviePlaybackIntent = resumable.isEmpty ? .play : .resume
         return VStack(spacing: 14) {
-            SiloPrimaryPillButton(icon: "play.fill", title: intent.rawValue,
+            HayReelPrimaryPillButton(icon: "play.fill", title: intent.rawValue,
                                   action: { begin(intent) }, progress: resumeFraction)
                 .disabled(starting || sources.isEmpty)
             if !sources.isEmpty {
                 HStack(alignment: .top, spacing: 20) {
                     if !resumable.isEmpty {
-                        SiloLabeledAction(icon: "arrow.counterclockwise", label: "Start Over") { begin(.startOver) }
+                        HayReelLabeledAction(icon: "arrow.counterclockwise", label: "Start Over") { begin(.startOver) }
                     }
-                    SiloLabeledAction(icon: "square.stack", label: "Sources") { choose(.play) }
+                    HayReelLabeledAction(icon: "square.stack", label: "Sources") { choose(.play) }
                 }.disabled(starting)
             }
         }
@@ -139,12 +139,12 @@ struct MovieCinematicDetailView: View {
         return min(1, resumePosition(source) / (Double(duration) * 60))
     }
 
-    private var cast: [SiloCastEntry] {
+    private var cast: [HayReelCastEntry] {
         if !credits.cast.isEmpty {
-            return credits.cast.map { SiloCastEntry(id: "tmdb-\($0.id)", name: $0.name, role: $0.role,
+            return credits.cast.map { HayReelCastEntry(id: "tmdb-\($0.id)", name: $0.name, role: $0.role,
                                                       portrait: .tmdb(path: $0.profilePath), tmdbPersonID: $0.id) }
         }
-        return display.cast.map { SiloCastEntry(id: $0.id, name: $0.name, role: $0.role,
+        return display.cast.map { HayReelCastEntry(id: $0.id, name: $0.name, role: $0.role,
                                                  portrait: .server($0.imageURL), tmdbPersonID: nil) }
     }
 
@@ -152,26 +152,26 @@ struct MovieCinematicDetailView: View {
         VStack(alignment: .leading, spacing: 32) {
             if !cast.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
-                    SiloDetailSectionHeader(title: "Cast & Crew").padding(.horizontal, SiloMetrics.safePadding)
-                    SiloCastRail(cast: cast, loader: loader, service: nil)
+                    HayReelDetailSectionHeader(title: "Cast & Crew").padding(.horizontal, HayReelMetrics.safePadding)
+                    HayReelCastRail(cast: cast, loader: loader, service: nil)
                 }
             }
-            let facts = SiloDetailPresentation.detailFacts(for: display, credits: creditNames)
+            let facts = HayReelDetailPresentation.detailFacts(for: display, credits: creditNames)
             if !facts.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
-                    SiloDetailSectionHeader(title: "Details")
-                    SiloDetailFactsList(facts: facts)
-                }.padding(.horizontal, SiloMetrics.safePadding)
+                    HayReelDetailSectionHeader(title: "Details")
+                    HayReelDetailFactsList(facts: facts)
+                }.padding(.horizontal, HayReelMetrics.safePadding)
             }
             if !related.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
-                    SiloDetailSectionHeader(title: "More Like This").padding(.horizontal, SiloMetrics.safePadding)
+                    HayReelDetailSectionHeader(title: "More Like This").padding(.horizontal, HayReelMetrics.safePadding)
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(alignment: .top, spacing: 14) {
                             ForEach(related) { item in
                                 MoviePosterLink(item: item, runtime: runtime).frame(width: HomeFeedMetrics.posterWidth)
                             }
-                        }.padding(.horizontal, SiloMetrics.safePadding)
+                        }.padding(.horizontal, HayReelMetrics.safePadding)
                     }
                 }
             }
@@ -221,20 +221,20 @@ struct MovieCinematicDetailView: View {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(runtime.providers.first { $0.id == source.providerID }?.name ?? "Source")
-                                .font(.siloSubheadline).foregroundStyle(SiloColor.onSurface)
+                                .font(.haySubheadline).foregroundStyle(HayReelColor.onSurface)
                             let facts = sourceFacts(source)
                             if !facts.isEmpty {
                                 Text(facts.joined(separator: " · "))
-                                    .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
+                                    .font(.hayCaption).foregroundStyle(HayReelColor.secondaryText)
                             }
                             if resumePosition(source) > 0, intent != .startOver {
                                 let seconds = Int(resumePosition(source))
                                 Text(seconds >= 60 ? "Resume at \(HomeFeedMeta.runtime(minutes: seconds / 60))" : "Resume at \(seconds)s")
-                                    .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
+                                    .font(.hayCaption).foregroundStyle(HayReelColor.secondaryText)
                             }
                         }
                         Spacer()
-                        Image(systemName: "play.fill").foregroundStyle(SiloColor.onSurface).accessibilityHidden(true)
+                        Image(systemName: "play.fill").foregroundStyle(HayReelColor.onSurface).accessibilityHidden(true)
                     }
                     .padding(.vertical, 6)
                     .contentShape(Rectangle())

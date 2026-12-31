@@ -326,60 +326,84 @@ struct LiveTVView: View {
     }
 
     /// Quick-tune strip for starred channels while browsing the full guide.
-    /// Shows the current program under each favorite so the rail matches a tuned Live TV dock.
+    /// Shows the current program + progress under each favorite so the rail matches a tuned Live TV dock.
     private var guideFavoritesRail: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("FAVORITES")
-                .font(.caption2.bold())
-                .tracking(1.1)
-                .foregroundStyle(IPTVPalette.textSecondary)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(model.favoriteChannels.prefix(24)) { channel in
-                        let nowTitle = service.currentProgram(for: channel)?.title
-                        let isPlaying = playback.currentLiveChannel?.id == channel.id
-                        Button {
-                            open(channel)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "star.fill")
-                                        .font(.caption2)
-                                        .foregroundStyle(Build111LiveTVAccent.ember)
-                                    Text(channel.name)
-                                        .font(.caption.weight(.semibold))
-                                        .lineLimit(1)
+        TimelineView(.everyMinute) { context in
+            let now = context.date
+            VStack(alignment: .leading, spacing: 6) {
+                Text("FAVORITES")
+                    .font(.caption2.bold())
+                    .tracking(1.1)
+                    .foregroundStyle(IPTVPalette.textSecondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(model.favoriteChannels.prefix(24)) { channel in
+                            let program = service.currentProgram(for: channel, at: now)
+                            let nowTitle = program?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                            let progress = program.map { IPTVGuideProgramText.progress($0, at: now) }
+                            let isPlaying = playback.currentLiveChannel?.id == channel.id
+                            Button {
+                                open(channel)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "star.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(Build111LiveTVAccent.ember)
+                                        Text(channel.name)
+                                            .font(.caption.weight(.semibold))
+                                            .lineLimit(1)
+                                        if isPlaying {
+                                            Image(systemName: "speaker.wave.2.fill")
+                                                .font(.caption2)
+                                                .foregroundStyle(Build111LiveTVAccent.primaryText)
+                                        }
+                                    }
+                                    if !nowTitle.isEmpty {
+                                        Text(nowTitle)
+                                            .font(.caption2)
+                                            .foregroundStyle(IPTVPalette.textSecondary)
+                                            .lineLimit(1)
+                                    }
+                                    if let progress {
+                                        GeometryReader { geo in
+                                            ZStack(alignment: .leading) {
+                                                Capsule().fill(IPTVPalette.textSecondary.opacity(0.25))
+                                                Capsule().fill(Build111LiveTVAccent.primaryText)
+                                                    .frame(width: geo.size.width * progress)
+                                            }
+                                        }
+                                        .frame(height: 3)
+                                        .accessibilityHidden(true)
+                                    }
                                 }
-                                if let nowTitle, !nowTitle.isEmpty {
-                                    Text(nowTitle)
-                                        .font(.caption2)
-                                        .foregroundStyle(IPTVPalette.textSecondary)
-                                        .lineLimit(1)
-                                }
+                                .foregroundStyle(IPTVPalette.textPrimary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .frame(minWidth: 128, alignment: .leading)
+                                .background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(
+                                        isPlaying
+                                            ? Build111LiveTVAccent.primaryText.opacity(0.7)
+                                            : IPTVPalette.textSecondary.opacity(0.25),
+                                        lineWidth: 1)
+                                )
                             }
-                            .foregroundStyle(IPTVPalette.textPrimary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .frame(minWidth: 128, alignment: .leading)
-                            .background(IPTVPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(
-                                    isPlaying
-                                        ? Build111LiveTVAccent.primaryText.opacity(0.7)
-                                        : IPTVPalette.textSecondary.opacity(0.25),
-                                    lineWidth: 1)
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(
+                                nowTitle.isEmpty
+                                    ? "Favorite \(channel.name)"
+                                    : "Favorite \(channel.name), now \(nowTitle)"
                             )
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(
-                            nowTitle.map { "Favorite \(channel.name), now \($0)" } ?? "Favorite \(channel.name)"
-                        )
                     }
                 }
             }
         }
         .accessibilityIdentifier("iptv.guide.favoritesRail")
     }
+
 
     private func selectGuideMode(_ next: LiveTVGuideMode) {
         guard next != guideMode else { return }

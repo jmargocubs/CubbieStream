@@ -286,7 +286,7 @@ struct MediaGridView: View {
                             emptyIcon: kind == .movie ? "film" : "tv", pageControls: pageControls,
                             onRefresh: { await service.refreshLibraries() }) { item, index in
             NavigationLink(value: HomeSelection.library(item)) {
-                SiloGridPosterCard(item: item, loader: .library(service))
+                HayReelGridPosterCard(item: item, loader: .library(service))
             }
             .buttonStyle(.plain)
             .onAppear {

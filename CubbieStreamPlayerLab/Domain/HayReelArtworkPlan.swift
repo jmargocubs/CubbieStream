@@ -54,5 +54,3 @@ enum HayReelArtworkPlan {
     }
 }
 
-typealias SiloArtworkStyle = HayReelArtworkStyle
-typealias SiloArtworkPlan = HayReelArtworkPlan

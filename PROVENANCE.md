@@ -68,12 +68,16 @@ Notifications: local alerts for favorite-team Sports tip-offs, favorite Live TV 
 
 Rooms-style Home: Living Room / Theater / Sports Den / Kids (plus custom). Room switcher on Home chrome; per-room shelf hides + kids-safe mask layered on Customize Home. Settings hub.
 
+### Round 17 — 2026-12-30
+
+Retired temporary `Silo*` UI typealiases / font migration aliases; call sites use `HayReel*` names. `SiloUIPresentationTests` → `HayReelUIPresentationTests`. Live TV guide polish: channel-column Now title chrome; favorites quick-tune rail shows Now progress. Provider/native Silo adapter names unchanged.
+
 ## Remaining adapted (`Adapted from Silo`)
 
-0 Swift files.
+0 Swift files. 0 temporary `Silo*` UI typealiases.
 
-`Legal/Silo/` notices retained for prior-build AGPL obligations until counsel clears removal.
+`Legal/Silo/` notices retained for prior-build AGPL obligations until counsel clears removal. Optional Silo media-server adapter APIs keep `Silo*` names by design.
 
 ## Next
 
-Provider-backed Listen catalogs; remote AI Understory provider; deeper Live TV guide polish. Temporary `Silo*` typealiases can be retired as call sites migrate.
+Provider-backed Listen catalogs; remote AI Understory provider; further Sports Hub polish.

@@ -2,7 +2,6 @@ import SwiftUI
 
 // HayReel chrome: original monochrome OLED tokens for the universal client.
 // Product intent: content carries color; chrome stays near-black, light text, soft glass.
-// Temporary Silo* aliases below keep unreplaced screens compiling until later clean-room rounds.
 
 /// Near-black surfaces and light foregrounds for HayReel chrome.
 enum HayReelColor {
@@ -50,13 +49,6 @@ extension Font {
     static let hayCaption = Font.caption
     static let haySmall = Font.caption2
 
-    // Migration aliases for screens still calling the old font names.
-    static let siloTitle = hayTitle
-    static let siloHeadline = hayHeadline
-    static let siloSubheadline = haySubheadline
-    static let siloBody = hayBody
-    static let siloCaption = hayCaption
-    static let siloSmall = haySmall
 }
 
 extension View {
@@ -65,13 +57,7 @@ extension View {
         modifier(HayReelScaledSystemFont(size: size, weight: weight, design: design, textStyle: textStyle))
     }
 
-    func siloScaledFont(size: CGFloat, weight: Font.Weight = .regular, design: Font.Design? = nil,
-                        relativeTo textStyle: Font.TextStyle) -> some View {
-        hayScaledFont(size: size, weight: weight, design: design, relativeTo: textStyle)
-    }
-
     func hayGlassCapsule() -> some View { modifier(HayReelGlassCapsule()) }
-    func siloGlassCapsule() -> some View { hayGlassCapsule() }
 }
 
 private struct HayReelScaledSystemFont: ViewModifier {
@@ -137,9 +123,3 @@ struct HayReelSecondaryButtonStyle: ButtonStyle {
     }
 }
 
-typealias SiloColor = HayReelColor
-typealias SiloMetrics = HayReelMetrics
-typealias SiloProgressBar = HayReelProgressBar
-typealias SiloGlassCapsule = HayReelGlassCapsule
-typealias SiloPrimaryButtonStyle = HayReelPrimaryButtonStyle
-typealias SiloSecondaryButtonStyle = HayReelSecondaryButtonStyle

@@ -155,9 +155,3 @@ enum HayReelLibrarySelectorLabel {
     }
 }
 
-typealias SiloLibraryTab = HayReelLibraryTab
-typealias SiloFilterChip = HayReelFilterChip
-typealias SiloShelfSource = HayReelShelfSource
-typealias SiloShelfSpec = HayReelShelfSpec
-typealias SiloRecommendedPlan = HayReelRecommendedPlan
-typealias SiloLibrarySelectorLabel = HayReelLibrarySelectorLabel

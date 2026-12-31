@@ -667,18 +667,3 @@ struct HayReelDetailFactsList: View {
     }
 }
 
-typealias SiloDetailScroll = HayReelDetailScroll
-typealias SiloDetailPageSurface = HayReelDetailPageSurface
-typealias SiloDetailHero = HayReelDetailHero
-typealias SiloHeroTitle = HayReelHeroTitle
-typealias SiloLogoTitle = HayReelLogoTitle
-typealias SiloDetailOverview = HayReelDetailOverview
-typealias SiloPrimaryPillButton = HayReelPrimaryPillButton
-typealias SiloLabeledAction = HayReelLabeledAction
-typealias SiloLabeledActionRow = HayReelLabeledActionRow
-typealias SiloLabeledActionColumns = HayReelLabeledActionColumns
-typealias SiloLabeledActionLayout = HayReelLabeledActionLayout
-typealias SiloDetailSectionHeader = HayReelDetailSectionHeader
-typealias SiloCastEntry = HayReelCastEntry
-typealias SiloCastRail = HayReelCastRail
-typealias SiloDetailFactsList = HayReelDetailFactsList

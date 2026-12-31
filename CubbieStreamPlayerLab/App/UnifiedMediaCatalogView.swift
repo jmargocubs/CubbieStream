@@ -26,7 +26,7 @@ struct UnifiedMediaCatalogView: View {
         VStack(spacing: 0) {
             VStack(spacing: 12) {
                 HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(SiloColor.secondaryText)
+                    Image(systemName: "magnifyingglass").foregroundStyle(HayReelColor.secondaryText)
                     TextField("Search titles", text: $search)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .submitLabel(.search)
@@ -34,10 +34,10 @@ struct UnifiedMediaCatalogView: View {
                         Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
                     }
                 }
-                .padding(12).background(SiloColor.surfaceVariant, in: RoundedRectangle(cornerRadius: 12))
+                .padding(12).background(HayReelColor.surfaceVariant, in: RoundedRectangle(cornerRadius: 12))
                 HStack {
                     Text(isRefreshing ? "Refreshing catalogs…" : (refreshMessage ?? "All connected sources"))
-                        .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
+                        .font(.hayCaption).foregroundStyle(HayReelColor.secondaryText)
                     Spacer()
                     Menu {
                         Button("All connected sources") { providerFilter = nil }
@@ -53,25 +53,25 @@ struct UnifiedMediaCatalogView: View {
                         Label(providerFilter.flatMap { id in runtime.providers.first { $0.id == id }?.name } ?? "Sources",
                               systemImage: "line.3.horizontal.decrease.circle")
                     }
-                    .font(.siloCaption)
+                    .font(.hayCaption)
                 }
             }
-            .padding(.horizontal, SiloMetrics.padding).padding(.vertical, 12)
+            .padding(.horizontal, HayReelMetrics.padding).padding(.vertical, 12)
 
             if let error, items.isEmpty {
                 ContentUnavailableView("Catalog unavailable", systemImage: "exclamationmark.triangle",
                                        description: Text(error))
-                Button("Retry") { Task { await load(reset: true) } }.buttonStyle(SiloSecondaryButtonStyle())
+                Button("Retry") { Task { await load(reset: true) } }.buttonStyle(HayReelSecondaryButtonStyle())
             } else if items.isEmpty && (isLoading || runtime.isPreparing) {
-                ProgressView().tint(SiloColor.onSurface).frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView().tint(HayReelColor.onSurface).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if items.isEmpty {
                 ContentUnavailableView(search.isEmpty ? "No titles indexed" : "No matching titles",
                                        systemImage: kind == .movie ? "film" : "tv",
                                        description: Text(runtime.preparationError ?? "Connect a supported source or refresh its catalog."))
             } else {
                 ScrollView {
-                    LazyVGrid(columns: SiloPosterGrid.columns(accessibilitySize: dynamicTypeSize.isAccessibilitySize),
-                              spacing: SiloPosterGrid.rowSpacing) {
+                    LazyVGrid(columns: HayReelPosterGrid.columns(accessibilitySize: dynamicTypeSize.isAccessibilitySize),
+                              spacing: HayReelPosterGrid.rowSpacing) {
                         ForEach(items) { item in
                             Button { selectedItem = item } label: {
                                 UnifiedPosterCard(item: item, runtime: runtime)
@@ -81,14 +81,14 @@ struct UnifiedMediaCatalogView: View {
                         }
                         if isLoading { ProgressView().frame(maxWidth: .infinity) }
                     }
-                    .padding(.horizontal, SiloMetrics.padding).padding(.top, 8)
+                    .padding(.horizontal, HayReelMetrics.padding).padding(.top, 8)
                     .padding(.bottom, HomeFeedMetrics.bottomRunway)
                 }
                 .scrollIndicators(.hidden)
                 .refreshable { await refreshAll() }
             }
         }
-        .background(SiloColor.background)
+        .background(HayReelColor.background)
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .sheet(item: $selectedItem) { item in
             UnifiedMediaDetailView(item: item, runtime: runtime)
@@ -154,7 +154,7 @@ struct UnifiedPosterCard: View {
         let display = displayItem.flatMap { $0.key == key ? $0.item : nil }
             ?? runtime.seededMediaItem(item, availability: source)
             ?? runtime.mediaItem(item, availability: source)
-        SiloGridPosterCard(item: display, loader: .unified(runtime, providerID: source?.providerID))
+        HayReelGridPosterCard(item: display, loader: .unified(runtime, providerID: source?.providerID))
             .task(id: "\(item.id)|\(key)|\(runtime.catalogGeneration)") {
                 let resolved = await runtime.displayMediaItem(item, availability: source)
                 guard !Task.isCancelled, key == runtime.artworkSourceKey(for: source) else { return }
@@ -185,16 +185,16 @@ struct UnifiedMediaDetailView: View {
         NavigationStack {
             List {
                 Section {
-                    SiloItemArtwork(item: display, loader: .unified(runtime, providerID: source?.providerID),
+                    HayReelItemArtwork(item: display, loader: .unified(runtime, providerID: source?.providerID),
                                     style: .hero, targetPixelWidth: 1200)
                         .frame(height: 210).clipShape(RoundedRectangle(cornerRadius: 12))
                     Text(item.title).font(.title2.bold())
                     let metadata = [item.year.map(String.init), item.rating.map { String(format: "%.1f", $0) },
                                     item.runtimeMinutes.map { "\($0) min" }].compactMap { $0 }.joined(separator: " · ")
-                    if !metadata.isEmpty { Text(metadata).foregroundStyle(SiloColor.secondaryText) }
+                    if !metadata.isEmpty { Text(metadata).foregroundStyle(HayReelColor.secondaryText) }
                     if let overview = item.overview, !overview.isEmpty { Text(overview).font(.subheadline) }
                     if let genres = item.genres, !genres.isEmpty {
-                        Text(genres.joined(separator: " · ")).font(.caption).foregroundStyle(SiloColor.secondaryText)
+                        Text(genres.joined(separator: " · ")).font(.caption).foregroundStyle(HayReelColor.secondaryText)
                     }
                 }
                 Section("Available sources") {
@@ -239,7 +239,7 @@ struct UnifiedMediaDetailView: View {
                                     Text(episode.title)
                                     if let identity = episode.episode {
                                         Text("Season \(identity.seasonNumber) · Episode \(identity.episodeNumber)")
-                                            .font(.caption).foregroundStyle(SiloColor.secondaryText)
+                                            .font(.caption).foregroundStyle(HayReelColor.secondaryText)
                                     }
                                 }
                             }
@@ -248,7 +248,7 @@ struct UnifiedMediaDetailView: View {
                 }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
             }
-            .scrollContentBackground(.hidden).background(SiloColor.background)
+            .scrollContentBackground(.hidden).background(HayReelColor.background)
             .navigationTitle("Details").navigationBarTitleDisplayMode(.inline)
             .task(id: item.id) { if item.kind == .series { await loadEpisodes() } }
             .task(id: "\(item.id)|\(key)|\(runtime.catalogGeneration)") {

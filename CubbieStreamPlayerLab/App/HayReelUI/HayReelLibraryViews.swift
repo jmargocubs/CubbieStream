@@ -471,11 +471,3 @@ struct HayReelCollectionDetailView: View {
     }
 }
 
-typealias SiloLibrarySelectorButton = HayReelLibrarySelectorButton
-typealias SiloLibraryTabSelector = HayReelLibraryTabSelector
-typealias SiloLibraryPageControls = HayReelLibraryPageControls
-typealias SiloSourceOption = HayReelSourceOption
-typealias SiloSourcePickerSheet = HayReelSourcePickerSheet
-typealias SiloRecommendedView = HayReelRecommendedView
-typealias SiloCollectionsView = HayReelCollectionsView
-typealias SiloCollectionDetailView = HayReelCollectionDetailView

@@ -30,7 +30,7 @@ struct LiveTVClassicDock: View {
         .background {
             if !usesAccessoryGlass {
                 Capsule().fill(.ultraThinMaterial)
-                    .overlay(Capsule().strokeBorder(SiloColor.outline, lineWidth: 1))
+                    .overlay(Capsule().strokeBorder(HayReelColor.outline, lineWidth: 1))
             }
         }
         .frame(maxWidth: .infinity)

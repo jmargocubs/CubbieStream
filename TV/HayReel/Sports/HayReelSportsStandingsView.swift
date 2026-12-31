@@ -3,6 +3,7 @@ import SwiftUI
 /// Focus-first league standings tables for Apple TV. Reuses ESPN standings
 /// mapping from `SportsFeedMapping` / `SportsHubPresentation` — fresh tvOS chrome.
 struct HayReelSportsStandingsSection: View {
+    private static func teamKey(_ name: String, league: SportsLeague) -> String { "\(league.rawValue)|\(name)" }
     @Environment(HayReelSession.self) private var session
     /// Groups the user has collapsed. Empty until standings arrive, then seeded
     /// so favorite groups (or the first two) start expanded.

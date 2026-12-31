@@ -1118,6 +1118,165 @@ struct FullScreenPlaybackView: View {
     }
 
     var body: some View {
+        playbackSurface
+        .onChange(of: model.diagnostics.currentTime) { _, newValue in
+            if !isScrubbing { scrubPosition = newValue }
+            if let previous = lastObservedPlaybackTime, abs(newValue - previous) > 4 {
+                seekSuppressionUntil = .now.advanced(by: .seconds(30))
+            }
+            lastObservedPlaybackTime = newValue
+            evaluateUpNext()
+            publishWatchTogetherSyncIfNeeded()
+        }
+        .onChange(of: model.isPlaying) { _, playing in
+            controls.setPaused(!playing)
+            publishWatchTogetherSyncIfNeeded(force: true)
+        }
+        .onChange(of: watchTogether.pendingGuestSync?.hostSentAt) { _, _ in
+            Task { await applyPendingWatchTogetherSync() }
+        }
+        .onChange(of: model.diagnostics.state) { _, state in
+            switch state {
+            case .paused, .failed:
+                controls.setPaused(true)
+                playback.refreshPictureInPicture()
+            case .playing:
+                controls.setPaused(false)
+                controls.activity()
+                playback.refreshPictureInPicture()
+            case .ready:
+                playback.refreshPictureInPicture()
+            default:
+                break
+            }
+            if state == .stopped { handleNaturalEnd() }
+            updateUpNextCountdown()
+        }
+        .onChange(of: model.errorMessage) { _, error in
+            if error != nil { controls.setPaused(true) }
+        }
+        .onChange(of: playback.currentItem?.id) { _, _ in
+            upNextTransitionGeneration += 1
+            upNextCountdownGeneration += 1
+            upNextTask?.cancel(); upNextTask = nil; movieRecommendationTask?.cancel()
+            upNextTransitionTask?.cancel()
+            upNextItem = nil; upNextTMDBID = nil; isTransitioningUpNext = false
+            upNextTransitionTask = nil
+            isPreparingNextEpisode = false
+            upNextTriggered.removeAll(); upNextDismissed.removeAll()
+            movieRecommendationRequestedFor.removeAll()
+            movieRecommendationEOFRetried.removeAll(); movieRecommendationInFlight = false
+            nextUpDiagnostic = "Waiting"
+            seekSuppressionUntil = .now
+            nextEpisodeItem = nil; nextEpisodeLookupFailed = false
+            nextEpisodeTriggerRetryUsed = false; nextEpisodeLookupInFlight = false
+            prepareUnderstorySession()
+            Task { await checkNextEpisode() }
+        }
+        .onChange(of: service?.artworkScope) { _, _ in
+            upNextTransitionGeneration += 1
+            upNextCountdownGeneration += 1
+            upNextTask?.cancel(); upNextTask = nil; movieRecommendationTask?.cancel()
+            upNextItem = nil; upNextTMDBID = nil; upNextTriggered.removeAll(); upNextDismissed.removeAll()
+            movieRecommendationRequestedFor.removeAll()
+            movieRecommendationEOFRetried.removeAll(); movieRecommendationInFlight = false
+            nextEpisodeItem = nil
+            nextEpisodeLookupFailed = false; nextEpisodeTriggerRetryUsed = false
+            upNextTransitionTask?.cancel(); upNextTransitionTask = nil; isTransitioningUpNext = false
+            Task { await checkNextEpisode() }
+        }
+        .onChange(of: autoplayNextEpisode) { _, _ in updateUpNextCountdown() }
+        .onChange(of: autoplayRecommendedMovies) { _, _ in updateUpNextCountdown() }
+        .onChange(of: autoplayCountdownSeconds) { _, value in
+            if upNextSeconds > 0 { upNextSeconds = min(30, max(1, value)) }
+        }
+        .onChange(of: isScrubbing) { _, scrubbing in
+            controls.setScrubbing(scrubbing)
+            if scrubbing { seekSuppressionUntil = .now.advanced(by: .seconds(30)) }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                OrientationController.shared.reassertIfNeeded()
+                brightnessSession.begin(current: Double(UIScreen.main.brightness))
+                brightnessLevel = Double(UIScreen.main.brightness)
+            } else if let original = brightnessSession.end() {
+                UIScreen.main.brightness = CGFloat(original)
+            }
+            updateUpNextCountdown()
+        }
+        .task {
+            controls.activity()
+            brightnessSession.begin(current: Double(UIScreen.main.brightness))
+            brightnessLevel = Double(UIScreen.main.brightness)
+            playback.refreshPictureInPicture()
+            playback.fullscreenDidAppear()
+            prepareUnderstorySession()
+            await checkNextEpisode()
+            evaluateUpNext()
+        }
+        .onChange(of: model.diagnostics.duration) { _, _ in
+            prepareUnderstorySession()
+        }
+        .task(id: segmentLoadKey) {
+            let requestKey = segmentLoadKey
+            mediaSegments = []
+            segmentLoad = nil
+            let dismissalKey = "\(service?.artworkScope ?? "none")|\(currentPlayerItem?.id ?? "none")"
+            if segmentDismissalSessionKey != dismissalKey {
+                dismissedSegmentIDs = []
+                segmentDismissalSessionKey = dismissalKey
+            }
+            segmentLoadCompletedKey = nil
+            guard let service, let item = currentPlayerItem, model.diagnostics.duration > 0 else {
+                segmentLoadCompletedKey = requestKey
+                evaluateUpNext()
+                return
+            }
+            let scope = service.artworkScope
+            var loaded = await service.mediaSegments(item: item, duration: model.diagnostics.duration)
+            for (attempt, delay) in MediaSegmentPlaybackPolicy.emptyResponseRetryDelays.enumerated()
+            where MediaSegmentPlaybackPolicy.shouldRetryEmptyResponse(
+                attempt: attempt, hasSegments: !loaded.segments.isEmpty, isCancelled: Task.isCancelled) {
+                // The first answer settles marker loading so the near-end fallback is never held
+                // back by retries; a later non-empty answer still replaces it.
+                if attempt == 0 { applySegmentLoad(loaded, requestKey: requestKey, scope: scope, itemID: item.id) }
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, service.artworkScope == scope,
+                      currentPlayerItem?.id == item.id, segmentLoadKey == requestKey else { return }
+                loaded = await service.mediaSegments(item: item, duration: model.diagnostics.duration, refreshEmpty: true)
+            }
+            applySegmentLoad(loaded, requestKey: requestKey, scope: scope, itemID: item.id)
+        }
+        .onDisappear {
+            upNextTransitionGeneration += 1
+            upNextTask?.cancel()
+            movieRecommendationTask?.cancel()
+            upNextTransitionTask?.cancel()
+            controls.cancelTimer()
+            indicatorTask?.cancel()
+            liveChannelZapSettleTask?.cancel()
+            liveChannelZapPeek = nil
+            liveChannelZapPeekProgress = 0
+            if let original = brightnessSession.end() {
+                UIScreen.main.brightness = CGFloat(original)
+            }
+        }
+        .sheet(isPresented: $showEpisodePicker) {
+            if let context = episodePickerContext, let service {
+                EpisodePickerSheet(
+                    seriesID: context.seriesID,
+                    seriesName: context.seriesName,
+                    currentEpisodeID: currentPlayerItem?.id,
+                    currentSeasonNumber: context.seasonNumber,
+                    service: service,
+                    isPreparing: isPreparingEpisodeSelection,
+                    onSelect: { selectEpisode($0) },
+                    onClose: { showEpisodePicker = false })
+            }
+        }
+    }
+
+    private var playbackSurface: some View {
         GeometryReader { geometry in
             ZStack {
                 Color.black.ignoresSafeArea()
@@ -1312,161 +1471,6 @@ struct FullScreenPlaybackView: View {
             .animation(.easeOut(duration: 0.2), value: indicatorSide)
             .animation(.easeOut(duration: 0.16), value: liveChannelZapPeek?.channelName)
             .animation(.easeInOut(duration: 0.25), value: showSettings)
-        }
-        .onChange(of: model.diagnostics.currentTime) { _, newValue in
-            if !isScrubbing { scrubPosition = newValue }
-            if let previous = lastObservedPlaybackTime, abs(newValue - previous) > 4 {
-                seekSuppressionUntil = .now.advanced(by: .seconds(30))
-            }
-            lastObservedPlaybackTime = newValue
-            evaluateUpNext()
-            publishWatchTogetherSyncIfNeeded()
-        }
-        .onChange(of: model.isPlaying) { _, playing in
-            controls.setPaused(!playing)
-            publishWatchTogetherSyncIfNeeded(force: true)
-        }
-        .onChange(of: watchTogether.pendingGuestSync?.hostSentAt) { _, _ in
-            Task { await applyPendingWatchTogetherSync() }
-        }
-        .onChange(of: model.diagnostics.state) { _, state in
-            switch state {
-            case .paused, .failed:
-                controls.setPaused(true)
-                playback.refreshPictureInPicture()
-            case .playing:
-                controls.setPaused(false)
-                controls.activity()
-                playback.refreshPictureInPicture()
-            case .ready:
-                playback.refreshPictureInPicture()
-            default:
-                break
-            }
-            if state == .stopped { handleNaturalEnd() }
-            updateUpNextCountdown()
-        }
-        .onChange(of: model.errorMessage) { _, error in
-            if error != nil { controls.setPaused(true) }
-        }
-        .onChange(of: playback.currentItem?.id) { _, _ in
-            upNextTransitionGeneration += 1
-            upNextCountdownGeneration += 1
-            upNextTask?.cancel(); upNextTask = nil; movieRecommendationTask?.cancel()
-            upNextTransitionTask?.cancel()
-            upNextItem = nil; upNextTMDBID = nil; isTransitioningUpNext = false
-            upNextTransitionTask = nil
-            isPreparingNextEpisode = false
-            upNextTriggered.removeAll(); upNextDismissed.removeAll()
-            movieRecommendationRequestedFor.removeAll()
-            movieRecommendationEOFRetried.removeAll(); movieRecommendationInFlight = false
-            nextUpDiagnostic = "Waiting"
-            seekSuppressionUntil = .now
-            nextEpisodeItem = nil; nextEpisodeLookupFailed = false
-            nextEpisodeTriggerRetryUsed = false; nextEpisodeLookupInFlight = false
-            prepareUnderstorySession()
-            Task { await checkNextEpisode() }
-        }
-        .onChange(of: service?.artworkScope) { _, _ in
-            upNextTransitionGeneration += 1
-            upNextCountdownGeneration += 1
-            upNextTask?.cancel(); upNextTask = nil; movieRecommendationTask?.cancel()
-            upNextItem = nil; upNextTMDBID = nil; upNextTriggered.removeAll(); upNextDismissed.removeAll()
-            movieRecommendationRequestedFor.removeAll()
-            movieRecommendationEOFRetried.removeAll(); movieRecommendationInFlight = false
-            nextEpisodeItem = nil
-            nextEpisodeLookupFailed = false; nextEpisodeTriggerRetryUsed = false
-            upNextTransitionTask?.cancel(); upNextTransitionTask = nil; isTransitioningUpNext = false
-            Task { await checkNextEpisode() }
-        }
-        .onChange(of: autoplayNextEpisode) { _, _ in updateUpNextCountdown() }
-        .onChange(of: autoplayRecommendedMovies) { _, _ in updateUpNextCountdown() }
-        .onChange(of: autoplayCountdownSeconds) { _, value in
-            if upNextSeconds > 0 { upNextSeconds = min(30, max(1, value)) }
-        }
-        .onChange(of: isScrubbing) { _, scrubbing in
-            controls.setScrubbing(scrubbing)
-            if scrubbing { seekSuppressionUntil = .now.advanced(by: .seconds(30)) }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                OrientationController.shared.reassertIfNeeded()
-                brightnessSession.begin(current: Double(UIScreen.main.brightness))
-                brightnessLevel = Double(UIScreen.main.brightness)
-            } else if let original = brightnessSession.end() {
-                UIScreen.main.brightness = CGFloat(original)
-            }
-            updateUpNextCountdown()
-        }
-        .task {
-            controls.activity()
-            brightnessSession.begin(current: Double(UIScreen.main.brightness))
-            brightnessLevel = Double(UIScreen.main.brightness)
-            playback.refreshPictureInPicture()
-            playback.fullscreenDidAppear()
-            prepareUnderstorySession()
-            await checkNextEpisode()
-            evaluateUpNext()
-        }
-        .onChange(of: model.diagnostics.duration) { _, _ in
-            prepareUnderstorySession()
-        }
-        .task(id: segmentLoadKey) {
-            let requestKey = segmentLoadKey
-            mediaSegments = []
-            segmentLoad = nil
-            let dismissalKey = "\(service?.artworkScope ?? "none")|\(currentPlayerItem?.id ?? "none")"
-            if segmentDismissalSessionKey != dismissalKey {
-                dismissedSegmentIDs = []
-                segmentDismissalSessionKey = dismissalKey
-            }
-            segmentLoadCompletedKey = nil
-            guard let service, let item = currentPlayerItem, model.diagnostics.duration > 0 else {
-                segmentLoadCompletedKey = requestKey
-                evaluateUpNext()
-                return
-            }
-            let scope = service.artworkScope
-            var loaded = await service.mediaSegments(item: item, duration: model.diagnostics.duration)
-            for (attempt, delay) in MediaSegmentPlaybackPolicy.emptyResponseRetryDelays.enumerated()
-            where MediaSegmentPlaybackPolicy.shouldRetryEmptyResponse(
-                attempt: attempt, hasSegments: !loaded.segments.isEmpty, isCancelled: Task.isCancelled) {
-                // The first answer settles marker loading so the near-end fallback is never held
-                // back by retries; a later non-empty answer still replaces it.
-                if attempt == 0 { applySegmentLoad(loaded, requestKey: requestKey, scope: scope, itemID: item.id) }
-                try? await Task.sleep(for: delay)
-                guard !Task.isCancelled, service.artworkScope == scope,
-                      currentPlayerItem?.id == item.id, segmentLoadKey == requestKey else { return }
-                loaded = await service.mediaSegments(item: item, duration: model.diagnostics.duration, refreshEmpty: true)
-            }
-            applySegmentLoad(loaded, requestKey: requestKey, scope: scope, itemID: item.id)
-        }
-        .onDisappear {
-            upNextTransitionGeneration += 1
-            upNextTask?.cancel()
-            movieRecommendationTask?.cancel()
-            upNextTransitionTask?.cancel()
-            controls.cancelTimer()
-            indicatorTask?.cancel()
-            liveChannelZapSettleTask?.cancel()
-            liveChannelZapPeek = nil
-            liveChannelZapPeekProgress = 0
-            if let original = brightnessSession.end() {
-                UIScreen.main.brightness = CGFloat(original)
-            }
-        }
-        .sheet(isPresented: $showEpisodePicker) {
-            if let context = episodePickerContext, let service {
-                EpisodePickerSheet(
-                    seriesID: context.seriesID,
-                    seriesName: context.seriesName,
-                    currentEpisodeID: currentPlayerItem?.id,
-                    currentSeasonNumber: context.seasonNumber,
-                    service: service,
-                    isPreparing: isPreparingEpisodeSelection,
-                    onSelect: { selectEpisode($0) },
-                    onClose: { showEpisodePicker = false })
-            }
         }
     }
 

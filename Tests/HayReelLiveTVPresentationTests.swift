@@ -622,6 +622,61 @@ struct HayReelLiveTVPresentationTests {
         precondition(
             HayReelLiveTVPresentation.topShelfProgrammeReminderBadge(for: .expired) == nil)
 
+        // Guide timeline navigation (Earlier / Later / Tonight / Tomorrow).
+        precondition(HayReelLiveTVPresentation.guideTimelineFollowsLiveClock(anchor: nil))
+        precondition(
+            !HayReelLiveTVPresentation.guideTimelineFollowsLiveClock(
+                anchor: now.addingTimeInterval(7_200)))
+        let later = HayReelLiveTVPresentation.guideTimelineAnchor(
+            shiftingCurrent: nil, byHours: 2, now: now)
+        precondition(abs(later.timeIntervalSince(now) - 7_200) < 1)
+        let earlierFromLater = HayReelLiveTVPresentation.guideTimelineAnchor(
+            shiftingCurrent: later, byHours: -2, now: now)
+        precondition(abs(earlierFromLater.timeIntervalSince(now)) < 1)
+        precondition(
+            HayReelLiveTVPresentation.guideTimelinePresetAnchor(.liveNow, now: now) == nil)
+        let tonight = HayReelLiveTVPresentation.guideTimelinePresetAnchor(.tonight, now: now)!
+        precondition(Calendar.current.component(.hour, from: tonight)
+            == HayReelLiveTVPresentation.guideTonightHour)
+        let tomorrow = HayReelLiveTVPresentation.guideTimelinePresetAnchor(.tomorrow, now: now)!
+        precondition(Calendar.current.isDate(
+            tomorrow, inSameDayAs: Calendar.current.date(byAdding: .day, value: 1, to: now)!))
+        precondition(Calendar.current.component(.hour, from: tomorrow)
+            == HayReelLiveTVPresentation.guideTomorrowMorningHour)
+        precondition(
+            HayReelLiveTVPresentation.guideTimelineSelectedPreset(anchor: nil, now: now)
+                == .liveNow)
+        precondition(
+            HayReelLiveTVPresentation.guideTimelineSelectedPreset(anchor: tonight, now: now)
+                == .tonight)
+        precondition(
+            HayReelLiveTVPresentation.guideTimelineSelectedPreset(anchor: tomorrow, now: now)
+                == .tomorrow)
+        precondition(
+            HayReelLiveTVPresentation.guideTimelineSelectedPreset(
+                anchor: now.addingTimeInterval(3 * 3_600), now: now) == nil)
+        let liveCaption = HayReelLiveTVPresentation.guideTimelineWindowCaption(
+            start: now.addingTimeInterval(-3_600),
+            end: now.addingTimeInterval(12 * 3_600),
+            followsLive: true,
+            now: now)
+        precondition(liveCaption.hasPrefix("Live ·"))
+        let shiftedCaption = HayReelLiveTVPresentation.guideTimelineWindowCaption(
+            start: tonight,
+            end: tonight.addingTimeInterval(12 * 3_600),
+            followsLive: false,
+            now: now)
+        precondition(shiftedCaption.hasPrefix("Showing "))
+        precondition(
+            HayReelLiveTVPresentation.guideTimelineShiftAccessibilityLabel(hours: -2)
+                == "Earlier, 2 hours")
+        precondition(
+            HayReelLiveTVPresentation.guideTimelineShiftAccessibilityLabel(hours: 2)
+                == "Later, 2 hours")
+        precondition(
+            HayReelLiveTVPresentation.guideEarlierButtonTitle == "Earlier")
+        precondition(HayReelLiveTVPresentation.guideLaterButtonTitle == "Later")
+
         print("HayReelLiveTVPresentationTests passed")
     }
 }

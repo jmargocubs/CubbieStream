@@ -920,6 +920,52 @@ struct SportsHubTests {
         precondition(
             SportsHubPresentation.topShelfTipOffReminderBadge(for: .expired) == nil)
 
+        // Tonight skim (Scores & Schedule evening tip-offs).
+        var eveningComponents = Calendar.current.dateComponents(
+            [.year, .month, .day], from: now)
+        eveningComponents.hour = 19
+        eveningComponents.minute = 30
+        let eveningStart = Calendar.current.date(from: eveningComponents) ?? now
+        var afternoonComponents = eveningComponents
+        afternoonComponents.hour = 14
+        afternoonComponents.minute = 0
+        let afternoonStart = Calendar.current.date(from: afternoonComponents) ?? now
+        let eveningGame = SportsFeedGame(
+            id: "fixture.tonight", league: .nba, away: "Miami Heat", home: "Chicago Bulls",
+            start: eveningStart, state: .scheduled, awayScore: nil, homeScore: nil,
+            status: nil, venue: nil, broadcast: "ESPN", source: "fixture", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [], sets: [], channels: [])
+        let afternoonGame = SportsFeedGame(
+            id: "fixture.afternoon", league: .nba, away: "Boston Celtics",
+            home: "Los Angeles Lakers",
+            start: afternoonStart, state: .scheduled, awayScore: nil, homeScore: nil,
+            status: nil, venue: nil, broadcast: nil, source: "fixture", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [], sets: [], channels: [])
+        precondition(
+            SportsHubPresentation.isTonightGame(eveningGame, on: now))
+        precondition(
+            !SportsHubPresentation.isTonightGame(afternoonGame, on: now))
+        let tonightCatalog = [afternoonGame, eveningGame, liveScored]
+        precondition(
+            SportsHubPresentation.scheduleTonightCount(in: tonightCatalog, day: now) == 1)
+        let tonightOnly = SportsHubPresentation.filteredScheduleGames(
+            tonightCatalog, tonightOnly: true, day: now)
+        precondition(tonightOnly.map(\.id) == [eveningGame.id])
+        precondition(
+            SportsHubPresentation.filteredScheduleGames(
+                tonightCatalog, tonightOnly: false, day: now
+            ).count == 3)
+        precondition(
+            SportsHubPresentation.scheduleTonightBadgeTitle(count: 2, enabled: true)
+                == "2 TONIGHT")
+        precondition(
+            SportsHubPresentation.scheduleTonightBadgeTitle(count: 2, enabled: false) == nil)
+        precondition(
+            SportsHubPresentation.scheduleTonightEmptyMessage(dayLabel: "Today")
+                == "No evening tip-offs on Today.")
+        precondition(
+            SportsHubPresentation.scheduleTonightChipTitle == "Tonight")
+
         print("SportsHubTests passed")
     }
 }

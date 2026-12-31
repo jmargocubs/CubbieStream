@@ -10,6 +10,8 @@ struct HayReelSportsHubView: View {
     @State private var scheduleFocus: SportsHubPresentation.ScheduleFocusFilter = .all
     /// Scores & Schedule status skim: All / Live / Upcoming / Final.
     @State private var scheduleStatus: SportsHubPresentation.ScheduleStatusFilter = .all
+    /// Scores & Schedule evening skim (tip-offs at/after 5 PM on the selected day).
+    @State private var scheduleTonightOnly = false
 
     var body: some View {
         ScrollView(.vertical) {
@@ -43,10 +45,12 @@ struct HayReelSportsHubView: View {
         .onChange(of: session.selectedLeague) { _, _ in
             scheduleFocus = .all
             scheduleStatus = .all
+            scheduleTonightOnly = false
             Task { await session.refreshSportsFeed() }
         }
         .onChange(of: session.selectedSportsDay) { _, _ in
             scheduleStatus = .all
+            scheduleTonightOnly = false
         }
         .onChange(of: session.selectedSoccerKey) { _, _ in
             Task { await session.refreshSportsFeed() }
@@ -537,12 +541,22 @@ struct HayReelSportsHubView: View {
             teamKey: HayReelSession.teamKey
         )
         let statusCounts = SportsHubPresentation.scheduleStatusCounts(in: focusFiltered)
-        let games = SportsHubPresentation.filteredScheduleGames(
+        let statusFiltered = SportsHubPresentation.filteredScheduleGames(
             focusFiltered,
             status: scheduleStatus
         )
+        let tonightCount = SportsHubPresentation.scheduleTonightCount(
+            in: statusFiltered,
+            day: session.selectedSportsDay
+        )
+        let games = SportsHubPresentation.filteredScheduleGames(
+            statusFiltered,
+            tonightOnly: scheduleTonightOnly,
+            day: session.selectedSportsDay
+        )
         let showScheduleFilters = !session.favoriteTeams.isEmpty || !session.favoriteLeagues.isEmpty
         let showStatusFilters = !scoped.isEmpty
+        let showTonightFilter = tonightCount > 0 || scheduleTonightOnly
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline, spacing: 16) {
                 HayReelSectionHeader(
@@ -554,7 +568,9 @@ struct HayReelSportsHubView: View {
                         shownCount: games.count,
                         favoriteMatchCount: favoriteMatchCount,
                         leagueMatchCount: leagueMatchCount,
-                        statusCounts: statusCounts
+                        statusCounts: statusCounts,
+                        tonightCount: scheduleTonightOnly ? games.count : tonightCount,
+                        tonightOnly: scheduleTonightOnly
                     )
                 )
                 if scheduleFocus != .myLeagues,
@@ -585,12 +601,24 @@ struct HayReelSportsHubView: View {
                 }
                 if let badge = SportsHubPresentation.scheduleStatusBadgeTitle(
                     status: scheduleStatus,
-                    count: games.count
+                    count: statusFiltered.count
                 ) {
                     Text(badge)
                         .font(.caption.weight(.bold))
                         .tracking(0.4)
                         .foregroundStyle(HayReelTheme.live)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(HayReelTheme.surfaceElevated, in: Capsule())
+                }
+                if let badge = SportsHubPresentation.scheduleTonightBadgeTitle(
+                    count: scheduleTonightOnly ? games.count : tonightCount,
+                    enabled: scheduleTonightOnly
+                ) {
+                    Text(badge)
+                        .font(.caption.weight(.bold))
+                        .tracking(0.4)
+                        .foregroundStyle(HayReelTheme.highlight)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(HayReelTheme.surfaceElevated, in: Capsule())
@@ -657,6 +685,23 @@ struct HayReelSportsHubView: View {
                 .accessibilityIdentifier("hayreel.sports.schedule.status")
             }
 
+            if showTonightFilter {
+                HStack(spacing: 16) {
+                    scheduleFilterChip(
+                        title: SportsHubPresentation.scheduleTonightChipTitle
+                            + (tonightCount > 0 ? " (\(tonightCount))" : ""),
+                        selected: scheduleTonightOnly
+                    ) {
+                        scheduleTonightOnly.toggle()
+                    }
+                    .accessibilityIdentifier("hayreel.sports.schedule.tonight")
+                    Spacer(minLength: 0)
+                }
+                .focusSection()
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("hayreel.sports.schedule.tonightRow")
+            }
+
             if session.feedLoading && scoped.isEmpty {
                 ProgressView("Loading \(dayLabel)…")
                     .tint(HayReelTheme.accent)
@@ -670,6 +715,10 @@ struct HayReelSportsHubView: View {
                     .foregroundStyle(HayReelTheme.textSecondary)
             } else if focusFiltered.isEmpty, scheduleFocus == .myLeagues {
                 Text("No followed leagues are on the \(dayLabel) scoreboard.")
+                    .font(.title3)
+                    .foregroundStyle(HayReelTheme.textSecondary)
+            } else if games.isEmpty, scheduleTonightOnly {
+                Text(SportsHubPresentation.scheduleTonightEmptyMessage(dayLabel: dayLabel))
                     .font(.title3)
                     .foregroundStyle(HayReelTheme.textSecondary)
             } else if games.isEmpty, scheduleStatus != .all {
@@ -739,7 +788,9 @@ struct HayReelSportsHubView: View {
         shownCount: Int,
         favoriteMatchCount: Int,
         leagueMatchCount: Int,
-        statusCounts: (live: Int, upcoming: Int, final: Int)
+        statusCounts: (live: Int, upcoming: Int, final: Int),
+        tonightCount: Int,
+        tonightOnly: Bool
     ) -> String {
         if session.feedLoading, scopedCount == 0 {
             return "Loading \(dayLabel)…"
@@ -778,25 +829,34 @@ struct HayReelSportsHubView: View {
             if statusCounts.final > 0 {
                 parts.append("\(statusCounts.final) final")
             }
+            if !tonightOnly, tonightCount > 0 {
+                parts.append("\(tonightCount) tonight")
+            }
             base = parts.joined(separator: " · ")
         }
-        guard scheduleStatus != .all, focusCount > 0 else { return base }
-        switch scheduleStatus {
-        case .live:
-            return shownCount == 0
-                ? "\(base) · no live"
-                : "\(base) · \(shownCount) live"
-        case .upcoming:
-            return shownCount == 0
-                ? "\(base) · no upcoming"
-                : "\(base) · \(shownCount) upcoming"
-        case .final:
-            return shownCount == 0
-                ? "\(base) · no finals"
-                : "\(base) · \(shownCount) final"
-        case .all:
-            return base
+        var line = base
+        if scheduleStatus != .all, focusCount > 0 {
+            switch scheduleStatus {
+            case .live:
+                line = shownCount == 0
+                    ? "\(base) · no live"
+                    : "\(base) · \(shownCount) live"
+            case .upcoming:
+                line = shownCount == 0
+                    ? "\(base) · no upcoming"
+                    : "\(base) · \(shownCount) upcoming"
+            case .final:
+                line = shownCount == 0
+                    ? "\(base) · no finals"
+                    : "\(base) · \(shownCount) final"
+            case .all:
+                line = base
+            }
         }
+        guard tonightOnly else { return line }
+        return shownCount == 0
+            ? "\(line) · no evening tip-offs"
+            : "\(line) · \(shownCount) tonight"
     }
 
     private func scheduleStatusEmptyMessage(dayLabel: String) -> String {

@@ -24,10 +24,12 @@ struct HayReelGuideRow: View {
                     .offset(x: cell.x)
             }
 
-            Rectangle()
-                .fill(HayReelTheme.live.opacity(0.85))
-                .frame(width: 2, height: HayReelTheme.guideRowHeight)
-                .offset(x: timeline.x(for: now))
+            if timeline.interval.contains(now) {
+                Rectangle()
+                    .fill(HayReelTheme.live.opacity(0.85))
+                    .frame(width: 2, height: HayReelTheme.guideRowHeight)
+                    .offset(x: timeline.x(for: now))
+            }
         }
         .frame(width: timeline.width, height: HayReelTheme.guideRowHeight, alignment: .leading)
         .overlay(alignment: .bottom) {

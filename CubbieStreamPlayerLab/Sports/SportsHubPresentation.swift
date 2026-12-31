@@ -1181,4 +1181,53 @@ enum SportsHubPresentation {
         case .expired: return nil
         }
     }
+
+    // MARK: - Tonight skim (Scores & Schedule)
+
+    /// Local hour when the living-room "Tonight" skim begins (5:00 PM).
+    static var scheduleTonightHour: Int { 17 }
+
+    static var scheduleTonightChipTitle: String { "Tonight" }
+
+    /// True when the tip-off falls on `day` at or after the Tonight hour.
+    /// Live games that already tip after the hour also match so evening scoreboards stay visible.
+    static func isTonightGame(
+        _ game: SportsFeedGame,
+        on day: Date,
+        calendar: Calendar = .current
+    ) -> Bool {
+        guard calendar.isDate(game.start, inSameDayAs: day) else { return false }
+        return calendar.component(.hour, from: game.start) >= scheduleTonightHour
+    }
+
+    /// Scores & Schedule list after an optional Tonight skim.
+    static func filteredScheduleGames(
+        _ games: [SportsFeedGame],
+        tonightOnly: Bool,
+        day: Date,
+        calendar: Calendar = .current
+    ) -> [SportsFeedGame] {
+        guard tonightOnly else { return games }
+        return games.filter { isTonightGame($0, on: day, calendar: calendar) }
+    }
+
+    static func scheduleTonightCount(
+        in games: [SportsFeedGame],
+        day: Date,
+        calendar: Calendar = .current
+    ) -> Int {
+        games.reduce(0) { partial, game in
+            partial + (isTonightGame(game, on: day, calendar: calendar) ? 1 : 0)
+        }
+    }
+
+    /// Compact Tonight skim badge (nil when off or empty).
+    static func scheduleTonightBadgeTitle(count: Int, enabled: Bool) -> String? {
+        guard enabled, count > 0 else { return nil }
+        return count == 1 ? "1 TONIGHT" : "\(count) TONIGHT"
+    }
+
+    static func scheduleTonightEmptyMessage(dayLabel: String) -> String {
+        "No evening tip-offs on \(dayLabel)."
+    }
 }

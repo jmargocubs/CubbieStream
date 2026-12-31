@@ -9,6 +9,8 @@ struct HayReelLiveTVGuideView: View {
     /// Inspected guide programme (upcoming / earlier). Nil keeps the channel NOW dock.
     @State private var selectedProgramID: String?
     @State private var now = Date.now
+    /// Manual timeline center. `nil` follows the live clock (auto-rebuild + Jump to Now).
+    @State private var timelineAnchor: Date?
     @State private var timeline: IPTVGuideTimeline = IPTVGuideTimeline(
         now: .now,
         timeZone: .current,
@@ -24,6 +26,14 @@ struct HayReelLiveTVGuideView: View {
     @FocusState private var focusedListChannelID: String?
 
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
+
+    private var followsLiveClock: Bool {
+        HayReelLiveTVPresentation.guideTimelineFollowsLiveClock(anchor: timelineAnchor)
+    }
+
+    private var selectedTimelinePreset: HayReelLiveTVPresentation.GuideTimelinePreset? {
+        HayReelLiveTVPresentation.guideTimelineSelectedPreset(anchor: timelineAnchor, now: now)
+    }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -68,12 +78,9 @@ struct HayReelLiveTVGuideView: View {
         .navigationTitle("Live TV")
         .onReceive(clock) { date in
             now = date
-            if timeline.needsRebuild(at: date) {
-                timeline = IPTVGuideTimeline(
-                    now: date,
-                    timeZone: .current,
-                    pointsPerMinute: HayReelTheme.guidePointsPerMinute
-                )
+            // Only auto-rebuild when following live time — manual Earlier/Later/Tonight windows stay put.
+            if followsLiveClock, timeline.needsRebuild(at: date) {
+                rebuildTimeline(around: date)
             }
         }
         .onAppear {
@@ -114,43 +121,114 @@ struct HayReelLiveTVGuideView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Guide")
-                    .font(.largeTitle.weight(.bold))
-                    .foregroundStyle(HayReelTheme.textPrimary)
-                Text(session.usingPreviewCatalog
-                     ? "Preview channels — focus a row to tune (AetherEngine). Up/Down zaps while playing."
-                     : "\(session.visibleChannels.count) channels · \(guideMode.rawValue)")
-                    .font(.callout)
-                    .foregroundStyle(HayReelTheme.textSecondary)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Guide")
+                        .font(.largeTitle.weight(.bold))
+                        .foregroundStyle(HayReelTheme.textPrimary)
+                    Text(session.usingPreviewCatalog
+                         ? "Preview channels — focus a row to tune (AetherEngine). Up/Down zaps while playing."
+                         : "\(session.visibleChannels.count) channels · \(guideMode.rawValue)")
+                        .font(.callout)
+                        .foregroundStyle(HayReelTheme.textSecondary)
+                    Text(
+                        HayReelLiveTVPresentation.guideTimelineWindowCaption(
+                            start: timeline.start,
+                            end: timeline.end,
+                            followsLive: followsLiveClock,
+                            now: now
+                        )
+                    )
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(followsLiveClock ? HayReelTheme.live : HayReelTheme.highlight)
+                    .accessibilityIdentifier("hayreel.live.guide.timelineCaption")
+                }
+                Spacer()
+                guideModePicker
+                Button {
+                    showsChannelNumberPad = true
+                } label: {
+                    Label(HayReelLiveTVPresentation.channelNumberPadTitle, systemImage: "number")
+                        .font(.headline)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("Enter channel number")
+                .accessibilityIdentifier("hayreel.live.guide.channelPad")
+                Button {
+                    jumpGuideToLiveNow()
+                } label: {
+                    Label("Jump to Now", systemImage: "location.fill")
+                        .font(.headline)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("hayreel.live.guide.jumpNow")
+                Text(now.formatted(date: .omitted, time: .shortened))
+                    .font(.title2.monospacedDigit())
+                    .foregroundStyle(HayReelTheme.accent)
             }
-            Spacer()
-            guideModePicker
-            Button {
-                showsChannelNumberPad = true
-            } label: {
-                Label(HayReelLiveTVPresentation.channelNumberPadTitle, systemImage: "number")
-                    .font(.headline)
-            }
-            .buttonStyle(.bordered)
-            .accessibilityLabel("Enter channel number")
-            .accessibilityIdentifier("hayreel.live.guide.channelPad")
-            Button {
-                session.requestGuideJumpToNow(channelID: focusedChannelID ?? session.recentChannelIDs.first)
-            } label: {
-                Label("Jump to Now", systemImage: "location.fill")
-                    .font(.headline)
-            }
-            .buttonStyle(.bordered)
-            Text(now.formatted(date: .omitted, time: .shortened))
-                .font(.title2.monospacedDigit())
-                .foregroundStyle(HayReelTheme.accent)
+            timelineNavigationStrip
         }
         .padding(.horizontal, 60)
         .padding(.top, 28)
         .padding(.bottom, 12)
         .focusSection()
+    }
+
+    private var timelineNavigationStrip: some View {
+        HStack(spacing: 14) {
+            Button {
+                shiftTimeline(byHours: -2)
+            } label: {
+                Label(
+                    HayReelLiveTVPresentation.guideEarlierButtonTitle,
+                    systemImage: "chevron.left"
+                )
+                .font(.headline)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            }
+            .buttonStyle(.card)
+            .accessibilityLabel(
+                HayReelLiveTVPresentation.guideTimelineShiftAccessibilityLabel(hours: -2)
+            )
+            .accessibilityIdentifier("hayreel.live.guide.earlier")
+
+            ForEach(HayReelLiveTVPresentation.GuideTimelinePreset.allCases) { preset in
+                Button {
+                    applyTimelinePreset(preset)
+                } label: {
+                    Text(preset.rawValue)
+                        .font(.headline)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.card)
+                .tint(selectedTimelinePreset == preset ? HayReelTheme.accent : HayReelTheme.textSecondary)
+                .accessibilityIdentifier("hayreel.live.guide.preset.\(preset.rawValue.lowercased())")
+            }
+
+            Button {
+                shiftTimeline(byHours: 2)
+            } label: {
+                Label(
+                    HayReelLiveTVPresentation.guideLaterButtonTitle,
+                    systemImage: "chevron.right"
+                )
+                .font(.headline)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            }
+            .buttonStyle(.card)
+            .accessibilityLabel(
+                HayReelLiveTVPresentation.guideTimelineShiftAccessibilityLabel(hours: 2)
+            )
+            .accessibilityIdentifier("hayreel.live.guide.later")
+
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("hayreel.live.guide.timelineNav")
     }
 
     private var guideModePicker: some View {
@@ -663,7 +741,8 @@ struct HayReelLiveTVGuideView: View {
     }
 
     private func timelineHeader(width: CGFloat) -> some View {
-        ZStack(alignment: .leading) {
+        let scrollCenter = timelineAnchor ?? now
+        return ZStack(alignment: .leading) {
             Rectangle()
                 .fill(HayReelTheme.surface.opacity(0.9))
                 .frame(width: width, height: 44)
@@ -673,11 +752,13 @@ struct HayReelLiveTVGuideView: View {
                     .foregroundStyle(tick.isHour ? HayReelTheme.textPrimary : HayReelTheme.textSecondary)
                     .offset(x: timeline.x(for: tick.date) + 6)
             }
-            nowNeedle(height: 44)
+            if timeline.interval.contains(now) {
+                nowNeedle(height: 44)
+            }
             Color.clear
                 .frame(width: 1, height: 1)
                 .id(Self.nowLeadingID)
-                .offset(x: timeline.scrollOffset(showing: now))
+                .offset(x: timeline.scrollOffset(showing: scrollCenter))
         }
         .frame(width: width, height: 44, alignment: .leading)
         .clipped()
@@ -840,17 +921,54 @@ struct HayReelLiveTVGuideView: View {
 
     private func applyGuideJump() {
         selectedProgramID = nil
-        timeline = IPTVGuideTimeline(
-            now: now,
-            timeZone: .current,
-            pointsPerMinute: HayReelTheme.guidePointsPerMinute
-        )
+        timelineAnchor = nil
+        rebuildTimeline(around: now)
         if let channelID = session.guideJumpChannelID,
            session.visibleChannels.contains(where: { $0.id == channelID }) {
             focusedChannelID = channelID
         } else if focusedChannelID == nil {
             focusedChannelID = session.visibleChannels.first?.id
         }
+    }
+
+    private func jumpGuideToLiveNow() {
+        timelineAnchor = nil
+        session.requestGuideJumpToNow(
+            channelID: focusedChannelID ?? session.recentChannelIDs.first
+        )
+    }
+
+    private func shiftTimeline(byHours hours: Int) {
+        selectedProgramID = nil
+        timelineAnchor = HayReelLiveTVPresentation.guideTimelineAnchor(
+            shiftingCurrent: timelineAnchor,
+            byHours: hours,
+            now: now
+        )
+        rebuildTimeline(around: timelineAnchor ?? now)
+    }
+
+    private func applyTimelinePreset(
+        _ preset: HayReelLiveTVPresentation.GuideTimelinePreset
+    ) {
+        selectedProgramID = nil
+        timelineAnchor = HayReelLiveTVPresentation.guideTimelinePresetAnchor(
+            preset, now: now)
+        if preset == .liveNow {
+            session.requestGuideJumpToNow(
+                channelID: focusedChannelID ?? session.recentChannelIDs.first
+            )
+            return
+        }
+        rebuildTimeline(around: timelineAnchor ?? now)
+    }
+
+    private func rebuildTimeline(around center: Date) {
+        timeline = IPTVGuideTimeline(
+            now: center,
+            timeZone: .current,
+            pointsPerMinute: HayReelTheme.guidePointsPerMinute
+        )
     }
 
     private func performScrollJump(using proxy: ScrollViewProxy) {

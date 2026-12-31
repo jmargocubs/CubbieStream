@@ -1163,4 +1163,118 @@ enum HayReelLiveTVPresentation {
         case .expired: return nil
         }
     }
+
+    // MARK: - Guide timeline navigation
+
+    /// Focus-first Earlier / Later step on the living-room guide.
+    static var guideTimelineShiftSeconds: TimeInterval { 2 * 60 * 60 }
+
+    /// Local hour for the Tonight preset (7:00 PM).
+    static var guideTonightHour: Int { 19 }
+
+    /// Local hour for the Tomorrow morning preset (8:00 AM).
+    static var guideTomorrowMorningHour: Int { 8 }
+
+    static var guideEarlierButtonTitle: String { "Earlier" }
+    static var guideLaterButtonTitle: String { "Later" }
+    static var guideTonightButtonTitle: String { "Tonight" }
+    static var guideTomorrowButtonTitle: String { "Tomorrow" }
+
+    /// Named guide window presets. `liveNow` clears any manual anchor.
+    enum GuideTimelinePreset: String, CaseIterable, Identifiable, Sendable {
+        case liveNow = "Now"
+        case tonight = "Tonight"
+        case tomorrow = "Tomorrow"
+
+        var id: String { rawValue }
+    }
+
+    /// `nil` means the guide follows the live clock (auto-rebuild allowed).
+    static func guideTimelineFollowsLiveClock(anchor: Date?) -> Bool {
+        anchor == nil
+    }
+
+    /// Shift an existing (or live) anchor by a whole-hour step.
+    static func guideTimelineAnchor(
+        shiftingCurrent anchor: Date?,
+        byHours hours: Int,
+        now: Date = .now
+    ) -> Date {
+        let base = anchor ?? now
+        return base.addingTimeInterval(TimeInterval(hours) * 3_600)
+    }
+
+    /// Resolve a named preset to a timeline anchor. `liveNow` returns nil (follow clock).
+    static func guideTimelinePresetAnchor(
+        _ preset: GuideTimelinePreset,
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) -> Date? {
+        switch preset {
+        case .liveNow:
+            return nil
+        case .tonight:
+            return guideClockDate(
+                on: now, hour: guideTonightHour, minute: 0, calendar: calendar)
+        case .tomorrow:
+            let tomorrow = calendar.date(byAdding: .day, value: 1, to: now) ?? now
+            return guideClockDate(
+                on: tomorrow, hour: guideTomorrowMorningHour, minute: 0, calendar: calendar)
+        }
+    }
+
+    /// Which preset chip matches the current anchor. `nil` when Earlier/Later left a custom window.
+    static func guideTimelineSelectedPreset(
+        anchor: Date?,
+        now: Date = .now,
+        calendar: Calendar = .current,
+        tolerance: TimeInterval = 30 * 60
+    ) -> GuideTimelinePreset? {
+        guard let anchor else { return .liveNow }
+        let tonight = guideTimelinePresetAnchor(.tonight, now: now, calendar: calendar)
+        let tomorrow = guideTimelinePresetAnchor(.tomorrow, now: now, calendar: calendar)
+        if let tonight, abs(anchor.timeIntervalSince(tonight)) <= tolerance {
+            return .tonight
+        }
+        if let tomorrow, abs(anchor.timeIntervalSince(tomorrow)) <= tolerance {
+            return .tomorrow
+        }
+        return nil
+    }
+
+    /// Compact window caption under the Guide header.
+    static func guideTimelineWindowCaption(
+        start: Date,
+        end: Date,
+        followsLive: Bool,
+        now: Date = .now
+    ) -> String {
+        if followsLive {
+            return "Live · \(now.formatted(date: .omitted, time: .shortened))"
+        }
+        let startText = start.formatted(date: .abbreviated, time: .shortened)
+        let endText = end.formatted(date: .omitted, time: .shortened)
+        return "Showing \(startText) – \(endText)"
+    }
+
+    /// Accessibility label for the Earlier / Later controls.
+    static func guideTimelineShiftAccessibilityLabel(hours: Int) -> String {
+        if hours < 0 {
+            return "Earlier, \(abs(hours)) hours"
+        }
+        return "Later, \(hours) hours"
+    }
+
+    private static func guideClockDate(
+        on day: Date,
+        hour: Int,
+        minute: Int,
+        calendar: Calendar
+    ) -> Date {
+        var components = calendar.dateComponents([.year, .month, .day], from: day)
+        components.hour = hour
+        components.minute = minute
+        components.second = 0
+        return calendar.date(from: components) ?? day
+    }
 }

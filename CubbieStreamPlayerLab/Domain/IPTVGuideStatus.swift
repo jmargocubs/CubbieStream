@@ -1,6 +1,6 @@
 import Foundation
 
-// Kyro X guide import status (Build 4 "IPTV EPG repair"). Original Kyro X code.
+// HayReel guide import status (Build 4 "IPTV EPG repair"). Original HayReel code.
 // Before Build 4 a guide that downloaded fine but matched nothing was recorded as a successful,
 // empty import, and a failure lived only in `IPTVImportProgress` (memory), so after a relaunch the
 // Guide could only say "Program guide unavailable" with no reason. This status is small, persisted
@@ -118,7 +118,7 @@ enum IPTVGuideFailure {
         case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff:
             return .failed(.network, "No internet connection while loading the guide.", now: now)
         case .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost:
-            return .failed(.network, "Kyro X could not reach the provider's server.", now: now)
+            return .failed(.network, "HayReel could not reach the provider's server.", now: now)
         case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
              .serverCertificateHasUnknownRoot, .appTransportSecurityRequiresSecureConnection:
             return .failed(.network, "The secure connection to the provider failed.", now: now)
@@ -178,7 +178,7 @@ enum IPTVGuideOutcome {
         } else if result.hitProgramLimit {
             status.state = .partial
             status.reason = .limitReached
-            status.message = "The guide is larger than Kyro X keeps (\(result.programs.count.formatted()) programmes); some channels may have no listings."
+            status.message = "The guide is larger than HayReel keeps (\(result.programs.count.formatted()) programmes); some channels may have no listings."
         }
         return status
     }

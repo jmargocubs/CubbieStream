@@ -334,7 +334,7 @@ struct EmbyDeviceProfile: Encodable {
     }
 
     static let aetherEngine = EmbyDeviceProfile(
-        name: "KyroX-AetherEngine",
+        name: "HayReel",
         maxStreamingBitrate: 140_000_000,
         directPlayProfiles: [
             EmbyDirectPlayProfile(

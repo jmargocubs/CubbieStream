@@ -160,7 +160,7 @@ enum ArtworkDiagnostics {
         let flashEvents = flashSnapshot()
         let events = snapshot()
         let header = [
-            "Kyro artwork diagnostics",
+            "HayReel artwork diagnostics",
             "build=\(buildLabel)",
             "events=\(events.count)",
             "flash=\(flashEvents.count)",

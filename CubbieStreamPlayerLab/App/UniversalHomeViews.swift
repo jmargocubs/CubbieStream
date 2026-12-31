@@ -159,7 +159,7 @@ struct HomeServiceBrowse: View {
             .navigationTitle(service.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .sheet(item: $selected) { item in UnifiedMediaDetailView(item: item, runtime: runtime) }
+            .sheet(item: $selected) { item in UnifiedDetailSheet(item: item, runtime: runtime) }
             .task(id: Request(generation: runtime.catalogGeneration, batch: batch)) {
                 await loadBatch(generation: runtime.catalogGeneration)
             }

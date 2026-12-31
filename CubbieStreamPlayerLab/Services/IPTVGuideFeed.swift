@@ -1,7 +1,7 @@
 import Compression
 import Foundation
 
-// Kyro X XMLTV feed intake (Build 4 "IPTV EPG repair"). Original Kyro X code.
+// HayReel XMLTV feed intake (Build 4 "IPTV EPG repair"). Original HayReel code.
 // Concepts follow the read-only donor jmargocubs/Kyro @ ae62d49f LiveTV/EPG/EPGPayloadDecoder.swift
 // (magic-byte sniffing of gzip/xz/zip/bzip2 guide payloads, bounded expansion). Nothing is copied:
 // this version streams from and to disk in 256 KiB chunks instead of holding the guide in memory, and
@@ -33,10 +33,10 @@ enum IPTVGuideFeedError: LocalizedError, Equatable, Sendable {
             }
         case .malformed(let line): "The program guide could not be read (XML error near line \(max(line, 1)))."
         case .emptyBody: "The provider sent an empty program guide."
-        case .unsupportedCompression(let kind): "The program guide is compressed as \(kind), which Kyro X cannot open."
+        case .unsupportedCompression(let kind): "The program guide is compressed as \(kind), which HayReel cannot open."
         case .corruptCompressed: "The compressed program guide is damaged."
         case .expandedTooLarge(let limit):
-            "The program guide expands past Kyro X's \(Int((limit + 1_048_575) / 1_048_576)) MB limit."
+            "The program guide expands past HayReel's \(Int((limit + 1_048_575) / 1_048_576)) MB limit."
         }
     }
 

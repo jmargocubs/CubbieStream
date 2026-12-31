@@ -69,9 +69,9 @@ struct ProviderSelectionView: View {
                                 if let provider = card.server, card.isAvailable {
                                     NavigationLink {
                                         if provider.newConnectionUsesNativeAPI {
-                                            NativeSiloConnectView(model: model, onConnected: { dismiss() })
+                                            NativeSiloConnectView(model: model, onConnected: { model.selectedTab = .home; dismiss() })
                                         } else {
-                                            ServerConnectView(model: model, provider: provider) { dismiss() }
+                                            ServerConnectView(model: model, provider: provider) { model.selectedTab = .home; dismiss() }
                                         }
                                     } label: { ProviderCardView(card: card) }
                                     .buttonStyle(.plain)
@@ -98,7 +98,7 @@ struct ProviderSelectionView: View {
             }
             .alert(item: $plannedNotice) { card in
                 Alert(title: Text("\(card.title) is planned"),
-                      message: Text("\(card.title) support is not available in this version of Kyro X yet."),
+                      message: Text("\(card.title) support is not available in this version of HayReel yet."),
                       dismissButton: .default(Text("OK")))
             }
         }
@@ -667,7 +667,7 @@ struct MediaSourcesSettingsSection: View {
             Label("MEDIA SOURCES", systemImage: "server.rack")
                 .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
             if model.connections.isEmpty {
-                Text("No media servers yet. Kyro X works without one; add Silo or Jellyfin to browse a library.")
+                Text("No media servers yet. HayReel works without one; add Silo or Jellyfin to browse a library.")
                     .font(.subheadline).foregroundStyle(KyroTheme.textSecondary)
             }
             ForEach(model.connections) { connection in

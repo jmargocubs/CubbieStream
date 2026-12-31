@@ -272,7 +272,7 @@ enum AvailabilityDiagnostics {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         var lines = [
-            "Kyro library availability diagnostics",
+            "HayReel library availability diagnostics",
             "checks=\(detail.count + background.count)",
             "detail_checks=\(detail.count)",
             "background_checks=\(background.count)",

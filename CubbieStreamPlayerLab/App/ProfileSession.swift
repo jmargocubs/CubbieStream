@@ -4,7 +4,7 @@ import KyroFoundation
 import KyroIdentity
 import KyroXProfiles
 
-/// Kyro X's local household. Profiles live on the device and never depend on a media server:
+/// HayReel's local household. Profiles live on the device and never depend on a media server:
 /// the app is usable with a profile and no server at all.
 @MainActor
 @Observable
@@ -53,7 +53,7 @@ final class ProfileSession {
             }
             phase = profiles.isEmpty ? .needsFirstProfile : (activeProfile == nil ? .choosingProfile : .ready)
         } catch {
-            phase = .storageUnavailable("Kyro X could not open its profile storage on this device.")
+            phase = .storageUnavailable("HayReel could not open its profile storage on this device.")
         }
     }
 

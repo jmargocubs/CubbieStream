@@ -162,6 +162,49 @@ struct TMDBTrendingClient {
         return Array(members.prefix(30))
     }
 
+    struct Trailer: Identifiable, Equatable, Sendable {
+        let id: String
+        let name: String
+        let youtubeKey: String
+        var url: URL? { URL(string: "https://www.youtube.com/watch?v=\(youtubeKey)") }
+        var thumbnailURL: URL? { URL(string: "https://img.youtube.com/vi/\(youtubeKey)/hqdefault.jpg") }
+    }
+
+    /// Official YouTube trailers/teasers for an exact TMDB identity.
+    func trailers(kind: TrendingKind, tmdbID: Int) async throws -> [Trailer] {
+        guard tmdbID > 0, let token else { throw token == nil ? TMDBError.notConfigured : TMDBError.badResponse }
+        var components = URLComponents()
+        components.scheme = "https"; components.host = Self.host
+        components.path = "/3/\(kind == .tv ? "tv" : "movie")/\(tmdbID)/videos"
+        components.queryItems = [URLQueryItem(name: "language", value: "en-US")]
+        guard let url = components.url else { throw TMDBError.badResponse }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let data: Data
+        let response: URLResponse
+        do { (data, response) = try await transport(request) }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw TMDBError.network }
+        guard let http = response as? HTTPURLResponse else { throw TMDBError.badResponse }
+        guard (200..<300).contains(http.statusCode) else {
+            throw http.statusCode == 429 ? TMDBError.rateLimited : TMDBError.badResponse
+        }
+        struct Page: Decodable { let results: [Entry]? }
+        struct Entry: Decodable {
+            let id: String?; let key: String?; let name: String?
+            let site: String?; let type: String?; let official: Bool?
+        }
+        guard let page = try? JSONDecoder().decode(Page.self, from: data) else { throw TMDBError.badResponse }
+        let trailers = (page.results ?? []).compactMap { entry -> Trailer? in
+            guard entry.site == "YouTube", let key = entry.key, !key.isEmpty,
+                  ["Trailer", "Teaser"].contains(entry.type ?? "") else { return nil }
+            return Trailer(id: entry.id ?? key, name: entry.name ?? "Trailer", youtubeKey: key)
+        }
+        return Array(trailers.prefix(8))
+    }
+
     /// Every episode still in one season of a verified TMDB series, keyed by episode number, from a
     /// single request. Episodes without a still are absent. A season TMDB doesn't have (404) is an
     /// empty answer, not a failure; network and server errors throw so callers can retry.

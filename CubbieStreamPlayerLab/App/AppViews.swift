@@ -4,8 +4,8 @@ import UIKit
 import Observation
 import OSLog
 
-// Root shell, tab routing, and protected player chrome (Kyro X / HayReel).
-// Home lives in HayReelHomeView.swift. Player views in this file are Kyro X original.
+// Root shell, tab routing, and protected player chrome (HayReel / HayReel).
+// Home lives in HayReelHomeView.swift. Player views in this file are HayReel original.
 
 private let movieAutoplayLog = Logger(subsystem: "com.cubbiestream.app", category: "MovieAutoplay")
 
@@ -737,10 +737,10 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.bordered)
                 MediaSourcesSettingsSection(model: model)
-                NavigationLink("Connect native Silo") { NativeSiloConnectView(model: model) }
+                NavigationLink("Connect Silo server") { NativeSiloConnectView(model: model) }
                     .buttonStyle(.bordered)
                 if let native = model.nativeSilo.session {
-                    Label("Native Silo · \(native.profileName)", systemImage: "checkmark.circle.fill")
+                    Label("Silo · \(native.profileName)", systemImage: "checkmark.circle.fill")
                     Button("Disconnect native Silo", role: .destructive) {
                         model.nativeSilo.disconnect()
                         Task { await model.unifiedLibrary.unregisterNativeSilo() }
@@ -819,7 +819,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Label("PLAYBACK SOURCE SELECTION", systemImage: "arrow.left.arrow.right")
                     .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
-                Text("Choose how Kyro selects among connected sources.")
+                Text("Choose how HayReel selects among connected sources.")
                     .font(.subheadline).foregroundStyle(.white.opacity(0.65))
                 Text("Current mode: \(sourceSettings.preferences.mode.title)")
                     .font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
@@ -872,7 +872,7 @@ extension SettingsView {
             Label("APPEARANCE", systemImage: "paintpalette.fill")
                 .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
             Text("App Theme").font(.headline).foregroundStyle(KyroTheme.textPrimary)
-            Text("Choose Kyro X’s color identity. Your selection stays on this device.")
+            Text("Choose HayReel’s color identity. Your selection stays on this device.")
                 .font(.subheadline).foregroundStyle(KyroTheme.textSecondary)
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                 ForEach(KyroThemeID.allCases) { theme in
@@ -932,10 +932,10 @@ extension SettingsView {
             .disabled(simkl.availability != .available)
             .tint(KyroTheme.highlight)
             if simkl.availability == .requiresAppRegistration {
-                Text("Unavailable in this build. Simkl requires a registered app for sign-in and for its lists, and Kyro X has not been registered yet.")
+                Text("Unavailable in this build. Simkl requires a registered app for sign-in and for its lists, and HayReel has not been registered yet.")
                     .font(.caption).foregroundStyle(.white.opacity(0.6))
             }
-            Text("Kyro X does not sync your viewing history or send your library to Simkl.")
+            Text("HayReel does not sync your viewing history or send your library to Simkl.")
                 .font(.caption).foregroundStyle(.white.opacity(0.6))
         }
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
@@ -972,7 +972,7 @@ extension SettingsView {
         VStack(alignment: .leading, spacing: 10) {
             Label("ABOUT", systemImage: "info.circle")
                 .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
-            Text("Kyro X \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))")
+            Text("HayReel \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))")
                 .font(.headline)
             Text("An independent media player. Silo, Jellyfin and IPTV are optional sources.")
                 .font(.subheadline).foregroundStyle(.white.opacity(0.65))

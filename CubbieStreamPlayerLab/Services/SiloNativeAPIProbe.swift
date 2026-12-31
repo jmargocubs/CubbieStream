@@ -7,7 +7,7 @@ enum SiloNativeAPIProbe {
     }
 
     static let compatibilityMessage =
-        "This is Silo's native API address. Use Settings → Connect native Silo for this address; the Silo source card remains the compatibility connection."
+        "This is Silo's native API address. Use Settings → Connect Silo server for this address; the Silo source card remains the compatibility connection."
 
     static func detect(serverURL: URL, session: URLSession = .shared) async -> Server? {
         guard let endpoint = endpointURL(serverURL) else { return nil }

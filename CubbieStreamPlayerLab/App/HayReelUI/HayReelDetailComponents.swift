@@ -58,6 +58,8 @@ struct HayReelDetailHero<Artwork: View, Actions: View, BelowOverview: View>: Vie
     let metadata: [String]
     var overview: String? = nil
     var creditText: String? = nil
+    /// Prominent centered poster card overlapping the backdrop (Knight-style detail).
+    var posterItem: (item: MediaItem, loader: HayReelArtworkLoader)? = nil
     let width: CGFloat
     @ViewBuilder let artwork: () -> Artwork
     @ViewBuilder let actions: () -> Actions
@@ -71,8 +73,14 @@ struct HayReelDetailHero<Artwork: View, Actions: View, BelowOverview: View>: Vie
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            banner
-            VStack(alignment: .leading, spacing: 14) {
+            ZStack(alignment: .bottom) {
+                banner
+                if let posterItem {
+                    posterCard(item: posterItem.item, loader: posterItem.loader)
+                        .offset(y: posterOverlap)
+                }
+            }
+            VStack(alignment: posterItem == nil ? .leading : .center, spacing: 14) {
                 titleBlock
                 if !metadata.isEmpty { metadataChips }
                 actions()
@@ -89,9 +97,22 @@ struct HayReelDetailHero<Artwork: View, Actions: View, BelowOverview: View>: Vie
                 belowOverview()
             }
             .padding(.horizontal, HayReelMetrics.safePadding)
-            .padding(.top, 14)
+            .padding(.top, posterItem == nil ? 14 : posterOverlap + 18)
             .padding(.bottom, 10)
         }
+    }
+
+    private var posterWidth: CGFloat { min(max(width * 0.44, 140), 190) }
+    private var posterOverlap: CGFloat { posterWidth * 0.42 }
+
+    private func posterCard(item: MediaItem, loader: HayReelArtworkLoader) -> some View {
+        HayReelItemArtwork(item: item, loader: loader, style: .poster, targetPixelWidth: 600)
+            .frame(width: posterWidth, height: posterWidth * 1.5)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.white.opacity(0.22), lineWidth: 1))
+            .shadow(color: .black.opacity(0.65), radius: 28, y: 16)
+            .accessibilityLabel("\(title) poster")
     }
 
     private var banner: some View {
@@ -145,10 +166,11 @@ struct HayReelDetailHero<Artwork: View, Actions: View, BelowOverview: View>: Vie
     @ViewBuilder private var titleBlock: some View {
         if let logo, !logo.urls.isEmpty {
             HayReelLogoTitle(urls: logo.urls, loader: logo.loader, title: title,
-                             height: min(max(artworkHeight * 0.28, 72), 110))
-                .frame(maxWidth: .infinity, alignment: .leading)
+                             height: min(max(artworkHeight * 0.28, 72), 110),
+                             centered: posterItem != nil)
+                .frame(maxWidth: .infinity, alignment: posterItem == nil ? .leading : .center)
         } else {
-            HayReelHeroTitle(title: title)
+            HayReelHeroTitle(title: title, centered: posterItem != nil)
         }
     }
 
@@ -169,32 +191,33 @@ struct HayReelDetailHero<Artwork: View, Actions: View, BelowOverview: View>: Vie
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: posterItem == nil ? .leading : .center)
     }
 }
 
-/// Left-aligned title; optional subtitle after ":" or " — ".
+/// Title; optional subtitle after ":" or " — ". Centered under the poster card.
 struct HayReelHeroTitle: View {
     let title: String
+    var centered = false
 
     var body: some View {
         let parts = HayReelDetailPresentation.splitTitle(title)
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: centered ? .center : .leading, spacing: 4) {
             Text(parts.primary)
                 .hayScaledFont(size: 30, weight: .bold, relativeTo: .largeTitle)
                 .foregroundStyle(HayReelColor.onSurface)
                 .lineLimit(3)
-                .multilineTextAlignment(.leading)
+                .multilineTextAlignment(centered ? .center : .leading)
                 .fixedSize(horizontal: false, vertical: true)
             if let subtitle = parts.subtitle {
                 Text(subtitle)
                     .hayScaledFont(size: 15, weight: .semibold, relativeTo: .subheadline)
                     .foregroundStyle(HayReelColor.secondaryText)
                     .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+                    .multilineTextAlignment(centered ? .center : .leading)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
@@ -207,6 +230,7 @@ struct HayReelLogoTitle: View {
     let loader: HayReelArtworkLoader
     let title: String
     let height: CGFloat
+    var centered = false
     @State private var image: UIImage?
     @State private var loadedKey: ArtworkRequestKey?
 
@@ -219,14 +243,14 @@ struct HayReelLogoTitle: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: height, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
+                    .frame(height: height, alignment: centered ? .center : .leading)
                     .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
                     .accessibilityLabel(title)
                     .accessibilityAddTraits(.isHeader)
                     .transition(.opacity)
             } else {
-                HayReelHeroTitle(title: title)
+                HayReelHeroTitle(title: title, centered: centered)
             }
         }
         .task(id: keys) {

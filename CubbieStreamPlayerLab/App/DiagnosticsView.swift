@@ -11,7 +11,8 @@ struct DiagnosticsView: View {
 
     private var report: String {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
-        var lines = ["Kyro X diagnostics · build \(build)", "Times are milliseconds since device boot unless labeled otherwise."]
+        var lines = ["HayReel diagnostics · build \(build)", "Times are milliseconds since device boot unless labeled otherwise.",
+                     "Last playback phase: \(PlaybackStartupTrace.lastPhase ?? "none recorded")"]
         for category in ArtworkDiagnostics.Category.allCases {
             lines += ["", "— \(category.rawValue) —"] + (sections[category] ?? ["No events captured."])
         }
@@ -21,11 +22,15 @@ struct DiagnosticsView: View {
 
     var body: some View {
         List {
+            Section("Last Playback") {
+                Text(PlaybackStartupTrace.lastPhase ?? "No playback attempt recorded yet.")
+                    .font(.caption.monospaced()).textSelection(.enabled)
+            }
             Section {
                 Toggle("Capture Diagnostics", isOn: $enabled)
                     .onChange(of: enabled) { _, value in ArtworkDiagnostics.setEnabled(value) }
             } footer: {
-                Text("Opt in, reproduce the issue, then return here. For startup, relaunch Kyro X after turning capture on. Recent events are kept in memory and nothing is sent automatically.")
+                Text("Opt in, reproduce the issue, then return here. For startup, relaunch HayReel after turning capture on. Recent events are kept in memory and nothing is sent automatically.")
             }
             Section {
                 Button(probing ? "Probing Xtream VOD…" : "Run Xtream VOD Metadata Probe") {

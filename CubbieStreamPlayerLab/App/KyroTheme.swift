@@ -147,18 +147,22 @@ struct KyroMonogram: View {
     }
 }
 
-/// The approved Kyro X wordmark (`KyroXWordmark` asset, from the Kyro X brand set).
+/// HayReel wordmark. Rendered as text so the brand never depends on a stale asset.
 struct KyroWordmark: View {
     var height: CGFloat = 52
     @ScaledMetric(relativeTo: .title2) private var scale: CGFloat = 1
     var body: some View {
-        Image("KyroXWordmark")
-            .resizable()
-            .scaledToFit()
-            .frame(height: height * min(scale, 1.4))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Kyro X")
-            .accessibilityAddTraits(.isHeader)
+        let size = height * min(scale, 1.4)
+        HStack(spacing: 0) {
+            Text("Hay").foregroundStyle(KyroTheme.textPrimary)
+            Text("Reel").foregroundStyle(KyroTheme.highlight)
+        }
+        .font(.system(size: size * 0.82, weight: .heavy, design: .rounded).italic())
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("HayReel")
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -170,6 +174,6 @@ struct KyroStartupView: View {
             RadialGradient(colors: [KyroTheme.burgundy.opacity(0.16), .clear], center: .init(x: 0.2, y: 0.72), startRadius: 4, endRadius: 300)
             KyroWordmark()
         }
-        .ignoresSafeArea().accessibilityElement(children: .ignore).accessibilityLabel("Kyro X. Loading")
+        .ignoresSafeArea().accessibilityElement(children: .ignore).accessibilityLabel("HayReel. Loading")
     }
 }

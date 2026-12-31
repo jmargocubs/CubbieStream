@@ -50,7 +50,7 @@ struct EmbyAPIClient: Sendable {
         }
         var dict: [String: String] = [
             "X-Emby-Authorization": "MediaBrowser Client=\"\(quoted(clientIdentity.client))\", Device=\"\(quoted(clientIdentity.device))\", DeviceId=\"\(quoted(clientIdentity.deviceID))\", Version=\"\(quoted(clientIdentity.version))\"",
-            "X-Application": "KyroX/1.0"
+            "X-Application": "HayReel/1.0"
         ]
         if let accessToken {
             dict["X-Emby-Token"] = accessToken
@@ -428,7 +428,7 @@ struct EmbyAPIClient: Sendable {
         var req = URLRequest(url: url)
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.timeoutInterval = 20
-        req.setValue("KyroX/1.0", forHTTPHeaderField: "X-Application")
+        req.setValue("HayReel/1.0", forHTTPHeaderField: "X-Application")
         for (key, val) in headers {
             req.setValue(val, forHTTPHeaderField: key)
         }

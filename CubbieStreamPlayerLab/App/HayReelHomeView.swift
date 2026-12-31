@@ -202,7 +202,7 @@ struct HomeView: View {
             }
         }
         .sheet(item: $selectedUnified) { item in
-            UnifiedMediaDetailView(item: item, runtime: runtime)
+            UnifiedDetailSheet(item: item, runtime: runtime)
         }
         .alert("Couldn’t start playback", isPresented: Binding(get: { playError != nil },
                                                              set: { if !$0 { playError = nil } })) {

@@ -1,11 +1,11 @@
 import Foundation
 
-/// Kyro X's identity toward MediaBrowser-protocol servers. Jellyfin binds sessions and access
+/// HayReel's identity toward MediaBrowser-protocol servers. Jellyfin binds sessions and access
 /// tokens to the device ID, so it is generated once per installation and kept. It is not a
 /// secret and contains no hardware identifier.
 enum KyroXClientIdentity {
     static let deviceIDKey = "kyrox.mediabrowser.device-id"
-    static let clientName = "Kyro X"
+    static let clientName = "HayReel"
 
     static func current(defaults: UserDefaults = .standard, device: String = "iPhone",
                         bundle: Bundle = .main) -> MediaBrowserClientIdentity {

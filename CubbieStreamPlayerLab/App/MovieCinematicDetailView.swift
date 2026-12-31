@@ -21,6 +21,23 @@ struct MovieCinematicDetailView: View {
     @State private var revision = 0
     @State private var sourceSettings = UnifiedSourceSettingsModel()
     @State private var attemptedAutoplay = false
+    @State private var trailers: [TMDBTrendingClient.Trailer] = []
+    @AppStorage("hayreel.detail.favorites") private var favoriteIDs = ""
+    @AppStorage("hayreel.detail.watchlist") private var watchlistIDs = ""
+    @AppStorage("hayreel.detail.watched") private var watchedIDs = ""
+
+    private var detailKey: String { movie.externalIDs.tmdb.map { "tmdb-\($0)" } ?? movie.id }
+    private func contains(_ list: String) -> Bool {
+        list.split(separator: ",").contains { $0 == detailKey }
+    }
+    private func toggle(_ list: inout String) {
+        var ids = list.split(separator: ",").map(String.init)
+        if ids.contains(detailKey) { ids.removeAll { $0 == detailKey } } else { ids.append(detailKey) }
+        list = ids.joined(separator: ",")
+    }
+    private var isFavorite: Bool { contains(favoriteIDs) || display.isFavorite }
+    private var isWatchlisted: Bool { contains(watchlistIDs) }
+    private var isWatched: Bool { contains(watchedIDs) || display.isPlayed }
 
     private var sources: [UnifiedAvailability] {
         let connected = Set(runtime.providers.map(\.id))
@@ -104,9 +121,11 @@ struct MovieCinematicDetailView: View {
                               eyebrow: HayReelDetailPresentation.eyebrow(for: item),
                               metadata: HayReelDetailPresentation.metadataTokens(
                                 facts: HayReelDetailPresentation.factsLine(for: item),
-                                source: HayReelDetailPresentation.sourceTokens(for: item)),
+                                source: HayReelDetailPresentation.sourceTokens(for: item)
+                                    + (item.movieMetadata?.criticRating.map { ["\(Int($0.rounded()))% critics"] } ?? [])),
                               overview: item.overview ?? movie.overview,
                               creditText: HayReelDetailPresentation.creditText(for: .movie, credits: creditNames),
+                              posterItem: (item: item, loader: loader),
                               width: width, artwork: { artwork(width: 1200) }, actions: { actions }) {
             if let error {
                 Text(error).font(.hayCaption).foregroundStyle(HayReelColor.onSurface)
@@ -122,14 +141,47 @@ struct MovieCinematicDetailView: View {
             HayReelPrimaryPillButton(icon: "play.fill", title: intent.rawValue,
                                   action: { begin(intent) }, progress: resumeFraction)
                 .disabled(starting || sources.isEmpty)
-            if !sources.isEmpty {
-                HStack(alignment: .top, spacing: 20) {
+            HStack(alignment: .top, spacing: 12) {
+                HayReelLabeledAction(icon: isFavorite ? "heart.fill" : "heart", label: "Favorite") {
+                    toggle(&favoriteIDs)
+                }
+                HayReelLabeledAction(icon: isWatchlisted ? "bookmark.fill" : "bookmark", label: "Watchlist") {
+                    toggle(&watchlistIDs)
+                }
+                HayReelLabeledAction(icon: isWatched ? "checkmark.circle.fill" : "checkmark.circle", label: "Watched") {
+                    toggle(&watchedIDs)
+                }
+                Menu {
                     if !resumable.isEmpty {
-                        HayReelLabeledAction(icon: "arrow.counterclockwise", label: "Start Over") { begin(.startOver) }
+                        Button { begin(.startOver) } label: {
+                            Label("Start Over", systemImage: "arrow.counterclockwise")
+                        }
                     }
-                    HayReelLabeledAction(icon: "square.stack", label: "Sources") { choose(.play) }
-                }.disabled(starting)
-            }
+                    if sources.count > 1 {
+                        Button { choose(.play) } label: {
+                            Label("Choose Source", systemImage: "square.stack")
+                        }
+                    }
+                    ShareLink(item: movie.title) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                } label: {
+                    VStack(spacing: 8) {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(HayReelColor.onSurface)
+                            .frame(width: 46, height: 46)
+                            .background(HayReelColor.surfaceElevated,
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(HayReelColor.outline, lineWidth: 1))
+                        Text("More").font(.caption2.weight(.medium))
+                            .foregroundStyle(HayReelColor.secondaryText)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 64)
+                    .contentShape(Rectangle())
+                }
+            }.disabled(starting)
         }
     }
 
@@ -150,19 +202,14 @@ struct MovieCinematicDetailView: View {
 
     private var belowFold: some View {
         VStack(alignment: .leading, spacing: 32) {
+            versionSection
             if !cast.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
                     HayReelDetailSectionHeader(title: "Cast & Crew").padding(.horizontal, HayReelMetrics.safePadding)
                     HayReelCastRail(cast: cast, loader: loader, service: nil)
                 }
             }
-            let facts = HayReelDetailPresentation.detailFacts(for: display, credits: creditNames)
-            if !facts.isEmpty {
-                VStack(alignment: .leading, spacing: 14) {
-                    HayReelDetailSectionHeader(title: "Details")
-                    HayReelDetailFactsList(facts: facts)
-                }.padding(.horizontal, HayReelMetrics.safePadding)
-            }
+            if !trailers.isEmpty { trailersSection }
             if !related.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
                     HayReelDetailSectionHeader(title: "More Like This").padding(.horizontal, HayReelMetrics.safePadding)
@@ -175,6 +222,160 @@ struct MovieCinematicDetailView: View {
                     }
                 }
             }
+            let facts = HayReelDetailPresentation.detailFacts(for: display, credits: creditNames)
+            if !facts.isEmpty {
+                VStack(alignment: .leading, spacing: 14) {
+                    HayReelDetailSectionHeader(title: "Details")
+                    HayReelDetailFactsList(facts: facts)
+                }.padding(.horizontal, HayReelMetrics.safePadding)
+            }
+            mediaInfoSection
+        }
+    }
+
+    @ViewBuilder private var versionSection: some View {
+        if !sources.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                HayReelDetailSectionHeader(title: "Version")
+                VStack(spacing: 0) {
+                    ForEach(sources) { source in
+                        HStack(spacing: 12) {
+                            Image(systemName: "play.rectangle.fill")
+                                .foregroundStyle(KyroTheme.highlight)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(runtime.providers.first { $0.id == source.providerID }?.name ?? "Connected source")
+                                    .font(.haySubheadline).foregroundStyle(HayReelColor.onSurface)
+                                let facts = sourceFacts(source)
+                                Text(facts.isEmpty ? "Direct play" : facts.joined(separator: " · "))
+                                    .font(.hayCaption).foregroundStyle(HayReelColor.secondaryText)
+                            }
+                            Spacer()
+                            Button { begin(resumable.contains(source) ? .resume : .play, selected: source) } label: {
+                                Image(systemName: "play.fill")
+                                    .foregroundStyle(HayReelColor.onSurface)
+                                    .frame(width: 40, height: 40)
+                                    .background(HayReelColor.chromeRestingFill, in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(starting)
+                            .accessibilityLabel("Play this version")
+                        }
+                        .padding(.vertical, 12)
+                        if source.id != sources.last?.id { Divider().overlay(HayReelColor.outline) }
+                    }
+                    Divider().overlay(HayReelColor.outline)
+                    infoRow(icon: "speaker.wave.2.fill", title: "Audio", value: audioSummary)
+                    Divider().overlay(HayReelColor.outline)
+                    infoRow(icon: "captions.bubble.fill", title: "Subtitles",
+                            value: "Selectable in the player when available")
+                }
+                .padding(.horizontal, 16)
+                .background(HayReelColor.surfaceVariant, in: RoundedRectangle(cornerRadius: 18))
+            }
+            .padding(.horizontal, HayReelMetrics.safePadding)
+        }
+    }
+
+    private var audioSummary: String {
+        let details = display.movieMetadata
+        var parts: [String] = []
+        if let codec = details?.audioCodec?.trimmingCharacters(in: .whitespacesAndNewlines), !codec.isEmpty {
+            parts.append(codec.uppercased())
+        }
+        if let channels = details?.audioChannels, channels > 0 {
+            parts.append(channels == 6 ? "5.1" : channels == 8 ? "7.1" : "\(channels) channels")
+        }
+        return parts.isEmpty ? "Original audio" : parts.joined(separator: " · ")
+    }
+
+    private func infoRow(icon: String, title: String, value: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).foregroundStyle(KyroTheme.highlight)
+            Text(title).font(.haySubheadline).foregroundStyle(HayReelColor.onSurface)
+            Spacer()
+            Text(value).font(.hayCaption).foregroundStyle(HayReelColor.secondaryText)
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.vertical, 12)
+    }
+
+    private var trailersSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HayReelDetailSectionHeader(title: "Trailers").padding(.horizontal, HayReelMetrics.safePadding)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(trailers) { trailer in
+                        if let url = trailer.url {
+                            Link(destination: url) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ZStack {
+                                        AsyncImage(url: trailer.thumbnailURL) { image in
+                                            image.resizable().scaledToFill()
+                                        } placeholder: {
+                                            HayReelColor.surfaceVariant
+                                        }
+                                        .frame(width: 240, height: 135)
+                                        .clipped()
+                                        Image(systemName: "play.circle.fill")
+                                            .font(.system(size: 44))
+                                            .foregroundStyle(.white.opacity(0.92))
+                                            .shadow(radius: 8)
+                                    }
+                                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                                    Text(trailer.name)
+                                        .font(.hayCaption).foregroundStyle(HayReelColor.secondaryText)
+                                        .lineLimit(2).frame(width: 240, alignment: .leading)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }.padding(.horizontal, HayReelMetrics.safePadding)
+            }
+        }
+    }
+
+    private var mediaInfoRows: [(String, String)] {
+        let details = display.movieMetadata
+        var rows: [(String, String)] = []
+        if let width = details?.width, let height = details?.height, width > 0, height > 0 {
+            rows.append(("Resolution", "\(width) × \(height)"))
+        }
+        if let range = MovieProviderMetadata.videoRangeLabel(details?.videoRange) {
+            rows.append(("Video", range))
+        }
+        rows.append(("Audio", audioSummary))
+        if let runtime = HayReelDetailPresentation.runtime(minutes: display.runtimeMinutes ?? movie.runtimeMinutes) {
+            rows.append(("Runtime", runtime))
+        }
+        if !display.genres.isEmpty { rows.append(("Genres", display.genres.joined(separator: ", "))) }
+        if let provider = displayedSource.flatMap({ source in
+            runtime.providers.first { $0.id == source.providerID }?.name
+        }) { rows.append(("Source", provider)) }
+        return rows
+    }
+
+    @ViewBuilder private var mediaInfoSection: some View {
+        let rows = mediaInfoRows
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                HayReelDetailSectionHeader(title: "Media Info")
+                VStack(spacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                        HStack {
+                            Text(row.0).font(.haySubheadline).foregroundStyle(HayReelColor.secondaryText)
+                            Spacer()
+                            Text(row.1).font(.haySubheadline).foregroundStyle(HayReelColor.onSurface)
+                                .multilineTextAlignment(.trailing)
+                        }
+                        .padding(.vertical, 11)
+                        if index != rows.count - 1 { Divider().overlay(HayReelColor.outline) }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .background(HayReelColor.surfaceVariant, in: RoundedRectangle(cornerRadius: 18))
+            }
+            .padding(.horizontal, HayReelMetrics.safePadding)
         }
     }
 
@@ -196,6 +397,8 @@ struct MovieCinematicDetailView: View {
     private func loadCreditsAndRelated() async {
         guard let id = movie.externalIDs.tmdb.flatMap(Int.init), id > 0 else { return }
         async let titleCredits = TMDBArtworkCatalog.shared.titleCredits(kind: .movie, id: id)
+        async let titleTrailers = TMDBTrendingClient().trailers(kind: .movie, tmdbID: id)
+        if let result = try? await titleTrailers, !Task.isCancelled { trailers = result }
         async let recommendations = TMDBTrendingClient().relatedMovies(tmdbID: id, route: "recommendations", limit: 12)
         if let result = await titleCredits, !Task.isCancelled { credits = result }
         guard let titles = try? await recommendations, !Task.isCancelled else { return }

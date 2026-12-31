@@ -8,11 +8,22 @@ import UIKit
     private static var tappedAt: UInt64?
     /// Starts a trace. Every playback start resolves its source through
     /// `LibraryService.playbackSource(for:)`, which calls this, so all entry points are covered.
+    /// Last playback phase, persisted so a hard crash during startup still
+    /// leaves a breadcrumb readable in Settings → Diagnostics after relaunch.
+    static var lastPhase: String? {
+        UserDefaults.standard.string(forKey: "hayreel.playback.lastPhase")
+    }
+    private static func persist(_ phase: String) {
+        UserDefaults.standard.set("\(phase) @ \(Date().formatted(date: .abbreviated, time: .standard))",
+                                  forKey: "hayreel.playback.lastPhase")
+    }
     static func begin(itemKind: String) {
+        persist("playback_tap:\(itemKind)")
         tappedAt = DispatchTime.now().uptimeNanoseconds
         logger.info("phase=playback_tap kind=\(itemKind, privacy: .public) since_tap_ms=0")
     }
     static func event(_ name: String, milliseconds: Int? = nil) {
+        persist(name)
         let total = tappedAt.map { Int((DispatchTime.now().uptimeNanoseconds - $0) / 1_000_000) } ?? 0
         if let milliseconds { logger.info("phase=\(name, privacy: .public) phase_ms=\(milliseconds, privacy: .public) since_tap_ms=\(total, privacy: .public)") }
         else { logger.info("phase=\(name, privacy: .public) since_tap_ms=\(total, privacy: .public)") }

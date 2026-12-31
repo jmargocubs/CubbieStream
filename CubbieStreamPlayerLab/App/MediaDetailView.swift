@@ -228,6 +228,7 @@ struct MediaDetailView: View {
             metadata: tokens,
             overview: item.overview,
             creditText: HayReelDetailPresentation.creditText(for: item.kind, credits: creditNames),
+            posterItem: (item: item, loader: HayReelArtworkLoader.library(service)),
             width: width,
             artwork: { HayReelItemArtwork(item: item, loader: .library(service), style: .hero, targetPixelWidth: 1200) },
             actions: { actionStack(proxy: proxy) },

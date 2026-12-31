@@ -1,6 +1,6 @@
 import Foundation
 
-// Provenance (Kyro X Live TV migration, Workstream B)
+// Provenance (HayReel Live TV migration, Workstream B)
 // The catalog limits, tolerant Xtream decoding, Xtream URL construction/output-format choice and the
 // M3U duplicate-identity rules in this file and in IPTVService.swift were adapted by hand from the
 // Kyro-original Live TV sources in the read-only donor jmargocubs/Kyro @ ae62d49f
@@ -290,19 +290,19 @@ enum IPTVError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidSource: "The IPTV source could not be read."
-        case .sourceTooLarge: "The IPTV source exceeds Kyro X's safe import limit."
+        case .sourceTooLarge: "The IPTV source exceeds HayReel's safe import limit."
         case .sourceExceedsLimit(let what, let limit, let observed):
             if let observed {
-                "The \(what) is \(Self.megabytes(observed)) MB, over Kyro X's \(Self.megabytes(limit)) MB download limit for it."
+                "The \(what) is \(Self.megabytes(observed)) MB, over HayReel's \(Self.megabytes(limit)) MB download limit for it."
             } else {
-                "The \(what) is over Kyro X's \(Self.megabytes(limit)) MB download limit for it."
+                "The \(what) is over HayReel's \(Self.megabytes(limit)) MB download limit for it."
             }
         case .noChannels: "No playable channels were found."
         case .requestFailed(let status): "The IPTV provider returned HTTP \(status)."
         case .invalidCredentials: "The IPTV provider rejected these credentials."
         case .authenticationFailed: "The IPTV provider rejected these account credentials. Check them and try again."
         case .accountExpired: "This IPTV account is inactive or expired."
-        case .unsupportedResponse: "The IPTV provider returned a response Kyro X could not read."
+        case .unsupportedResponse: "The IPTV provider returned a response HayReel could not read."
         }
     }
 }

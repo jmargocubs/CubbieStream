@@ -412,7 +412,7 @@ struct JellyfinAPIClient {
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 20
-        request.setValue("KyroX/1.0", forHTTPHeaderField: "X-Application")
+        request.setValue("HayReel/1.0", forHTTPHeaderField: "X-Application")
         if let header = authorizationHeader { request.setValue(header.value, forHTTPHeaderField: header.name) }
         let transport = session === URLSession.shared ? Self.artworkSession : session
         let metrics = ArtworkFetchMetrics()
@@ -577,7 +577,7 @@ struct JellyfinAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = timeoutInterval ?? 20
-        request.setValue("KyroX/1.0", forHTTPHeaderField: "X-Application")
+        request.setValue("HayReel/1.0", forHTTPHeaderField: "X-Application")
         if let header = authorizationHeader { request.setValue(header.value, forHTTPHeaderField: header.name) }
         return request
     }

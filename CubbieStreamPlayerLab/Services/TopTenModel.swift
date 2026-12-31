@@ -135,7 +135,7 @@ enum SimklTrendingStore {
     private static let session = URLSession(configuration: {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 15
-        configuration.httpAdditionalHeaders = ["User-Agent": "Kyro/1.0 (iOS; Simkl public trending feed)"]
+        configuration.httpAdditionalHeaders = ["User-Agent": "HayReel/1.0 (iOS; Simkl public trending feed)"]
         return configuration
     }())
 

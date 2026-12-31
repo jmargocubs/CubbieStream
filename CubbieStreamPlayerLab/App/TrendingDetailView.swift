@@ -171,7 +171,7 @@ struct TrendingDetailView: View {
             case .ambiguous:
                 Label("Can't confirm a match", systemImage: "questionmark.circle")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(KyroTheme.textSecondary)
-                Text("More than one item in your library has this title's ID, so Kyro X won’t guess which to play.")
+                Text("More than one item in your library has this title's ID, so HayReel won’t guess which to play.")
                     .font(.caption).foregroundStyle(KyroTheme.textSecondary)
             case .failed:
                 Label("Couldn't check your library", systemImage: "exclamationmark.triangle")

@@ -105,7 +105,10 @@ final class AppViewModel {
         // The catalog source renews the saved session when it actually needs the network.
         if let session = nativeSilo.session {
             await unifiedLibrary.registerNativeSilo(session)
-            await unifiedLibrary.prepareNativeCatalog()
+            // Full catalog index in the background: connecting must never hang
+            // the setup screen on a loading state.
+            let library = unifiedLibrary
+            Task { await library.prepareNativeCatalog() }
         }
     }
 

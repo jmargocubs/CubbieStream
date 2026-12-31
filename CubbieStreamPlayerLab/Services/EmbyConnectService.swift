@@ -73,7 +73,7 @@ struct EmbyConnectService: Sendable {
         var req = URLRequest(url: connectBaseURL.appendingPathComponent("service/user/authenticate"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("KyroX/1.0", forHTTPHeaderField: "X-Application")
+        req.setValue("HayReel/1.0", forHTTPHeaderField: "X-Application")
         req.httpBody = try JSONEncoder().encode(["nameOrEmail": nameOrEmail, "rawpw": rawPassword])
 
         let (data, response) = try await httpSession.data(for: req)
@@ -123,7 +123,7 @@ struct EmbyConnectService: Sendable {
         components.queryItems = [URLQueryItem(name: "userId", value: userId)]
         var req = URLRequest(url: components.url!)
         req.httpMethod = "GET"
-        req.setValue("KyroX/1.0", forHTTPHeaderField: "X-Application")
+        req.setValue("HayReel/1.0", forHTTPHeaderField: "X-Application")
         req.setValue(token, forHTTPHeaderField: "X-Connect-UserToken")
 
         let (data, response) = try await httpSession.data(for: req)
@@ -170,7 +170,7 @@ struct EmbyConnectService: Sendable {
         req.httpMethod = "GET"
         req.timeoutInterval = timeout
         req.setValue(server.accessKey, forHTTPHeaderField: "X-Emby-Token")
-        req.setValue("KyroX/1.0", forHTTPHeaderField: "X-Application")
+        req.setValue("HayReel/1.0", forHTTPHeaderField: "X-Application")
 
         let (data, response) = try await httpSession.data(for: req)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {

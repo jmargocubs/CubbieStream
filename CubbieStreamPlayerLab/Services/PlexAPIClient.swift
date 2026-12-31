@@ -31,7 +31,7 @@ struct PlexAPIClient {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Kyro X", forHTTPHeaderField: "X-Plex-Product")
+        request.setValue("HayReel", forHTTPHeaderField: "X-Plex-Product")
         request.setValue(clientIdentifier, forHTTPHeaderField: "X-Plex-Client-Identifier")
         if let token { request.setValue(token, forHTTPHeaderField: "X-Plex-Token") }
         let (data, response) = try await session.data(for: request)
@@ -52,7 +52,7 @@ struct PlexAPIClient {
 
     func authorizationURL(code: String) -> URL {
         var components = URLComponents(string: "https://app.plex.tv/auth")!
-        components.fragment = "?clientID=\(clientIdentifier)&code=\(code)&context%5Bdevice%5D%5Bproduct%5D=Kyro%20X"
+        components.fragment = "?clientID=\(clientIdentifier)&code=\(code)&context%5Bdevice%5D%5Bproduct%5D=HayReel"
         return components.url!
     }
 

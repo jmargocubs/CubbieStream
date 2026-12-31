@@ -111,6 +111,7 @@ struct UnifiedSeriesDetailView: View {
                         facts: HayReelDetailPresentation.factsLine(for: display),
                         source: SeriesSeasonPresentation.seasonCountText(seasons).map { [$0] } ?? []),
                        overview: display.overview ?? series.overview, creditText: nil,
+                       posterItem: (item: display, loader: loader),
                        width: width, artwork: { heroArtwork(width: 1200) }, actions: {
             VStack(spacing: 14) {
                 HayReelPrimaryPillButton(icon: "play.fill", title: playTitle, action: {

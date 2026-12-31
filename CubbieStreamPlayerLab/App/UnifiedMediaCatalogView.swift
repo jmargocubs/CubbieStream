@@ -91,8 +91,7 @@ struct UnifiedMediaCatalogView: View {
         .background(HayReelColor.background)
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .sheet(item: $selectedItem) { item in
-            UnifiedMediaDetailView(item: item, runtime: runtime)
-                .presentationDetents([.medium, .large])
+            UnifiedDetailSheet(item: item, runtime: runtime)
         }
         .task(id: "\(submittedSearch)|\(providerFilter?.rawValue ?? "all")|\(runtime.catalogGeneration)|\(runtime.isPreparing)") {
             await load(reset: true)
@@ -323,5 +322,39 @@ struct UnifiedMediaDetailView: View {
                 }
             }
         }
+    }
+}
+
+
+/// Sheet presentation of the cinematic detail pages: movies and series get the
+/// full backdrop/poster layout; episodes keep the source list.
+struct UnifiedDetailSheet: View {
+    let item: UnifiedLibraryItem
+    let runtime: UnifiedLibraryRuntime
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                switch item.kind {
+                case .movie:
+                    MovieCinematicDetailView(movie: item, runtime: runtime)
+                case .series:
+                    UnifiedSeriesDetailView(series: item, runtime: runtime, initialEpisode: nil)
+                case .episode:
+                    UnifiedMediaDetailView(item: item, runtime: runtime)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(HayReelColor.secondaryText)
+                    }
+                    .accessibilityLabel("Close")
+                }
+            }
+        }
+        .presentationDragIndicator(.visible)
     }
 }

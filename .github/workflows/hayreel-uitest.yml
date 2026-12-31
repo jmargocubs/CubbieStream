@@ -1,0 +1,48 @@
+name: HayReel UI test
+on:
+  workflow_dispatch:
+  push:
+    branches: ["hayreel/ios-cleanroom"]
+    paths: [".github/workflows/hayreel-uitest.yml"]
+jobs:
+  uitest:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure private AetherEngine fetch
+        env:
+          KEY: ${{ secrets.AETHER_DEPLOY_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then
+            mkdir -p ~/.ssh
+            printf '%s\n' "$KEY" > ~/.ssh/aether_key
+            chmod 600 ~/.ssh/aether_key
+            git config --global url."git@github.com:jmargocubs/AetherEngine.git".insteadOf "https://github.com/jmargocubs/AetherEngine"
+            printf 'Host github.com\n  IdentityFile ~/.ssh/aether_key\n  IdentitiesOnly yes\n' >> ~/.ssh/config
+          fi
+      - name: Run fixture playback UI test
+        run: |
+          set -o pipefail
+          xcrun simctl list devices available | head -30
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin); print(next(x['udid'] for v in d['devices'].values() for x in v if 'iPhone' in x['name']))")
+          echo "UDID=$UDID"
+          xcodebuild test -project CubbieStreamPlayerLab.xcodeproj -scheme CubbieStreamPlayerLab \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -only-testing:CubbieStreamPlayerLabUITests/KyroPlaybackUITests/testSkipIntroSeeksToMarkerEnd \
+            -resultBundlePath "$RUNNER_TEMP/result.xcresult" 2>&1 | tail -60
+      - name: Collect crash logs
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/diag"
+          cp -R ~/Library/Logs/DiagnosticReports "$RUNNER_TEMP/diag/" 2>/dev/null || true
+          find ~/Library/Developer/CoreSimulator -name "*.ips" -mmin -60 -exec cp {} "$RUNNER_TEMP/diag/" \; 2>/dev/null || true
+          ls -la "$RUNNER_TEMP/diag" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: uitest-diag
+          path: |
+            ${{ runner.temp }}/diag
+            ${{ runner.temp }}/result.xcresult
+          retention-days: 7

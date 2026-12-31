@@ -64,6 +64,10 @@ Understory: on-device AI-style story captions during playback (density/style/lan
 
 Notifications: local alerts for favorite-team Sports tip-offs, favorite Live TV program starts, download ready/fail, and request approved/available. Settings hub + in-app inbox; schedules rebuild from Sports Hub + IPTV favorites/EPG.
 
+### Round 16 — 2026-12-30
+
+Rooms-style Home: Living Room / Theater / Sports Den / Kids (plus custom). Room switcher on Home chrome; per-room shelf hides + kids-safe mask layered on Customize Home. Settings hub.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files.
@@ -72,4 +76,4 @@ Notifications: local alerts for favorite-team Sports tip-offs, favorite Live TV 
 
 ## Next
 
-Rooms-style home; provider-backed Listen catalogs; remote AI Understory provider. Temporary `Silo*` typealiases can be retired as call sites migrate.
+Provider-backed Listen catalogs; remote AI Understory provider; deeper Live TV guide polish. Temporary `Silo*` typealiases can be retired as call sites migrate.

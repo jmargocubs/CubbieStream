@@ -38,6 +38,7 @@ struct HomeView: View {
     @State private var selectedUnified: UnifiedLibraryItem?
     @State private var selectedService: HomeStreamingService?
     @State private var customizesHome = false
+    @State private var managesRooms = false
     private var revision: Int { model.homeActivityRevision }
     private var service: LibraryService { model.libraryService }
     private var runtime: UnifiedLibraryRuntime { model.unifiedLibrary }
@@ -102,8 +103,9 @@ struct HomeView: View {
 
     private var metadataKey: MetadataScope {
         let relevant: [UniversalHomeRow] = [.streamingServices, .trendingMovies, .trendingShows]
+        let roomHidden = model.rooms.effectiveHidden(globalHidden: preferences.hidden)
         return .init(content: scope, region: locale.region?.identifier,
-                     enabled: relevant.filter { !preferences.hidden.contains($0) })
+                     enabled: relevant.filter { !roomHidden.contains($0) })
     }
 
     var body: some View {
@@ -116,7 +118,8 @@ struct HomeView: View {
             .union(live.filter { !$0.value.isEmpty }.keys)
             .union(sports.filter { !$0.value.isEmpty }.keys)
             .union(services.isEmpty ? [] : [.streamingServices])
-        let visible = preferences.visibleRows(populated: populated)
+        let roomHidden = model.rooms.effectiveHidden(globalHidden: preferences.hidden)
+        let visible = model.rooms.visibleRows(preferences: preferences, populated: populated)
         let hasMedia = visible.contains { media[$0]?.isEmpty == false || $0 == .streamingServices }
         let awaitingSources = !scope.ready || restoredKey != snapshotKey || contentLoading
         let requiresMedia = metadataKey.content.providers.contains { !$0.rawValue.hasPrefix("xtream:") }
@@ -130,7 +133,7 @@ struct HomeView: View {
                 if !displayed.isEmpty {
                     feed(displayed, media: media, services: services, sports: sports)
                 } else if initialLoading || runtime.isPreparing || metadataLoading
-                            || (liveLoading && (!preferences.hidden.contains(.recentLive) || !preferences.hidden.contains(.favoriteLive))) {
+                            || (liveLoading && (!roomHidden.contains(.recentLive) || !roomHidden.contains(.favoriteLive))) {
                     ScrollView { HayReelPosterRowsSkeleton().padding(.top, Self.runway) }
                         .scrollDisabled(true)
                 } else if runtime.preparationError != nil || contentFailed || refreshFailed || metadataFailed
@@ -176,6 +179,16 @@ struct HomeView: View {
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Done") { customizesHome = false }
+                        }
+                    }
+            }
+        }
+        .sheet(isPresented: $managesRooms) {
+            NavigationStack {
+                HayReelRoomsHubView(store: model.rooms)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { managesRooms = false }
                         }
                     }
             }
@@ -516,7 +529,8 @@ struct HomeView: View {
                 (row == .streamingServices ? services.count : 0)
             let audit = audits[row] ?? HomeRowAudit(candidates: count, matched: count,
                 failure: sports[row]?.isEmpty == true ? "sports-hub-data-unavailable" : "none")
-            let enabled = !preferences.hidden.contains(row)
+            let roomHidden = model.rooms.effectiveHidden(globalHidden: preferences.hidden)
+            let enabled = !roomHidden.contains(row)
             let live = row == .recentLive || row == .favoriteLive
             let loading = enabled && (live ? liveLoading :
                 (sports[row] == nil && (!scope.ready || restoredKey != snapshotKey || loadingRows.contains(row))))
@@ -595,11 +609,12 @@ struct HomeView: View {
     }
 
     private var unavailableRows: [UniversalHomeRow] {
-        preferences.orderedRows.filter { row in
+        let roomHidden = model.rooms.effectiveHidden(globalHidden: preferences.hidden)
+        return preferences.orderedRows.filter { row in
             if model.sports.homeUnavailable,
                [.sportsToday, .myTeams, .myLeagues, .upcomingSports].contains(row),
-               !preferences.hidden.contains(row) { return true }
-            guard !preferences.hidden.contains(row), !loadingRows.contains(row),
+               !roomHidden.contains(row) { return true }
+            guard !roomHidden.contains(row), !loadingRows.contains(row),
                   let reason = audits[row]?.failure else { return false }
             return reason != "none" && reason != "saved-channels-not-in-connected-catalog"
         }
@@ -704,6 +719,7 @@ struct HomeView: View {
             KyroWordmark(height: 26)
                 .frame(height: HayReelMetrics.topBarIconHitSize)
             Spacer(minLength: 8)
+            roomMenuChip
             headerChip(systemName: "slider.horizontal.3", label: "Customize Home") {
                 customizesHome = true
             }
@@ -730,6 +746,33 @@ struct HomeView: View {
             }
             .ignoresSafeArea(edges: .top)
         }
+    }
+
+    private var roomMenuChip: some View {
+        Menu {
+            ForEach(model.rooms.rooms) { room in
+                Button {
+                    model.rooms.select(room.id)
+                } label: {
+                    if model.rooms.activeRoom?.id == room.id {
+                        Label(room.name, systemImage: "checkmark")
+                    } else {
+                        Label(room.name, systemImage: room.systemImage)
+                    }
+                }
+            }
+            Divider()
+            Button("Manage Rooms…") { managesRooms = true }
+        } label: {
+            Image(systemName: model.rooms.activeRoom?.systemImage ?? "sofa.fill")
+                .font(.system(size: 17, weight: .semibold))
+                .frame(width: HayReelMetrics.topBarIconHitSize, height: HayReelMetrics.topBarIconHitSize)
+                .background(Circle().fill(HayReelColor.chromeRestingFill))
+                .overlay(Circle().stroke(HayReelColor.chromeRestingBorder, lineWidth: 1))
+                .contentShape(Circle())
+        }
+        .accessibilityLabel("Room \(model.rooms.activeRoom?.name ?? "Home")")
+        .accessibilityHint("Switch Home room layout")
     }
 
     private func headerChip(systemName: String, label: String, hint: String = "",

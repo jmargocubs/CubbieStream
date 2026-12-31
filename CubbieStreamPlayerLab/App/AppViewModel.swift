@@ -32,6 +32,7 @@ final class AppViewModel {
     let listen = HayReelListenStore()
     let understory = HayReelUnderstoryStore()
     let notifications = HayReelNotificationStore()
+    let rooms = HayReelRoomsStore()
     let nativeSilo = SiloNativeConnection()
 
     /// Opens Sports focused on a Home shelf game (exact id from the shared Sports Hub feed).

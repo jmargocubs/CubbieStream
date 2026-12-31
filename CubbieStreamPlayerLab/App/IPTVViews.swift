@@ -264,7 +264,7 @@ struct LiveTVView: View {
             .accessibilityLabel("Search channels")
             Button {
                 guideMode = .grid
-                model.requestJumpToNow()
+                model.requestJumpToNow(channelID: playback.currentLiveChannel?.id)
                 mode = .guide
             } label: {
                 Image(systemName: "calendar.day.timeline.left").frame(width: 44, height: 44)
@@ -311,6 +311,9 @@ struct LiveTVView: View {
                      isActive: model.favoritesOnly, identifier: "iptv.guide.favorites") { model.favoritesOnly.toggle() }
                 Spacer(minLength: 0)
             }
+            if mode == .guide, !model.favoritesOnly, !model.favoriteChannels.isEmpty {
+                guideFavoritesRail
+            }
             if mode == .guide {
                 Picker("Guide layout", selection: Binding(get: { guideMode }, set: selectGuideMode)) {
                     ForEach(LiveTVGuideMode.allCases) { Text($0.rawValue).tag($0) }
@@ -320,6 +323,48 @@ struct LiveTVView: View {
             }
         }
         .padding(.horizontal, 20).padding(.bottom, 8)
+    }
+
+    /// Quick-tune strip for starred channels while browsing the full guide.
+    private var guideFavoritesRail: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("FAVORITES")
+                .font(.caption2.bold())
+                .tracking(1.1)
+                .foregroundStyle(IPTVPalette.textSecondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(model.favoriteChannels.prefix(24)) { channel in
+                        Button {
+                            open(channel)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "star.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(Build111LiveTVAccent.ember)
+                                Text(channel.name)
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(IPTVPalette.textPrimary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(IPTVPalette.surface, in: Capsule())
+                            .overlay(
+                                Capsule().stroke(
+                                    playback.currentLiveChannel?.id == channel.id
+                                        ? Build111LiveTVAccent.primaryText.opacity(0.7)
+                                        : IPTVPalette.textSecondary.opacity(0.25),
+                                    lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Favorite \(channel.name)")
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("iptv.guide.favoritesRail")
     }
 
     private func selectGuideMode(_ next: LiveTVGuideMode) {
@@ -541,7 +586,7 @@ struct LiveTVView: View {
                     showGuide: {
                         model.clearFilters()
                         guideMode = .grid
-                        model.requestJumpToNow()
+                        model.requestJumpToNow(channelID: playback.currentLiveChannel?.id)
                         mode = .guide
                     },
                     showSettings: { showProviders = true },

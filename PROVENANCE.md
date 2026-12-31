@@ -28,9 +28,13 @@ Browse / Movies / catalog source (`HomeFeedViews` → `HayReelBrowseViews`, `Mov
 
 HomeView extracted to `HayReelHomeView.swift` (HayReel chrome, Universal Home data pipeline kept). `AppViews.swift` Silo notice removed. Zero Swift files retain `Adapted from Silo`.
 
-### Round 7 — 2026-12-30
+### Round 7 — 2026-12-30 (`d58a36e`)
 
 Sports + Live TV parity: Home sports cards deep-link to the exact game in Sports Hub; LIVE/score Home cards; hub UPCOMING/FINAL shelves + period chrome; Guide jump-to-now from Home/header.
+
+### Round 8 — 2026-12-30
+
+Sports Details/pregame: countdown + venue/broadcast pregame panel, pinned score header, team-filtered box score, numeric team-stat bars, favorite stars on score cards. Live TV: Guide Now / Home Guide jump lands on the playing channel row; favorites quick-tune rail above the grid.
 
 ## Remaining adapted (`Adapted from Silo`)
 
@@ -40,4 +44,4 @@ Sports + Live TV parity: Home sports cards deep-link to the exact game in Sports
 
 ## Next
 
-Further Live TV / Sports polish (pregame/standings, Watch Together, downloads, …). Temporary `Silo*` typealiases can be retired as call sites migrate.
+Standings / deeper Sports watching chrome; then downloads, Watch Together, requests, … Temporary `Silo*` typealiases can be retired as call sites migrate.

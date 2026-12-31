@@ -123,6 +123,23 @@ struct SportsHubTests {
         let crossProvider = listings + [SportsListing(channel: channel("one", provider: secondProvider), programs: [game])]
         let matches = SportsFeedMatcher.channels(for: live, listings: crossProvider, now: now)
         precondition(Set(matches.map(\.providerID)) == [firstProvider, secondProvider])
+
+        precondition(SportsHubPresentation.countdown(until: now.addingTimeInterval(90), now: now) == "Starts in 1 min")
+        precondition(SportsHubPresentation.countdown(until: now.addingTimeInterval(3_700), now: now) == "Starts in 1 hr 1 min")
+        precondition(SportsHubPresentation.countdown(until: now.addingTimeInterval(-10), now: now) == nil)
+        let players: [SportsFeedDetail.Player] = [
+            .init(name: "A", team: "Boston Celtics", line: "20 PTS"),
+            .init(name: "B", team: "Los Angeles Lakers", line: "18 PTS"),
+            .init(name: "C", team: "BOS", line: "4 AST")
+        ]
+        let awayOnly = SportsHubPresentation.filteredPlayers(
+            players, filter: .away, away: "Boston Celtics", home: "Los Angeles Lakers")
+        precondition(awayOnly.map(\.name) == ["A", "C"], "away filter matches full or abbreviated team")
+        let shares = SportsHubPresentation.comparisonShares(away: "60", home: "40")
+        precondition(shares?.away == 0.6 && shares?.home == 0.4)
+        let facts = SportsHubPresentation.pregameFacts(for: scheduled, now: now)
+        precondition(facts.contains(where: { $0.hasPrefix("Starts") }), "pregame includes countdown")
+
         print("SportsHubTests passed")
     }
 }
@@ -130,3 +147,4 @@ struct SportsHubTests {
 // host-test-extra: CubbieStreamPlayerLab/Sports/SportsHubStore.swift
 // host-test-extra: CubbieStreamPlayerLab/Sports/SportsNetworkFeed.swift
 // host-test-extra: CubbieStreamPlayerLab/Sports/SportsSoccerRegistry.swift
+// host-test-extra: CubbieStreamPlayerLab/Sports/SportsHubPresentation.swift

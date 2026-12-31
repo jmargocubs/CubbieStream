@@ -183,9 +183,8 @@ struct IPTVGuideView: View {
     }
 
     private func scrollToNow() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
-            position.scrollTo(x: timeline.scrollOffset(showing: .now))
-        }
+        // Prefer the model restore path so the pager widens for a playing channel row.
+        model.requestJumpToNow(channelID: playingChannelID)
     }
 
     private func restore(_ request: IPTVGuideRestoreRequest) {

@@ -13,6 +13,7 @@ struct SportsHubView: View {
     @State private var selectedEventID: String?
     @State private var selectedFeedID: String?
     @State private var selectedWatchTab: SportsWatchTab = .watch
+    @State private var boxScoreTeam: SportsHubPresentation.BoxScoreTeam = .all
     @State private var manualGame: SportsFeedGame?
     @State private var manualEvent: SportsEvent?
     @State private var channelQuery = ""
@@ -254,7 +255,8 @@ struct SportsHubView: View {
         selectedEventID = nil
         manualEvent = nil
         selectedFeedID = game.id
-        selectedWatchTab = .watch
+        selectedWatchTab = game.state == .scheduled ? .details : .watch
+        boxScoreTeam = .all
         if !store.feedStale, let event = game.watchEvent(now: now),
            let channel = event.channels.first(where: { $0.streamURL != nil }) {
             watch(channel, in: event)
@@ -271,30 +273,21 @@ struct SportsHubView: View {
                     Text(game.league.rawValue.uppercased())
                         .font(.caption2.bold())
                         .foregroundStyle(HayReelColor.secondaryText)
-                    Spacer()
-                    if game.isLive && !store.feedStale {
-                        Text("LIVE")
-                            .font(.caption2.bold())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.red))
-                    } else if game.state == .final {
-                        Text("FINAL")
-                            .font(.caption2.bold())
-                            .foregroundStyle(HayReelColor.secondaryText)
-                    } else {
-                        Text(game.start.formatted(date: .omitted, time: .shortened))
-                            .font(.caption2)
-                            .foregroundStyle(HayReelColor.secondaryText)
-                    }
+                    Spacer(minLength: 4)
+                    gameStatusChip(game)
                 }
-                scoreLine(team: game.away, score: game.awayScore)
-                scoreLine(team: game.home, score: game.homeScore)
+                scoreLine(team: game.away, score: game.awayScore, favorited: isFavoriteTeam(game.away, league: game.league))
+                scoreLine(team: game.home, score: game.homeScore, favorited: isFavoriteTeam(game.home, league: game.league))
                 if let status = game.status, game.isLive && !store.feedStale {
                     Text(status)
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(Color.red.opacity(0.9))
+                        .lineLimit(1)
+                } else if game.state == .scheduled,
+                          let countdown = SportsHubPresentation.countdown(until: game.start, now: now) {
+                    Text(countdown)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(HayReelColor.secondaryText)
                         .lineLimit(1)
                 }
                 if game.isLive && !store.feedStale {
@@ -333,8 +326,43 @@ struct SportsHubView: View {
         .accessibilityLabel("\(game.away) versus \(game.home)")
     }
 
-    private func scoreLine(team: String, score: String?) -> some View {
-        HStack {
+    private func gameStatusChip(_ game: SportsFeedGame) -> some View {
+        Group {
+            if game.isLive && !store.feedStale {
+                Text("LIVE")
+                    .font(.caption2.bold())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.red))
+            } else if game.state == .final {
+                Text("FINAL")
+                    .font(.caption2.bold())
+                    .foregroundStyle(HayReelColor.secondaryText)
+            } else if game.state == .postponed {
+                Text("PPD")
+                    .font(.caption2.bold())
+                    .foregroundStyle(HayReelColor.secondaryText)
+            } else {
+                Text(game.start.formatted(date: .omitted, time: .shortened))
+                    .font(.caption2)
+                    .foregroundStyle(HayReelColor.secondaryText)
+            }
+        }
+    }
+
+    private func isFavoriteTeam(_ name: String, league: SportsLeague) -> Bool {
+        store.favoriteTeams.contains(SportsHubStore.teamKey(name, league: league))
+    }
+
+    private func scoreLine(team: String, score: String?, favorited: Bool = false) -> some View {
+        HStack(spacing: 6) {
+            if favorited {
+                Image(systemName: "star.fill")
+                    .font(.caption2)
+                    .foregroundStyle(HayReelColor.secondaryText)
+                    .accessibilityHidden(true)
+            }
             Text(team).font(.subheadline.weight(.semibold)).lineLimit(1)
             Spacer(minLength: 8)
             if let score {
@@ -359,6 +387,10 @@ struct SportsHubView: View {
                         Text(game.status ?? "FINAL")
                             .font(.caption.bold())
                             .foregroundStyle(HayReelColor.secondaryText)
+                    } else if let countdown = SportsHubPresentation.countdown(until: game.start, now: now) {
+                        Text(countdown)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(HayReelColor.secondaryText)
                     } else {
                         Text(game.status ?? game.start.formatted(date: .abbreviated, time: .shortened))
                             .font(.caption)
@@ -370,12 +402,17 @@ struct SportsHubView: View {
                         .font(.caption)
                         .foregroundStyle(HayReelColor.secondaryText)
                 }
-                scoreLine(team: game.away, score: game.awayScore)
-                scoreLine(team: game.home, score: game.homeScore)
+                scoreLine(team: game.away, score: game.awayScore, favorited: isFavoriteTeam(game.away, league: game.league))
+                scoreLine(team: game.home, score: game.homeScore, favorited: isFavoriteTeam(game.home, league: game.league))
                 if game.isLive && !store.feedStale {
                     Text(game.channels.isEmpty ? "No verified event stream in your guide" : "\(game.channels.count) matching stream(s)")
                         .font(.caption)
                         .foregroundStyle(HayReelColor.secondaryText)
+                } else if game.state == .scheduled, let broadcast = game.broadcast {
+                    Text("Listed: \(broadcast)")
+                        .font(.caption)
+                        .foregroundStyle(HayReelColor.secondaryText)
+                        .lineLimit(1)
                 }
             }
             .foregroundStyle(HayReelColor.onSurface)
@@ -395,9 +432,12 @@ struct SportsHubView: View {
 
     private func feedWatching(_ game: SportsFeedGame) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(game.title).font(.title3.bold())
-                Spacer()
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(game.title).font(.title3.bold())
+                    pinnedScoreHeader(game)
+                }
+                Spacer(minLength: 8)
                 Button {
                     selectedFeedID = nil
                     store.clearDetail()
@@ -449,6 +489,11 @@ struct SportsHubView: View {
                 } else if game.isLive {
                     Text("No event-specific stream verified. Browse your IPTV guide for channels.")
                         .font(.caption).foregroundStyle(HayReelColor.secondaryText)
+                } else if game.state == .scheduled {
+                    Text("Watch opens when this game is live and your guide lists an event-specific match.")
+                        .font(.caption).foregroundStyle(HayReelColor.secondaryText)
+                    Button("Open Details") { selectedWatchTab = .details }
+                        .font(.caption.weight(.semibold))
                 } else {
                     Text("Watch choices appear only for a source-reported live game with an event-specific guide match.")
                         .font(.caption).foregroundStyle(HayReelColor.secondaryText)
@@ -477,16 +522,50 @@ struct SportsHubView: View {
         .background(HayReelColor.surfaceElevated, in: RoundedRectangle(cornerRadius: 18))
     }
 
+    private func pinnedScoreHeader(_ game: SportsFeedGame) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(game.away).font(.caption.weight(.semibold)).lineLimit(1)
+                Text(game.home).font(.caption.weight(.semibold)).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(game.awayScore ?? "—").font(.caption.weight(.bold).monospacedDigit())
+                Text(game.homeScore ?? "—").font(.caption.weight(.bold).monospacedDigit())
+            }
+            if game.isLive && !store.feedStale {
+                Text(game.status ?? "LIVE")
+                    .font(.caption2.bold())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.red))
+            } else if game.state == .final {
+                Text("FINAL").font(.caption2.bold()).foregroundStyle(HayReelColor.secondaryText)
+            } else if let countdown = SportsHubPresentation.countdown(until: game.start, now: now) {
+                Text(countdown).font(.caption2.weight(.semibold)).foregroundStyle(HayReelColor.secondaryText)
+            }
+        }
+        .foregroundStyle(HayReelColor.onSurface)
+        .padding(10)
+        .background(HayReelColor.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
     private func feedDetails(_ game: SportsFeedGame) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
+            if game.state == .scheduled {
+                pregamePanel(game)
+            }
             if let competition = game.competition { Text(competition).font(.subheadline.weight(.semibold)) }
             if let round = game.round { Text(round).font(.caption).foregroundStyle(HayReelColor.secondaryText) }
-            if let venue = game.venue { Label(venue, systemImage: "mappin") }
-            if let broadcast = game.broadcast { Text("Listed broadcaster: \(broadcast)") }
+            if game.state != .scheduled {
+                if let venue = game.venue { Label(venue, systemImage: "mappin") }
+                if let broadcast = game.broadcast { Text("Listed broadcaster: \(broadcast)") }
+            }
             Text("Game data: \(game.source)").font(.caption).foregroundStyle(HayReelColor.secondaryText)
             if game.league == .atp || game.league == .wta {
                 if !game.sets.isEmpty {
-                    Text("ESPN SET SCORES").font(.headline)
+                    Text("SET SCORES").font(.headline)
                     ForEach(game.sets, id: \.number) { set in
                         HStack {
                             Text(set.away ?? "—").frame(maxWidth: .infinity, alignment: .leading)
@@ -507,17 +586,29 @@ struct SportsHubView: View {
             if let detail = store.detail {
                 if !detail.statistics.isEmpty {
                     Text("TEAM STATISTICS").font(.headline)
+                    HStack {
+                        Text(game.away).font(.caption2.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
+                        Text("Stat").font(.caption2).foregroundStyle(HayReelColor.secondaryText)
+                        Text(game.home).font(.caption2.weight(.semibold)).frame(maxWidth: .infinity, alignment: .trailing)
+                    }
                     ForEach(detail.statistics, id: \.name) { stat in
-                        HStack { Text(stat.away); Spacer(); Text(stat.name); Spacer(); Text(stat.home) }
-                            .font(.caption)
+                        teamStatRow(stat)
                     }
                 }
                 if !detail.players.isEmpty {
                     Text("PLAYER BOX SCORE").font(.headline)
-                    ForEach(detail.players.indices, id: \.self) { index in
-                        VStack(alignment: .leading) {
-                            Text("\(detail.players[index].name) · \(detail.players[index].team)").font(.subheadline)
-                            Text(detail.players[index].line).font(.caption).foregroundStyle(HayReelColor.secondaryText)
+                    boxScoreTeamPicker(away: game.away, home: game.home)
+                    let players = SportsHubPresentation.filteredPlayers(
+                        detail.players, filter: boxScoreTeam, away: game.away, home: game.home)
+                    if players.isEmpty {
+                        Text("No players listed for this team filter.")
+                            .font(.caption).foregroundStyle(HayReelColor.secondaryText)
+                    } else {
+                        ForEach(Array(players.enumerated()), id: \.offset) { _, player in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(player.name) · \(player.team)").font(.subheadline)
+                                Text(player.line).font(.caption).foregroundStyle(HayReelColor.secondaryText)
+                            }
                         }
                     }
                 }
@@ -529,9 +620,94 @@ struct SportsHubView: View {
                     }
                 }
                 if detail.statistics.isEmpty && detail.players.isEmpty && detail.news.isEmpty {
-                    Text("No statistics or news reported for this game.")
+                    Text(game.state == .scheduled
+                         ? "Pregame box score and news appear when ESPN publishes them for this event."
+                         : "No statistics or news reported for this game.")
                         .font(.caption).foregroundStyle(HayReelColor.secondaryText)
                 }
+            }
+        }
+    }
+
+    private func pregamePanel(_ game: SportsFeedGame) -> some View {
+        let facts = SportsHubPresentation.pregameFacts(for: game, now: now)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("PREGAME")
+                .font(.caption.bold())
+                .tracking(1.2)
+                .foregroundStyle(HayReelColor.secondaryText)
+            ForEach(facts, id: \.self) { line in
+                Label(line, systemImage: pregameSymbol(for: line, game: game))
+                    .font(.subheadline)
+                    .foregroundStyle(HayReelColor.onSurface)
+            }
+            if facts.isEmpty {
+                Text(game.start.formatted(date: .abbreviated, time: .shortened))
+                    .font(.subheadline)
+            }
+            Text("Favorite a team above to surface this matchup on Home.")
+                .font(.caption)
+                .foregroundStyle(HayReelColor.secondaryText)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HayReelColor.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func pregameSymbol(for line: String, game: SportsFeedGame) -> String {
+        if line.hasPrefix("Starts") { return "clock" }
+        if line == game.venue { return "mappin" }
+        if line.hasPrefix("Listed:") { return "tv" }
+        return "sportscourt"
+    }
+
+    private func boxScoreTeamPicker(away: String, home: String) -> some View {
+        HStack(spacing: 8) {
+            ForEach(SportsHubPresentation.BoxScoreTeam.allCases) { filter in
+                let title: String = {
+                    switch filter {
+                    case .all: return "All"
+                    case .away: return away
+                    case .home: return home
+                    }
+                }()
+                Button {
+                    boxScoreTeam = filter
+                } label: {
+                    Text(title)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(
+                            Capsule().fill(boxScoreTeam == filter ? HayReelColor.onSurface : HayReelColor.chromeRestingFill)
+                        )
+                        .foregroundStyle(boxScoreTeam == filter ? HayReelColor.background : HayReelColor.onSurface)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(filter == .all ? "All players" : "\(title) players")
+            }
+        }
+    }
+
+    private func teamStatRow(_ stat: SportsFeedDetail.Statistic) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(stat.away).font(.caption.monospacedDigit()).frame(maxWidth: .infinity, alignment: .leading)
+                Text(stat.name).font(.caption2).foregroundStyle(HayReelColor.secondaryText)
+                Text(stat.home).font(.caption.monospacedDigit()).frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            if let shares = SportsHubPresentation.comparisonShares(away: stat.away, home: stat.home) {
+                GeometryReader { geo in
+                    HStack(spacing: 2) {
+                        Capsule().fill(HayReelColor.onSurface.opacity(0.85))
+                            .frame(width: max(4, geo.size.width * shares.away))
+                        Capsule().fill(HayReelColor.secondaryText.opacity(0.45))
+                            .frame(width: max(4, geo.size.width * shares.home))
+                        Spacer(minLength: 0)
+                    }
+                }
+                .frame(height: 4)
             }
         }
     }

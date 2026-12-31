@@ -113,8 +113,14 @@ final class SportsHubStore {
     private(set) var detailLoading = false
     private(set) var detailStale = false
     private(set) var detailError: String?
+    private(set) var standings: SportsStandings?
+    private(set) var standingsLoading = false
+    private(set) var standingsStale = false
+    private(set) var standingsError: String?
+    private var standingsScope: String?
     private var feedGeneration = 0
     private var detailGeneration = 0
+    private var standingsGeneration = 0
     var selectedSoccerKey = "eng.1" {
         didSet { defaults.set(selectedSoccerKey, forKey: "kyrox.sports.soccer") }
     }
@@ -205,6 +211,55 @@ final class SportsHubStore {
         detail = nil
         detailError = nil
         detailLoading = false
+    }
+
+    func loadStandings() async {
+        guard let league = selectedLeague else {
+            clearStandings()
+            return
+        }
+        guard SportsFeedMapping.supportsStandings(league) else {
+            clearStandings()
+            standingsError = "Standings are not available for \(league.rawValue)."
+            return
+        }
+        let scope = "\(league.rawValue)|\(league == .soccer ? selectedSoccerKey : "default")"
+        if standingsScope != scope {
+            standings = nil
+            standingsStale = false
+            standingsScope = scope
+        }
+        standingsGeneration += 1
+        let generation = standingsGeneration
+        standingsLoading = true
+        standingsError = nil
+        do {
+            let result = try await feed.standings(
+                for: league,
+                competitionKey: league == .soccer ? selectedSoccerKey : nil
+            )
+            guard generation == standingsGeneration else { return }
+            standings = result.0
+            standingsStale = result.1
+        } catch {
+            guard generation == standingsGeneration else { return }
+            if standings == nil {
+                standingsError = "Standings are unavailable from ESPN right now."
+            } else {
+                standingsStale = true
+                standingsError = "Showing saved standings; refresh failed."
+            }
+        }
+        standingsLoading = false
+    }
+
+    func clearStandings() {
+        standingsGeneration += 1
+        standings = nil
+        standingsStale = false
+        standingsError = nil
+        standingsLoading = false
+        standingsScope = nil
     }
 
     func update(providerID: UUID?, listings: [SportsListing], now: Date = .now) {

@@ -57,6 +57,34 @@ struct SportsFeedDetail: Sendable {
     let news: [Article]
 }
 
+/// League table row from ESPN standings. Missing stats stay nil — never invented.
+struct SportsStandingTeam: Identifiable, Sendable, Equatable {
+    let id: String
+    let name: String
+    let abbreviation: String?
+    let seed: String?
+    let wins: String?
+    let losses: String?
+    let ties: String?
+    let winPercent: String?
+    let gamesBehind: String?
+    let streak: String?
+    let points: String?
+    let gamesPlayed: String?
+    let goalDifference: String?
+}
+
+struct SportsStandingGroup: Identifiable, Sendable, Equatable {
+    let id: String
+    let name: String
+    let teams: [SportsStandingTeam]
+}
+
+struct SportsStandings: Sendable, Equatable {
+    let league: SportsLeague
+    let groups: [SportsStandingGroup]
+}
+
 protocol SportsHTTPTransport: Sendable {
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
 }
@@ -152,6 +180,14 @@ enum SportsFeedMapping {
             return "soccer/\(competitionKey)"
         }
         return paths.first { $0.0 == league }?.1
+    }
+
+    /// Tennis uses rankings endpoints, not this standings table shape.
+    static func supportsStandings(_ league: SportsLeague) -> Bool {
+        switch league {
+        case .atp, .wta, .other: return false
+        default: return true
+        }
     }
 
     static func games(_ data: Data, league: SportsLeague, competitionKey: String? = nil) throws -> [SportsFeedGame] {
@@ -260,6 +296,67 @@ enum SportsFeedMapping {
         }
     }
 
+    /// ESPN `/apis/v2/.../standings` groups (conferences, divisions, or a single table).
+    static func standings(_ data: Data, league: SportsLeague) throws -> SportsStandings {
+        let wire = try JSONDecoder().decode(StandingsRoot.self, from: data)
+        var groups: [SportsStandingGroup] = []
+        func appendGroup(id: String?, name: String?, entries: [StandingEntry]?) {
+            guard let entries, !entries.isEmpty else { return }
+            let teams = entries.prefix(40).compactMap(mapStandingEntry)
+            guard !teams.isEmpty else { return }
+            let resolvedName = (name?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "Standings"
+            let resolvedID = id ?? "\(league.rawValue)|\(resolvedName)|\(groups.count)"
+            groups.append(SportsStandingGroup(id: resolvedID, name: resolvedName, teams: Array(teams)))
+        }
+        func walk(_ node: StandingsNode) {
+            appendGroup(id: node.id ?? node.uid, name: node.name ?? node.abbreviation, entries: node.standings?.entries)
+            for child in node.children ?? [] { walk(child) }
+        }
+        appendGroup(id: wire.id ?? wire.uid, name: wire.name ?? wire.abbreviation, entries: wire.standings?.entries)
+        for child in wire.children ?? [] { walk(child) }
+        // Prefer nested conference/division groups when the root also mirrored the same rows.
+        if groups.count > 1, let rootName = wire.name, groups.first?.name == rootName {
+            groups.removeFirst()
+        }
+        guard !groups.isEmpty else { throw SportsFeedError.invalidResponse }
+        return SportsStandings(league: league, groups: Array(groups.prefix(24)))
+    }
+
+    private static func mapStandingEntry(_ entry: StandingEntry) -> SportsStandingTeam? {
+        let team = entry.team
+        guard let name = team?.displayName ?? team?.name, !name.isEmpty else { return nil }
+        let stats = Dictionary(
+            (entry.stats ?? []).compactMap { stat -> (String, StandingStat)? in
+                guard let key = stat.name?.lowercased(), !key.isEmpty else { return nil }
+                return (key, stat)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        func value(_ keys: String...) -> String? {
+            for key in keys {
+                if let display = stats[key]?.displayValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !display.isEmpty, display != "-" { return display }
+            }
+            return nil
+        }
+        let id = team?.id ?? team?.abbreviation ?? name
+        return SportsStandingTeam(
+            id: id,
+            name: name,
+            abbreviation: team?.abbreviation,
+            seed: value("playoffseed"),
+            wins: value("wins"),
+            losses: value("losses"),
+            ties: value("ties"),
+            winPercent: value("winpercent"),
+            gamesBehind: value("gamesbehind"),
+            streak: value("streak"),
+            points: value("points"),
+            gamesPlayed: value("gamesplayed"),
+            goalDifference: value("pointdifferential")
+        )
+    }
+
     /// Donor ESPN summary fields are optional; missing data is not fabricated.
     static func detail(_ data: Data, expectedID: String) throws -> SportsFeedDetail {
         let wire = try JSONDecoder().decode(Summary.self, from: data)
@@ -339,6 +436,18 @@ enum SportsFeedMapping {
     private struct StatusType: Decodable { let state: String?; let name: String?; let shortDetail: String? }
     private struct Venue: Decodable { let fullName: String? }
     private struct Broadcast: Decodable { let names: [String]? }
+    private struct StandingsRoot: Decodable {
+        let uid: String?; let id: String?; let name: String?; let abbreviation: String?
+        let children: [StandingsNode]?; let standings: StandingsBlock?
+    }
+    private struct StandingsNode: Decodable {
+        let uid: String?; let id: String?; let name: String?; let abbreviation: String?
+        let children: [StandingsNode]?; let standings: StandingsBlock?
+    }
+    private struct StandingsBlock: Decodable { let entries: [StandingEntry]? }
+    private struct StandingEntry: Decodable { let team: StandingTeam?; let stats: [StandingStat]? }
+    private struct StandingTeam: Decodable { let id: String?; let displayName: String?; let name: String?; let abbreviation: String? }
+    private struct StandingStat: Decodable { let name: String?; let displayValue: String? }
     private struct Summary: Decodable { let header: Header?; let boxscore: Boxscore?; let news: News? }
     private struct Header: Decodable { let id: String? }
     private struct Boxscore: Decodable { let teams: [BoxTeam]?; let players: [PlayerGroup]? }
@@ -496,5 +605,15 @@ actor SportsFeedClient {
         let url = URL(string: "https://site.api.espn.com/apis/site/v2/sports/\(path)/summary?event=\(id)")!
         let payload = try await cache.load(url, ttl: game.isLive ? 60 : 3600, staleGrace: 3600)
         return (try SportsFeedMapping.detail(payload.data, expectedID: String(id)), payload.stale)
+    }
+
+    func standings(for league: SportsLeague, competitionKey: String? = nil) async throws -> (SportsStandings, Bool) {
+        guard SportsFeedMapping.supportsStandings(league),
+              let path = SportsFeedMapping.path(for: league, competitionKey: competitionKey) else {
+            throw SportsFeedError.unavailable
+        }
+        let url = URL(string: "https://site.api.espn.com/apis/v2/sports/\(path)/standings")!
+        let payload = try await cache.load(url, ttl: 15 * 60, staleGrace: 2 * 3600)
+        return (try SportsFeedMapping.standings(payload.data, league: league), payload.stale)
     }
 }

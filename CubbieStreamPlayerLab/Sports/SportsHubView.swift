@@ -18,6 +18,7 @@ struct SportsHubView: View {
     @State private var manualEvent: SportsEvent?
     @State private var channelQuery = ""
     @State private var now = Date.now
+    @State private var expandedStandingGroups: Set<String> = []
 
     private var selectedEvent: SportsEvent? { store.events.first { $0.id == selectedEventID } }
     private var selectedFeedGame: SportsFeedGame? { store.feedGames.first { $0.id == selectedFeedID } }
@@ -62,6 +63,7 @@ struct SportsHubView: View {
                 filters
                 DatePicker("Schedule", selection: $store.selectedDay, displayedComponents: .date)
                 if store.selectedLeague == .soccer { soccerCompetitionPicker }
+                standingsSection
                 favoritesShelves
                 scoreboardShelves
                 if !service.providers.isEmpty {
@@ -118,6 +120,13 @@ struct SportsHubView: View {
             await store.loadFeed(listings: listings, now: store.selectedDay)
             applyPendingFocus()
         }
+        .task(id: "standings|\(store.selectedLeague?.rawValue ?? "all")|\(store.selectedSoccerKey)") {
+            expandedStandingGroups = []
+            await store.loadStandings()
+            if let groups = store.standings?.groups {
+                expandedStandingGroups = Set(groups.prefix(2).map(\.id))
+            }
+        }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
@@ -159,6 +168,121 @@ struct SportsHubView: View {
                 .font(.subheadline).foregroundStyle(HayReelColor.secondaryText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var standingsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            shelfTitle("STANDINGS")
+            if store.selectedLeague == nil {
+                Text("Choose a league above to load the current table.")
+                    .font(.subheadline)
+                    .foregroundStyle(HayReelColor.secondaryText)
+            } else if let league = store.selectedLeague, !SportsFeedMapping.supportsStandings(league) {
+                Text("Standings are not published for \(league.rawValue) on this feed.")
+                    .font(.subheadline)
+                    .foregroundStyle(HayReelColor.secondaryText)
+            } else if store.standingsLoading && store.standings == nil {
+                ProgressView("Loading standings").tint(HayReelColor.onSurface)
+            } else if let error = store.standingsError, store.standings == nil {
+                Text(error).font(.caption).foregroundStyle(HayReelColor.secondaryText)
+            } else if let standings = store.standings {
+                if store.standingsStale {
+                    Label("Saved standings; table may have changed", systemImage: "clock.arrow.circlepath")
+                        .font(.caption).foregroundStyle(HayReelColor.secondaryText)
+                }
+                ForEach(standings.groups) { group in
+                    standingGroup(group, league: standings.league)
+                }
+            }
+        }
+    }
+
+    private func standingGroup(_ group: SportsStandingGroup, league: SportsLeague) -> some View {
+        let expanded = expandedStandingGroups.contains(group.id)
+        return VStack(alignment: .leading, spacing: 8) {
+            Button {
+                if expanded {
+                    expandedStandingGroups.remove(group.id)
+                } else {
+                    expandedStandingGroups.insert(group.id)
+                }
+            } label: {
+                HStack {
+                    Text(group.name.uppercased())
+                        .font(.caption.bold())
+                        .tracking(0.8)
+                        .foregroundStyle(HayReelColor.onSurface)
+                    Spacer()
+                    Text(expanded ? "Hide" : "\(group.teams.count)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(HayReelColor.secondaryText)
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(HayReelColor.secondaryText)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(group.name) standings")
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+
+            if expanded {
+                VStack(spacing: 0) {
+                    ForEach(Array(group.teams.enumerated()), id: \.element.id) { index, team in
+                        standingRow(team, rank: index + 1, league: league)
+                        if index < group.teams.count - 1 {
+                            Divider().overlay(HayReelColor.outline.opacity(0.5))
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .background(HayReelColor.surfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        }
+    }
+
+    private func standingRow(_ team: SportsStandingTeam, rank: Int, league: SportsLeague) -> some View {
+        let favorited = isFavoriteTeam(team.name, league: league)
+        return Button {
+            store.toggleTeam(team.name, league: league)
+        } label: {
+            HStack(alignment: .center, spacing: 10) {
+                Text("\(rank)")
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(HayReelColor.secondaryText)
+                    .frame(width: 22, alignment: .trailing)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        if favorited {
+                            Image(systemName: "star.fill")
+                                .font(.caption2)
+                                .foregroundStyle(HayReelColor.secondaryText)
+                        }
+                        Text(team.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(HayReelColor.onSurface)
+                            .lineLimit(1)
+                        if let seed = team.seed {
+                            Text("#\(seed)")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(HayReelColor.secondaryText)
+                        }
+                    }
+                    Text(SportsHubPresentation.secondaryStandingText(for: team, league: league))
+                        .font(.caption2)
+                        .foregroundStyle(HayReelColor.secondaryText)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Text(SportsHubPresentation.recordText(for: team, league: league))
+                    .font(.subheadline.weight(.bold).monospacedDigit())
+                    .foregroundStyle(HayReelColor.onSurface)
+            }
+            .padding(.vertical, 10)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(team.name), \(SportsHubPresentation.recordText(for: team, league: league))")
+        .accessibilityHint(favorited ? "Removes favorite" : "Adds favorite")
     }
 
     private var favoritesShelves: some View {
@@ -431,7 +555,13 @@ struct SportsHubView: View {
     }
 
     private func feedWatching(_ game: SportsFeedGame) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let relatedLive = liveFeedGames.filter { $0.id != game.id && $0.league == game.league }
+        let isNowWatching = game.isLive && !store.feedStale && playback.presentation == .inline
+            && (manualEvent?.id == game.id || game.watchEvent(now: now) != nil)
+        return VStack(alignment: .leading, spacing: 12) {
+            if isNowWatching {
+                nowWatchingChrome(game)
+            }
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(game.title).font(.title3.bold())
@@ -498,6 +628,21 @@ struct SportsHubView: View {
                     Text("Watch choices appear only for a source-reported live game with an event-specific guide match.")
                         .font(.caption).foregroundStyle(HayReelColor.secondaryText)
                 }
+                if !relatedLive.isEmpty {
+                    Text("OTHER LIVE · \(game.league.rawValue.uppercased())")
+                        .font(.caption.bold())
+                        .tracking(1.0)
+                        .foregroundStyle(HayReelColor.secondaryText)
+                        .padding(.top, 4)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 10) {
+                            ForEach(relatedLive.prefix(6)) { other in
+                                compactScoreCard(other, width: 200)
+                            }
+                        }
+                    }
+                    .scrollClipDisabled()
+                }
             } else if selectedWatchTab == .guide {
                 if service.providers.isEmpty {
                     Text("Add an IPTV provider in Live TV to see guide listings.")
@@ -520,6 +665,43 @@ struct SportsHubView: View {
         }
         .padding(16)
         .background(HayReelColor.surfaceElevated, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func nowWatchingChrome(_ game: SportsFeedGame) -> some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(Color.red)
+                .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("NOW WATCHING")
+                    .font(.caption2.bold())
+                    .tracking(1.1)
+                    .foregroundStyle(Color.red.opacity(0.95))
+                Text("\(game.away) \(game.awayScore ?? "—") · \(game.home) \(game.homeScore ?? "—")")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(HayReelColor.onSurface)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Text(game.status ?? "LIVE")
+                .font(.caption2.bold())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.red))
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.red.opacity(0.12))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.red.opacity(0.35), lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Now watching \(game.away) versus \(game.home), \(game.status ?? "live")")
     }
 
     private func pinnedScoreHeader(_ game: SportsFeedGame) -> some View {
@@ -556,6 +738,7 @@ struct SportsHubView: View {
             if game.state == .scheduled {
                 pregamePanel(game)
             }
+            matchupStandingsPanel(for: game)
             if let competition = game.competition { Text(competition).font(.subheadline.weight(.semibold)) }
             if let round = game.round { Text(round).font(.caption).foregroundStyle(HayReelColor.secondaryText) }
             if game.state != .scheduled {
@@ -625,6 +808,55 @@ struct SportsHubView: View {
                          : "No statistics or news reported for this game.")
                         .font(.caption).foregroundStyle(HayReelColor.secondaryText)
                 }
+            }
+        }
+    }
+
+    private func matchupStandingsPanel(for game: SportsFeedGame) -> some View {
+        Group {
+            if let standings = store.standings, standings.league == game.league {
+                let rows = SportsHubPresentation.matchupStandingRows(
+                    in: standings, away: game.away, home: game.home)
+                if !rows.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("IN THE TABLE")
+                            .font(.caption.bold())
+                            .tracking(1.2)
+                            .foregroundStyle(HayReelColor.secondaryText)
+                        ForEach(rows, id: \.team.id) { row in
+                            HStack(alignment: .firstTextBaseline) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(row.team.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(HayReelColor.onSurface)
+                                    Text(row.group)
+                                        .font(.caption2)
+                                        .foregroundStyle(HayReelColor.secondaryText)
+                                }
+                                Spacer(minLength: 8)
+                                Text(SportsHubPresentation.recordText(for: row.team, league: standings.league))
+                                    .font(.subheadline.weight(.bold).monospacedDigit())
+                                if !SportsHubPresentation.secondaryStandingText(for: row.team, league: standings.league).isEmpty {
+                                    Text(SportsHubPresentation.secondaryStandingText(for: row.team, league: standings.league))
+                                        .font(.caption2)
+                                        .foregroundStyle(HayReelColor.secondaryText)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(HayReelColor.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            } else if SportsFeedMapping.supportsStandings(game.league), store.selectedLeague != game.league {
+                Button("Show \(game.league.rawValue) standings") {
+                    store.selectedLeague = game.league
+                    if game.league == .soccer, let key = game.competitionKey {
+                        store.selectedSoccerKey = key
+                    }
+                }
+                .font(.caption.weight(.semibold))
             }
         }
     }

@@ -81,6 +81,49 @@ struct SportsNetworkFeedTests {
         precondition(one.data == two.data && !one.stale)
         let calls = await transport.calls
         precondition(calls == 1, "same-key requests must coalesce")
+
+        precondition(SportsFeedMapping.supportsStandings(.nba))
+        precondition(!SportsFeedMapping.supportsStandings(.atp))
+        let standingsJSON = Data(#"""
+        {"name":"National Basketball Association","children":[
+          {"id":"east","name":"Eastern Conference","standings":{"entries":[
+            {"team":{"id":"1","displayName":"Boston Celtics","abbreviation":"BOS"},
+             "stats":[{"name":"wins","displayValue":"20"},{"name":"losses","displayValue":"5"},
+                      {"name":"winPercent","displayValue":".800"},{"name":"gamesBehind","displayValue":"-"},
+                      {"name":"streak","displayValue":"W4"},{"name":"playoffSeed","displayValue":"1"}]},
+            {"team":{"id":"2","displayName":"Milwaukee Bucks","abbreviation":"MIL"},
+             "stats":[{"name":"wins","displayValue":"5"},{"name":"losses","displayValue":"29"},
+                      {"name":"winPercent","displayValue":".147"},{"name":"gamesBehind","displayValue":"20.5"},
+                      {"name":"streak","displayValue":"L11"},{"name":"playoffSeed","displayValue":"15"}]}
+          ]}},
+          {"id":"west","name":"Western Conference","standings":{"entries":[
+            {"team":{"id":"3","displayName":"Oklahoma City Thunder","abbreviation":"OKC"},
+             "stats":[{"name":"wins","displayValue":"25"},{"name":"losses","displayValue":"3"},
+                      {"name":"winPercent","displayValue":".893"},{"name":"gamesBehind","displayValue":"-"},
+                      {"name":"streak","displayValue":"W8"},{"name":"playoffSeed","displayValue":"1"}]}
+          ]}}
+        ]}
+        """#.utf8)
+        let table = try SportsFeedMapping.standings(standingsJSON, league: .nba)
+        precondition(table.groups.map(\.name) == ["Eastern Conference", "Western Conference"])
+        precondition(table.groups[0].teams.count == 2)
+        precondition(table.groups[0].teams[0].name == "Boston Celtics")
+        precondition(table.groups[0].teams[0].wins == "20" && table.groups[0].teams[0].seed == "1")
+        precondition(table.groups[1].teams[0].name == "Oklahoma City Thunder")
+        let soccerStandings = Data(#"""
+        {"name":"English Premier League","children":[
+          {"id":"eng.1","name":"English Premier League","standings":{"entries":[
+            {"team":{"id":"359","displayName":"Arsenal"},
+             "stats":[{"name":"wins","displayValue":"12"},{"name":"ties","displayValue":"5"},
+                      {"name":"losses","displayValue":"1"},{"name":"points","displayValue":"41"},
+                      {"name":"pointDifferential","displayValue":"+15"},{"name":"gamesPlayed","displayValue":"18"}]}
+          ]}}
+        ]}
+        """#.utf8)
+        let epl = try SportsFeedMapping.standings(soccerStandings, league: .soccer)
+        precondition(epl.groups.count == 1 && epl.groups[0].teams[0].points == "41")
+        precondition(epl.groups[0].teams[0].ties == "5")
+
         print("SportsNetworkFeedTests passed")
     }
 }

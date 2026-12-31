@@ -67,6 +67,47 @@ enum SportsHubPresentation {
         return lines
     }
 
+    /// W-L or W-D-L record for a standings row.
+    static func recordText(for team: SportsStandingTeam, league: SportsLeague) -> String {
+        let wins = team.wins ?? "—"
+        let losses = team.losses ?? "—"
+        if league == .soccer {
+            return "\(wins)-\(team.ties ?? "0")-\(losses)"
+        }
+        if let ties = team.ties, ties != "0" {
+            return "\(wins)-\(losses)-\(ties)"
+        }
+        return "\(wins)-\(losses)"
+    }
+
+    static func secondaryStandingText(for team: SportsStandingTeam, league: SportsLeague) -> String {
+        var parts: [String] = []
+        if league == .soccer {
+            if let points = team.points { parts.append("\(points) pts") }
+            if let gd = team.goalDifference { parts.append("GD \(gd)") }
+        } else {
+            if let pct = team.winPercent { parts.append(pct) }
+            if let gb = team.gamesBehind { parts.append("GB \(gb)") }
+            if let streak = team.streak { parts.append(streak) }
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Rows for the two clubs in a matchup, preserving table order within each group.
+    static func matchupStandingRows(
+        in standings: SportsStandings,
+        away: String,
+        home: String
+    ) -> [(group: String, team: SportsStandingTeam)] {
+        var rows: [(String, SportsStandingTeam)] = []
+        for group in standings.groups {
+            for team in group.teams where teamMatches(team.name, expected: away) || teamMatches(team.name, expected: home) {
+                rows.append((group.name, team))
+            }
+        }
+        return rows
+    }
+
     private static func teamMatches(_ team: String, expected: String) -> Bool {
         let left = team.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let right = expected.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

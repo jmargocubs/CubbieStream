@@ -140,6 +140,24 @@ struct SportsHubTests {
         let facts = SportsHubPresentation.pregameFacts(for: scheduled, now: now)
         precondition(facts.contains(where: { $0.hasPrefix("Starts") }), "pregame includes countdown")
 
+        let standingTeam = SportsStandingTeam(
+            id: "bos", name: "Boston Celtics", abbreviation: "BOS", seed: "1",
+            wins: "20", losses: "5", ties: nil, winPercent: ".800", gamesBehind: "-",
+            streak: "W4", points: nil, gamesPlayed: nil, goalDifference: nil)
+        precondition(SportsHubPresentation.recordText(for: standingTeam, league: .nba) == "20-5")
+        let soccerTeam = SportsStandingTeam(
+            id: "ars", name: "Arsenal", abbreviation: "ARS", seed: nil,
+            wins: "12", losses: "1", ties: "5", winPercent: nil, gamesBehind: nil,
+            streak: nil, points: "41", gamesPlayed: "18", goalDifference: "+15")
+        precondition(SportsHubPresentation.recordText(for: soccerTeam, league: .soccer) == "12-5-1")
+        precondition(SportsHubPresentation.secondaryStandingText(for: soccerTeam, league: .soccer).contains("41 pts"))
+        let table = SportsStandings(league: .nba, groups: [
+            .init(id: "east", name: "Eastern Conference", teams: [standingTeam])
+        ])
+        let matchup = SportsHubPresentation.matchupStandingRows(
+            in: table, away: "Boston Celtics", home: "Los Angeles Lakers")
+        precondition(matchup.map(\.team.name) == ["Boston Celtics"])
+
         print("SportsHubTests passed")
     }
 }

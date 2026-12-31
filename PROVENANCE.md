@@ -36,6 +36,10 @@ Sports + Live TV parity: Home sports cards deep-link to the exact game in Sports
 
 Sports Details/pregame: countdown + venue/broadcast pregame panel, pinned score header, team-filtered box score, numeric team-stat bars, favorite stars on score cards. Live TV: Guide Now / Home Guide jump lands on the playing channel row; favorites quick-tune rail above the grid.
 
+### Round 9 — 2026-12-30
+
+Sports standings tables (ESPN v2, league-filtered, collapsible groups, favorite-from-row) + watching chrome: NOW WATCHING strip, other live same-league rail, Details “IN THE TABLE” matchup rows.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files.
@@ -44,4 +48,4 @@ Sports Details/pregame: countdown + venue/broadcast pregame panel, pinned score 
 
 ## Next
 
-Standings / deeper Sports watching chrome; then downloads, Watch Together, requests, … Temporary `Silo*` typealiases can be retired as call sites migrate.
+Downloads hub (behavior parity); then Watch Together, requests, audiobooks/podcasts, … Temporary `Silo*` typealiases can be retired as call sites migrate.

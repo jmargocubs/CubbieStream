@@ -8,7 +8,7 @@ struct HayReelSettingsView: View {
             VStack(alignment: .leading, spacing: 28) {
                 HayReelSectionHeader(
                     title: "Settings",
-                    subtitle: "HayReel on Apple TV. Providers and Top Shelf follow in later rounds."
+                    subtitle: "HayReel on Apple TV. Provider connections follow in a later round."
                 )
 
                 infoCard(
@@ -32,6 +32,8 @@ struct HayReelSettingsView: View {
                     title: "Library",
                     detail: "\(session.movies.count) movies · \(session.series.count) series · \(session.collections.count) collections · \(session.favoriteLibraryIDs.count) favorites · \(session.continueWatching.count) continue watching"
                 )
+
+                topShelfSection
 
                 Button {
                     session.loadPreviewCatalog()
@@ -68,6 +70,68 @@ struct HayReelSettingsView: View {
         }
         .background(HayReelBackdrop())
         .navigationTitle("Settings")
+    }
+
+    private var topShelfSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: "Top Shelf",
+                subtitle: session.topShelfPublished
+                    ? "Published to the App Group for the Apple TV Top Shelf extension."
+                    : "Snapshot built in-app. App Group publish needs a signed build with group.com.cubbiestream.hayreel."
+            )
+
+            infoCard(
+                title: "Snapshot",
+                detail: "\(session.topShelfSnapshot.sections.count) sections · \(session.topShelfSnapshot.sections.reduce(0) { $0 + $1.items.count }) items · updated \(session.topShelfSnapshot.updatedAt.formatted(date: .abbreviated, time: .shortened))"
+            )
+
+            ForEach(session.topShelfSnapshot.sections) { section in
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(section.title)
+                        .font(.headline)
+                        .foregroundStyle(HayReelTheme.accent)
+                    ForEach(section.items.prefix(4)) { item in
+                        HStack(spacing: 12) {
+                            if let badge = item.badge {
+                                Text(badge)
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(HayReelTheme.live)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(HayReelTheme.textPrimary)
+                                if let subtitle = item.subtitle {
+                                    Text(subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(HayReelTheme.textSecondary)
+                                }
+                            }
+                            Spacer()
+                        }
+                    }
+                    if section.items.count > 4 {
+                        Text("+\(section.items.count - 4) more")
+                            .font(.caption)
+                            .foregroundStyle(HayReelTheme.textSecondary)
+                    }
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+
+            Button {
+                session.publishTopShelf()
+            } label: {
+                Label("Publish Top Shelf Now", systemImage: "rectangle.stack.fill.badge.plus")
+                    .frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
+                    .padding(.horizontal, 24)
+            }
+            .buttonStyle(.card)
+            .focusSection()
+        }
     }
 
     private func infoCard(title: String, detail: String) -> some View {

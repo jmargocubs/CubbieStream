@@ -1,0 +1,118 @@
+import Foundation
+
+/// Builds the Apple TV Top Shelf snapshot from the current HayReel session.
+/// Sections mirror living-room priorities: Continue Watching, Live TV, Sports Today.
+@MainActor
+enum HayReelTopShelfPublisher {
+    static func snapshot(from session: HayReelSession, now: Date = .now) -> HayReelTopShelfSnapshot {
+        var sections: [HayReelTopShelfSnapshot.Section] = []
+
+        let continueItems = session.continueWatching.prefix(8).map { item in
+            HayReelTopShelfSnapshot.Item(
+                id: "cw-\(item.id)",
+                title: item.title,
+                subtitle: item.seriesName ?? item.year.map(String.init) ?? item.subtitle,
+                badge: "RESUME",
+                imageShape: .poster,
+                deepLink: HayReelDeepLink.playLibrary(itemID: item.id).absoluteString
+            )
+        }
+        if !continueItems.isEmpty {
+            sections.append(.init(id: "continue", title: "Continue Watching", items: Array(continueItems)))
+        }
+
+        let favoriteLive = session.favoriteChannels.prefix(8).map { channel in
+            let program = session.currentProgram(for: channel)
+            return HayReelTopShelfSnapshot.Item(
+                id: "fav-\(channel.id)",
+                title: channel.name,
+                subtitle: program?.title ?? channel.category,
+                badge: "LIVE",
+                imageShape: .landscape,
+                deepLink: HayReelDeepLink.playLive(channelID: channel.id).absoluteString
+            )
+        }
+        if !favoriteLive.isEmpty {
+            sections.append(.init(id: "favorite-live", title: "Favorite Live TV", items: Array(favoriteLive)))
+        } else {
+            let recentLive = session.recentChannels.prefix(8).map { channel in
+                let program = session.currentProgram(for: channel)
+                return HayReelTopShelfSnapshot.Item(
+                    id: "recent-\(channel.id)",
+                    title: channel.name,
+                    subtitle: program?.title ?? channel.category,
+                    badge: "LIVE",
+                    imageShape: .landscape,
+                    deepLink: HayReelDeepLink.playLive(channelID: channel.id).absoluteString
+                )
+            }
+            if !recentLive.isEmpty {
+                sections.append(.init(id: "recent-live", title: "Recently Watched Live TV", items: Array(recentLive)))
+            }
+        }
+
+        let sportsItems = session.liveSportsEvents.prefix(8).map { event -> HayReelTopShelfSnapshot.Item in
+            if let channel = event.channels.first {
+                return HayReelTopShelfSnapshot.Item(
+                    id: "sport-\(event.id)",
+                    title: event.title,
+                    subtitle: event.league.rawValue,
+                    badge: "LIVE",
+                    imageShape: .landscape,
+                    deepLink: HayReelDeepLink.playSports(eventID: event.id, channelID: channel.id).absoluteString
+                )
+            }
+            return HayReelTopShelfSnapshot.Item(
+                id: "sport-\(event.id)",
+                title: event.title,
+                subtitle: event.league.rawValue,
+                badge: "LIVE",
+                imageShape: .landscape,
+                deepLink: HayReelDeepLink.openSports(eventID: event.id).absoluteString
+            )
+        }
+        if !sportsItems.isEmpty {
+            sections.append(.init(id: "sports-today", title: "Sports Today", items: Array(sportsItems)))
+        } else {
+            let upcoming = session.upcomingSportsEvents.prefix(6).map { event in
+                HayReelTopShelfSnapshot.Item(
+                    id: "upcoming-\(event.id)",
+                    title: event.title,
+                    subtitle: event.start.formatted(date: .abbreviated, time: .shortened),
+                    badge: event.league.rawValue,
+                    imageShape: .landscape,
+                    deepLink: HayReelDeepLink.openSports(eventID: event.id).absoluteString
+                )
+            }
+            if !upcoming.isEmpty {
+                sections.append(.init(id: "sports-upcoming", title: "Upcoming Sports", items: Array(upcoming)))
+            }
+        }
+
+        let favoriteMovies = session.favoriteMovies.prefix(6).map { item in
+            HayReelTopShelfSnapshot.Item(
+                id: "favmovie-\(item.id)",
+                title: item.title,
+                subtitle: item.year.map(String.init),
+                badge: nil,
+                imageShape: .poster,
+                deepLink: HayReelDeepLink.openLibrary(itemID: item.id).absoluteString
+            )
+        }
+        if !favoriteMovies.isEmpty {
+            sections.append(.init(id: "favorite-movies", title: "Favorite Movies", items: Array(favoriteMovies)))
+        }
+
+        if sections.isEmpty {
+            return .previewFallback(now: now)
+        }
+        return HayReelTopShelfSnapshot(updatedAt: now, sections: sections)
+    }
+
+    @discardableResult
+    static func publish(from session: HayReelSession, now: Date = .now) -> HayReelTopShelfSnapshot {
+        let snapshot = snapshot(from: session, now: now)
+        HayReelTopShelfStore.save(snapshot)
+        return snapshot
+    }
+}

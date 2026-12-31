@@ -9,6 +9,9 @@ struct HayReelApp: App {
             HayReelRootView()
                 .environment(session)
                 .preferredColorScheme(.dark)
+                .onOpenURL { url in
+                    session.handleDeepLink(url)
+                }
         }
     }
 }

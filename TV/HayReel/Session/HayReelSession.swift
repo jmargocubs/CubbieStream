@@ -111,6 +111,8 @@ final class HayReelSession {
 
     private(set) var usingPreviewCatalog = true
     private(set) var lastRefreshed: Date?
+    private(set) var topShelfSnapshot = HayReelTopShelfStore.loadOrEmpty()
+    private(set) var topShelfPublished = false
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let feed = SportsFeedClient()
@@ -130,6 +132,7 @@ final class HayReelSession {
         favoriteTeams = Set(defaults.stringArray(forKey: Self.teamsKey) ?? [])
         favoriteLibraryIDs = Set(defaults.stringArray(forKey: Self.libraryFavoritesKey) ?? [])
         loadPreviewCatalog()
+        publishTopShelf()
     }
 
     var categories: [IPTVCategory] {
@@ -298,6 +301,7 @@ final class HayReelSession {
             SportsListing(channel: $0, programs: self.programs(for: $0))
         }
         sportsEvents = SportsHubCatalog.events(from: listings, now: now)
+        publishTopShelf(now: now)
     }
 
     func applyLibrary(
@@ -312,6 +316,7 @@ final class HayReelSession {
         self.episodes = episodes
         self.collections = collections
         collectionMembersByID = collectionMembers
+        publishTopShelf()
     }
 
     func setGuideCategory(_ category: String?) {
@@ -333,6 +338,7 @@ final class HayReelSession {
             favoriteChannelIDs.remove(channel.id)
         }
         defaults.set(Array(favoriteChannelIDs).sorted(), forKey: Self.favoritesKey)
+        publishTopShelf()
     }
 
     func isFavorite(_ channel: IPTVChannel) -> Bool {
@@ -344,6 +350,7 @@ final class HayReelSession {
         next.insert(channel.id, at: 0)
         recentChannelIDs = Array(next.prefix(20))
         defaults.set(recentChannelIDs, forKey: Self.recentsKey)
+        publishTopShelf()
     }
 
     func tune(to channel: IPTVChannel) {
@@ -425,6 +432,7 @@ final class HayReelSession {
             favoriteLibraryIDs.remove(item.id)
         }
         defaults.set(Array(favoriteLibraryIDs).sorted(), forKey: Self.libraryFavoritesKey)
+        publishTopShelf()
     }
 
     func isLibraryFavorite(_ item: MediaItem) -> Bool {
@@ -510,5 +518,62 @@ final class HayReelSession {
         }
         feedError = failures > 0 ? "Some sports feeds are unavailable." : nil
         feedLoading = false
+        publishTopShelf()
+    }
+
+    @discardableResult
+    func publishTopShelf(now: Date = .now) -> HayReelTopShelfSnapshot {
+        let snapshot = HayReelTopShelfPublisher.publish(from: self, now: now)
+        topShelfSnapshot = snapshot
+        topShelfPublished = HayReelTopShelfStore.load() != nil
+        return snapshot
+    }
+
+    func handleDeepLink(_ url: URL) {
+        guard let destination = HayReelDeepLink.parse(url) else { return }
+        switch destination {
+        case .tab(let tab):
+            selectedTab = hayReelTab(from: tab)
+            playback = nil
+            sportsDetail = nil
+            libraryDetail = nil
+        case .playLibrary(let itemID):
+            selectedTab = .library
+            if let item = libraryItem(id: itemID), item.kind == .movie || item.kind == .episode {
+                playLibrary(item: item)
+            } else {
+                openLibraryDetail(itemID: itemID)
+            }
+        case .playLive(let channelID):
+            selectedTab = .liveTV
+            if let channel = channel(id: channelID) {
+                tune(to: channel)
+            }
+        case .playSports(let eventID, let channelID):
+            selectedTab = .sports
+            if let event = sportsEvent(id: eventID), let channel = channel(id: channelID) {
+                watchSports(event: event, channel: channel)
+            } else if let channel = channel(id: channelID) {
+                tune(to: channel)
+            }
+        case .openSports(let eventID):
+            selectedTab = .sports
+            if let event = sportsEvent(id: eventID) {
+                openSportsDetail(event: event)
+            }
+        case .openLibrary(let itemID):
+            selectedTab = .library
+            openLibraryDetail(itemID: itemID)
+        }
+    }
+
+    private func hayReelTab(from tab: HayReelDeepLinkTab) -> HayReelTab {
+        switch tab {
+        case .home: .home
+        case .liveTV: .liveTV
+        case .sports: .sports
+        case .library: .library
+        case .settings: .settings
+        }
     }
 }

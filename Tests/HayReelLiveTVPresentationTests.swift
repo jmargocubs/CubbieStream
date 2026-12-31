@@ -72,6 +72,20 @@ struct HayReelLiveTVPresentationTests {
         precondition(
             HayReelLiveTVPresentation.upNextProgram(after: program, in: [program, nextProgram], at: now)?.id
                 == "next")
+        let timedUpNext = HayReelLiveTVPresentation.upNextCaption(
+            title: "NBA Tonight", start: nextProgram.startDate)
+        precondition(timedUpNext?.hasPrefix("Up next · ") == true)
+        precondition(timedUpNext?.contains("NBA Tonight") == true)
+        precondition(
+            HayReelLiveTVPresentation.upNextCaption(title: "  ", start: nil) == nil)
+        let cue = HayReelLiveTVPresentation.guideNowCue(
+            programs: [program, nextProgram], at: now)
+        precondition(cue.nowTitle == "SportsCenter")
+        precondition(cue.upNext?.id == "next")
+        precondition(cue.upNextCaption?.contains("NBA Tonight") == true)
+        precondition(cue.remaining(at: now) == "20 min left")
+        let emptyCue = HayReelLiveTVPresentation.guideNowCue(programs: [], at: now)
+        precondition(emptyCue.current == nil && emptyCue.upNext == nil && emptyCue.upNextCaption == nil)
         let emptyHUD = HayReelLiveTVPresentation.watchHUD(
             channel: channel("espn"), programs: [], at: now)
         precondition(emptyHUD.programTitle == nil && emptyHUD.subtitle == "Live")
@@ -120,6 +134,13 @@ struct HayReelLiveTVPresentationTests {
                 channelName: "ESPN", programTitle: "SportsCenter",
                 remaining: "20 min left", isPlaying: true)
                 == "NOW PLAYING. ESPN. SportsCenter · 20 min left. Playing")
+        precondition(
+            HayReelLiveTVPresentation.nowPlayingStripAccessibilityLabel(
+                channelName: "ESPN", programTitle: "SportsCenter",
+                remaining: "20 min left",
+                upNextCaption: "Up next · NBA Tonight",
+                isPlaying: true)
+                == "NOW PLAYING. ESPN. SportsCenter · 20 min left. Up next · NBA Tonight. Playing")
         precondition(
             HayReelLiveTVPresentation.nowPlayingStripAccessibilityLabel(
                 channelName: "ESPN", programTitle: nil, remaining: nil, isPlaying: false)

@@ -46,8 +46,10 @@ struct Build111LiveTVEmbeddedGuideListRow: View, Equatable {
                             .font(.footnote)
                             .foregroundStyle(IPTVPalette.textSecondary)
                     }
-                    if let upcoming = entry.upcomingTitle {
-                        Text(upcomingLabel(upcoming))
+                    if let upcoming = HayReelLiveTVPresentation.upNextCaption(
+                        title: entry.upcomingTitle, start: entry.upcomingStart
+                    ) {
+                        Text(upcoming)
                             .font(.caption)
                             .foregroundStyle(IPTVPalette.textSecondary)
                             .lineLimit(1)
@@ -85,15 +87,14 @@ struct Build111LiveTVEmbeddedGuideListRow: View, Equatable {
         .accessibilityHidden(true)
     }
 
-    private func upcomingLabel(_ title: String) -> String {
-        guard let start = entry.upcomingStart else { return "Up next · \(title)" }
-        return "Up next · \(start.formatted(date: .omitted, time: .shortened)) \(title)"
-    }
-
     private var accessibilityText: String {
         var parts = [isPlaying ? "\(channel.name), playing now" : channel.name]
         if let title = entry.currentTitle { parts.append(title) }
-        if let upcoming = entry.upcomingTitle { parts.append("Up next, \(upcoming)") }
+        if let upcoming = HayReelLiveTVPresentation.upNextCaption(
+            title: entry.upcomingTitle, start: entry.upcomingStart
+        ) {
+            parts.append(upcoming)
+        }
         return parts.joined(separator: ", ")
     }
 }

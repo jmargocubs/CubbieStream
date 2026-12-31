@@ -337,15 +337,18 @@ private struct IPTVGuideRow: View, Equatable {
         .overlay(alignment: .bottom) { Divider().opacity(0.5) }
     }
 
-    /// Current programme on this row, when the guide window covers now.
-    private var airingNow: EPGProgram? {
-        cells.first { IPTVGuideProgramState($0.program, at: now) == .current }?.program
+    /// Current + following programmes visible on this guide row.
+    private var nowCue: HayReelLiveTVPresentation.GuideNowCue {
+        let programs = cells.map(\.program)
+        return HayReelLiveTVPresentation.guideNowCue(programs: programs, at: now)
     }
 
     private var channelCell: some View {
-        let nowTitle = airingNow?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let remaining = airingNow.map { IPTVGuideProgramText.remaining($0, at: now) }
-        let progress = airingNow.map { IPTVGuideProgramText.progress($0, at: now) }
+        let cue = nowCue
+        let nowTitle = cue.nowTitle
+        let remaining = cue.remaining(at: now)
+        let progress = cue.progress(at: now)
+        let upNext = cue.upNextCaption
         return Button(action: onTuneChannel) {
             HStack(spacing: 8) {
                 Build111LiveTVLogoMark(channel: channel, size: metrics.logoSize)
@@ -368,17 +371,10 @@ private struct IPTVGuideRow: View, Equatable {
                     }
                     .accessibilityHidden(true)
                     if !nowTitle.isEmpty {
-                        Text(nowTitle)
+                        Text(HayReelLiveTVPresentation.nowCaption(title: nowTitle, remaining: remaining))
                             .font(.caption2.weight(isPlaying ? .semibold : .regular))
                             .foregroundStyle(isPlaying ? IPTVPalette.textPrimary : IPTVPalette.textSecondary)
                             .lineLimit(1)
-                        if let remaining {
-                            Text(remaining)
-                                .font(.caption2)
-                                .foregroundStyle(IPTVPalette.textSecondary)
-                                .lineLimit(1)
-                                .monospacedDigit()
-                        }
                         if let progress {
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
@@ -393,6 +389,12 @@ private struct IPTVGuideRow: View, Equatable {
                             .frame(height: 3)
                             .padding(.top, 1)
                             .accessibilityHidden(true)
+                        }
+                        if let upNext {
+                            Text(upNext)
+                                .font(.caption2)
+                                .foregroundStyle(IPTVPalette.textSecondary)
+                                .lineLimit(1)
                         }
                     }
                 }
@@ -424,16 +426,22 @@ private struct IPTVGuideRow: View, Equatable {
                 Label(isFavorite ? "Remove from Favorites" : "Add to Favorites", systemImage: isFavorite ? "star.slash" : "star")
             }
         }
-        .accessibilityLabel(channelAccessibilityLabel(nowTitle: nowTitle, remaining: remaining))
+        .accessibilityLabel(channelAccessibilityLabel(
+            nowTitle: nowTitle, remaining: remaining, upNext: upNext))
         .accessibilityHint(isFavorite ? "Favorite channel" : "")
         .accessibilityAddTraits(isPlaying ? .isSelected : [])
     }
 
-    private func channelAccessibilityLabel(nowTitle: String, remaining: String?) -> String {
+    private func channelAccessibilityLabel(
+        nowTitle: String,
+        remaining: String?,
+        upNext: String?
+    ) -> String {
         var parts = [isPlaying ? "\(channel.name), playing now" : "Watch \(channel.name)"]
         if !nowTitle.isEmpty {
             parts.append("now \(HayReelLiveTVPresentation.nowCaption(title: nowTitle, remaining: remaining))")
         }
+        if let upNext { parts.append(upNext) }
         if isFavorite { parts.append("favorite") }
         return parts.joined(separator: ", ")
     }

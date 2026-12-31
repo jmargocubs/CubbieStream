@@ -365,10 +365,12 @@ struct LiveTVView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(channels) { channel in
-                            let program = service.currentProgram(for: channel, at: now)
-                            let nowTitle = program?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                            let remaining = program.map { IPTVGuideProgramText.remaining($0, at: now) }
-                            let progress = program.map { IPTVGuideProgramText.progress($0, at: now) }
+                            let cue = HayReelLiveTVPresentation.guideNowCue(
+                                programs: service.programs(for: channel, from: now), at: now)
+                            let nowTitle = cue.nowTitle
+                            let remaining = cue.remaining(at: now)
+                            let progress = cue.progress(at: now)
+                            let upNext = cue.upNextCaption
                             let isPlaying = playback.currentLiveChannel?.id == channel.id
                             Button {
                                 open(channel)
@@ -404,6 +406,12 @@ struct LiveTVView: View {
                                         .frame(height: 3)
                                         .accessibilityHidden(true)
                                     }
+                                    if let upNext {
+                                        Text(upNext)
+                                            .font(.caption2)
+                                            .foregroundStyle(IPTVPalette.textSecondary)
+                                            .lineLimit(1)
+                                    }
                                 }
                                 .foregroundStyle(IPTVPalette.textPrimary)
                                 .padding(.horizontal, 10)
@@ -419,11 +427,12 @@ struct LiveTVView: View {
                                 )
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(
-                                nowTitle.isEmpty
-                                    ? "\(accessibilityName) \(channel.name)"
-                                    : "\(accessibilityName) \(channel.name), now \(HayReelLiveTVPresentation.nowCaption(title: nowTitle, remaining: remaining))"
-                            )
+                            .accessibilityLabel(quickTuneAccessibilityLabel(
+                                accessibilityName: accessibilityName,
+                                channelName: channel.name,
+                                nowTitle: nowTitle,
+                                remaining: remaining,
+                                upNext: upNext))
                         }
                     }
                 }
@@ -432,6 +441,20 @@ struct LiveTVView: View {
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 
+    private func quickTuneAccessibilityLabel(
+        accessibilityName: String,
+        channelName: String,
+        nowTitle: String,
+        remaining: String?,
+        upNext: String?
+    ) -> String {
+        var parts = ["\(accessibilityName) \(channelName)"]
+        if !nowTitle.isEmpty {
+            parts.append("now \(HayReelLiveTVPresentation.nowCaption(title: nowTitle, remaining: remaining))")
+        }
+        if let upNext { parts.append(upNext) }
+        return parts.joined(separator: ", ")
+    }
 
     private func selectGuideMode(_ next: LiveTVGuideMode) {
         guard next != guideMode else { return }
@@ -576,16 +599,15 @@ struct LiveTVView: View {
         if visible, let channel {
             TimelineView(.everyMinute) { context in
                 let now = context.date
-                let program = service.currentProgram(for: channel, at: now)
-                let title = program?.title
-                let remaining = program.map { IPTVGuideProgramText.remaining($0, at: now) }
-                let progress = program.map { IPTVGuideProgramText.progress($0, at: now) }
+                let cue = HayReelLiveTVPresentation.guideNowCue(
+                    programs: service.programs(for: channel, from: now), at: now)
                 let isPlaying = playback.session?.isPlaying == true
                 nowPlayingStripContent(
                     channel: channel,
-                    programTitle: title,
-                    remaining: remaining,
-                    progress: progress,
+                    programTitle: cue.current?.title,
+                    remaining: cue.remaining(at: now),
+                    progress: cue.progress(at: now),
+                    upNextCaption: cue.upNextCaption,
                     isPlaying: isPlaying)
             }
             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -597,6 +619,7 @@ struct LiveTVView: View {
         programTitle: String?,
         remaining: String?,
         progress: Double?,
+        upNextCaption: String?,
         isPlaying: Bool
     ) -> some View {
         let subtitle = HayReelLiveTVPresentation.nowPlayingStripSubtitle(
@@ -631,6 +654,12 @@ struct LiveTVView: View {
                             .font(.caption2)
                             .foregroundStyle(IPTVPalette.textSecondary)
                             .lineLimit(1)
+                        if let upNextCaption {
+                            Text(upNextCaption)
+                                .font(.caption2)
+                                .foregroundStyle(IPTVPalette.textSecondary)
+                                .lineLimit(1)
+                        }
                         if let progress {
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
@@ -654,6 +683,7 @@ struct LiveTVView: View {
                     channelName: channel.name,
                     programTitle: programTitle,
                     remaining: remaining,
+                    upNextCaption: upNextCaption,
                     isPlaying: isPlaying)
             )
             .accessibilityHint("Opens the watch screen for this channel")

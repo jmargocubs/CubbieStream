@@ -137,8 +137,11 @@ struct SportsHubView: View {
         .task(id: "standings|\(store.selectedLeague?.rawValue ?? "all")|\(store.selectedSoccerKey)") {
             expandedStandingGroups = []
             await store.loadStandings()
-            if let groups = store.standings?.groups {
-                expandedStandingGroups = Set(groups.prefix(2).map(\.id))
+            if let standings = store.standings {
+                expandedStandingGroups = SportsHubPresentation.initiallyExpandedStandingGroupIDs(
+                    in: standings,
+                    favoriteTeamKeys: store.favoriteTeams,
+                    teamKey: SportsHubStore.teamKey)
             }
         }
         .task {
@@ -221,6 +224,11 @@ struct SportsHubView: View {
 
     private func standingGroup(_ group: SportsStandingGroup, league: SportsLeague) -> some View {
         let expanded = expandedStandingGroups.contains(group.id)
+        let preview = SportsHubPresentation.collapsedStandingPreview(
+            group: group,
+            league: league,
+            favoriteTeamKeys: store.favoriteTeams,
+            teamKey: SportsHubStore.teamKey)
         return VStack(alignment: .leading, spacing: 8) {
             Button {
                 if expanded {
@@ -259,6 +267,19 @@ struct SportsHubView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 4)
                 .background(HayReelColor.surfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            } else if !preview.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(preview.enumerated()), id: \.element.team.id) { index, row in
+                        standingRow(row.team, rank: row.rank, league: league)
+                        if index < preview.count - 1 {
+                            Divider().overlay(HayReelColor.outline.opacity(0.5))
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .background(HayReelColor.surfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .opacity(0.92)
             }
         }
     }
@@ -873,6 +894,7 @@ struct SportsHubView: View {
 
     @ViewBuilder
     private func newsArticleCard(_ article: SportsFeedDetail.Article) -> some View {
+        let linked = article.url != nil
         let body = VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "newspaper")
@@ -884,6 +906,13 @@ struct SportsHubView: View {
                     .foregroundStyle(HayReelColor.onSurface)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if linked {
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(HayReelColor.secondaryText)
+                        .padding(.top, 2)
+                        .accessibilityHidden(true)
+                }
             }
             if let meta = SportsHubPresentation.newsMetaLine(for: article, now: now) {
                 Text(meta)
@@ -912,11 +941,12 @@ struct SportsHubView: View {
 
         if let url = article.url {
             Link(destination: url) { body }
-                .accessibilityLabel(article.title)
+                .accessibilityLabel(SportsHubPresentation.newsAccessibilityLabel(for: article, now: now))
+                .accessibilityHint("Opens in Safari")
         } else {
             body
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel(article.title)
+                .accessibilityLabel(SportsHubPresentation.newsAccessibilityLabel(for: article, now: now))
         }
     }
 

@@ -104,6 +104,10 @@ Fullscreen Live TV HUD via `LiveTVProgramSurface` on `PlaybackCoordinator` (IPTV
 
 Sports Hub News cards (summary / byline / relative publish time) + structured player box-score table from ESPN section names. Live TV watch HUD (inline + fullscreen) shows UP NEXT from the program surface. Feature parity moved: Sports news/box-score depth; Live TV playback Up Next chrome.
 
+### Round 26 — 2026-12-31
+
+Live TV guide Up Next cues: shared `GuideNowCue` / timed `upNextCaption` helpers; grid channel column, favorites/recent quick-tune rails, NOW PLAYING strip, and list rows show following programme title/time. Sports: news cards expose open-article chrome + VoiceOver; standings auto-expand favorite groups and keep a collapsed top/favorite preview. Feature parity moved: Live TV guide Up Next browsing; Sports news deep-link polish + standings skim.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files. 0 temporary `Silo*` UI typealiases.
@@ -112,4 +116,4 @@ Sports Hub News cards (summary / byline / relative publish time) + structured pl
 
 ## Next
 
-Provider-backed Listen catalogs; remote AI Understory provider; Sports Hub news deep-links / standings polish; Live TV guide cell Up Next cues.
+Provider-backed Listen catalogs; remote AI Understory provider; Live TV guide program-cell Then cues; Sports Hub league news shelf.

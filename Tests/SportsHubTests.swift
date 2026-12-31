@@ -306,12 +306,61 @@ struct SportsHubTests {
                 for: mapped.news[0],
                 now: published.addingTimeInterval(3_600))
             precondition(meta == "ESPN · 1 hr ago")
+            let newsLabel = SportsHubPresentation.newsAccessibilityLabel(
+                for: mapped.news[0],
+                now: published.addingTimeInterval(3_600))
+            precondition(newsLabel.contains("Celtics hold on"))
+            precondition(newsLabel.contains("Opens article"))
         } catch {
             preconditionFailure("detail mapping failed: \(error)")
         }
         precondition(
             SportsHubPresentation.relativePublished(
                 now.addingTimeInterval(-90), now: now) == "1 min ago")
+
+        let eastA = SportsStandingTeam(
+            id: "bos", name: "Boston", abbreviation: "BOS", seed: "1",
+            wins: "20", losses: "5", ties: nil, winPercent: ".800", gamesBehind: "0",
+            streak: "W3", points: nil, gamesPlayed: nil, goalDifference: nil)
+        let eastB = SportsStandingTeam(
+            id: "phi", name: "Philadelphia", abbreviation: "PHI", seed: "4",
+            wins: "15", losses: "10", ties: nil, winPercent: ".600", gamesBehind: "5",
+            streak: "L1", points: nil, gamesPlayed: nil, goalDifference: nil)
+        let eastC = SportsStandingTeam(
+            id: "nyk", name: "New York", abbreviation: "NYK", seed: "5",
+            wins: "14", losses: "11", ties: nil, winPercent: ".560", gamesBehind: "6",
+            streak: "W1", points: nil, gamesPlayed: nil, goalDifference: nil)
+        let eastD = SportsStandingTeam(
+            id: "mia", name: "Miami", abbreviation: "MIA", seed: "8",
+            wins: "12", losses: "13", ties: nil, winPercent: ".480", gamesBehind: "8",
+            streak: "W2", points: nil, gamesPlayed: nil, goalDifference: nil)
+        let westA = SportsStandingTeam(
+            id: "den", name: "Denver", abbreviation: "DEN", seed: "2",
+            wins: "18", losses: "7", ties: nil, winPercent: ".720", gamesBehind: "0",
+            streak: "W1", points: nil, gamesPlayed: nil, goalDifference: nil)
+        let standingsFixture = SportsStandings(league: .nba, groups: [
+            .init(id: "east", name: "Eastern Conference", teams: [eastA, eastB, eastC, eastD]),
+            .init(id: "west", name: "Western Conference", teams: [westA]),
+        ])
+        let miamiKey = SportsHubStore.teamKey("Miami", league: .nba)
+        let expanded = SportsHubPresentation.initiallyExpandedStandingGroupIDs(
+            in: standingsFixture,
+            favoriteTeamKeys: [miamiKey],
+            teamKey: SportsHubStore.teamKey)
+        precondition(expanded == ["east"])
+        let defaultExpanded = SportsHubPresentation.initiallyExpandedStandingGroupIDs(
+            in: standingsFixture,
+            favoriteTeamKeys: [],
+            teamKey: SportsHubStore.teamKey)
+        precondition(defaultExpanded == Set(["east", "west"]))
+        let preview = SportsHubPresentation.collapsedStandingPreview(
+            group: standingsFixture.groups[0],
+            league: .nba,
+            favoriteTeamKeys: [miamiKey],
+            teamKey: SportsHubStore.teamKey,
+            top: 2)
+        precondition(preview.map(\.team.id) == ["bos", "phi", "mia"])
+        precondition(preview.map(\.rank) == [1, 2, 4])
 
         print("SportsHubTests passed")
     }

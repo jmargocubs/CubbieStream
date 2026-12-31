@@ -286,6 +286,60 @@ enum SportsHubPresentation {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    /// VoiceOver label for a headline card (includes open-article cue when linked).
+    static func newsAccessibilityLabel(
+        for article: SportsFeedDetail.Article,
+        now: Date = .now
+    ) -> String {
+        var parts = [article.title]
+        if let meta = newsMetaLine(for: article, now: now) {
+            parts.append(meta)
+        }
+        if article.url != nil {
+            parts.append("Opens article")
+        }
+        return parts.joined(separator: ". ")
+    }
+
+    /// Groups that should start expanded: those containing a favorite team, else the first two.
+    static func initiallyExpandedStandingGroupIDs(
+        in standings: SportsStandings,
+        favoriteTeamKeys: Set<String>,
+        teamKey: (String, SportsLeague) -> String
+    ) -> Set<String> {
+        let favoriteGroups = standings.groups.filter { group in
+            group.teams.contains { favoriteTeamKeys.contains(teamKey($0.name, standings.league)) }
+        }
+        if !favoriteGroups.isEmpty {
+            return Set(favoriteGroups.map(\.id))
+        }
+        return Set(standings.groups.prefix(2).map(\.id))
+    }
+
+    /// Collapsed-group preview: top rows plus any favorited clubs further down.
+    static func collapsedStandingPreview(
+        group: SportsStandingGroup,
+        league: SportsLeague,
+        favoriteTeamKeys: Set<String>,
+        teamKey: (String, SportsLeague) -> String,
+        top: Int = 3
+    ) -> [(rank: Int, team: SportsStandingTeam)] {
+        let ranked = Array(group.teams.enumerated()).map { (rank: $0.offset + 1, team: $0.element) }
+        guard top > 0 else { return [] }
+        var seen = Set<String>()
+        var preview: [(Int, SportsStandingTeam)] = []
+        for row in ranked.prefix(top) {
+            seen.insert(row.team.id)
+            preview.append(row)
+        }
+        for row in ranked.dropFirst(top) where favoriteTeamKeys.contains(teamKey(row.team.name, league)) {
+            guard !seen.contains(row.team.id) else { continue }
+            seen.insert(row.team.id)
+            preview.append(row)
+        }
+        return preview
+    }
+
     static func relativePublished(_ date: Date, now: Date = .now) -> String {
         let seconds = Int(now.timeIntervalSince(date))
         if seconds < 60 { return "Just now" }

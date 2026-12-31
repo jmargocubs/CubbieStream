@@ -314,6 +314,27 @@ struct SportsHubTests {
             league == .nba && SportsHubPresentation.teamMatches(name, expected: "Boston Celtics")
         }
         precondition(myTeamsRows.map(\.id) == [live.id], "My Teams filter uses favorite callback")
+        precondition(SportsHubPresentation.LiveNowFilter.allCases.contains(.myLeagues))
+        let myLeaguesRows = SportsHubPresentation.liveNowRows(
+            from: boardGames,
+            filter: .myLeagues,
+            isFavoriteLeague: { $0 == .nba }
+        )
+        precondition(
+            Set(myLeaguesRows.map(\.id)) == [live.id, unmatchedLive.id, otherLive.id],
+            "My Leagues keeps live NBA rows only")
+        let nflOnlyLive = SportsHubPresentation.liveNowRows(
+            from: boardGames,
+            filter: .myLeagues,
+            isFavoriteLeague: { $0 == .nfl }
+        )
+        precondition(nflOnlyLive.isEmpty, "non-followed leagues drop every live row")
+        let emptyLeagueRows = SportsHubPresentation.liveNowRows(
+            from: boardGames,
+            filter: .myLeagues,
+            isFavoriteLeague: { _ in false }
+        )
+        precondition(emptyLeagueRows.isEmpty)
         precondition(
             SportsHubPresentation.liveNowScoreLine(for: live).contains("98–101"),
             "Live Now score line includes published scores"
@@ -645,6 +666,61 @@ struct SportsHubTests {
         precondition(
             SportsHubPresentation.scheduleFavoriteBadgeTitle(matchCount: 4)
                 == "4 MY TEAM GAMES")
+
+        precondition(
+            SportsHubPresentation.ScheduleFocusFilter.allCases
+                == [.all, .myTeams, .myLeagues])
+        let nflGame = SportsFeedGame(
+            id: "nfl", league: .nfl, away: "Chiefs", home: "Bills",
+            start: now, state: .scheduled, awayScore: nil, homeScore: nil,
+            status: nil, venue: nil, broadcast: nil, source: "fixture", competition: nil,
+            competitionKey: nil, round: nil, playerIDs: [], sets: [], channels: [])
+        let favoriteLeagueIDs: Set<String> = [SportsLeague.nba.rawValue]
+        precondition(
+            SportsHubPresentation.gameInvolvesFavoriteLeague(
+                heatGame, favoriteLeagueIDs: favoriteLeagueIDs))
+        precondition(
+            !SportsHubPresentation.gameInvolvesFavoriteLeague(
+                nflGame, favoriteLeagueIDs: favoriteLeagueIDs))
+        let scheduleByFocus = SportsHubPresentation.filteredScheduleGames(
+            [otherGame, heatGame, nflGame],
+            focus: .myLeagues,
+            favoriteTeamKeys: favoriteKeys,
+            favoriteLeagueIDs: favoriteLeagueIDs,
+            teamKey: SportsHubStore.teamKey)
+        precondition(scheduleByFocus.map(\.id) == ["other", "heat"])
+        let scheduleTeamsFocus = SportsHubPresentation.filteredScheduleGames(
+            [otherGame, heatGame, nflGame],
+            focus: .myTeams,
+            favoriteTeamKeys: favoriteKeys,
+            favoriteLeagueIDs: favoriteLeagueIDs,
+            teamKey: SportsHubStore.teamKey)
+        precondition(scheduleTeamsFocus.map(\.id) == ["heat"])
+        let scheduleAllFocus = SportsHubPresentation.filteredScheduleGames(
+            [otherGame, heatGame, nflGame],
+            focus: .all,
+            favoriteTeamKeys: favoriteKeys,
+            favoriteLeagueIDs: favoriteLeagueIDs,
+            teamKey: SportsHubStore.teamKey)
+        precondition(scheduleAllFocus.map(\.id) == ["other", "heat", "nfl"])
+        precondition(
+            SportsHubPresentation.filteredScheduleGames(
+                [nflGame],
+                focus: .myLeagues,
+                favoriteTeamKeys: favoriteKeys,
+                favoriteLeagueIDs: [],
+                teamKey: SportsHubStore.teamKey).isEmpty)
+        precondition(
+            SportsHubPresentation.scheduleLeagueMatchCount(
+                in: [otherGame, heatGame, nflGame],
+                favoriteLeagueIDs: favoriteLeagueIDs) == 2)
+        precondition(SportsHubPresentation.scheduleLeagueBadgeTitle(matchCount: 0) == nil)
+        precondition(
+            SportsHubPresentation.scheduleLeagueBadgeTitle(matchCount: 1)
+                == "1 MY LEAGUE GAME")
+        precondition(
+            SportsHubPresentation.scheduleLeagueBadgeTitle(matchCount: 3)
+                == "3 MY LEAGUE GAMES")
 
         print("SportsHubTests passed")
     }

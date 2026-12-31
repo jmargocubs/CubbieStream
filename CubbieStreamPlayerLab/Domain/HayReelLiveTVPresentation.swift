@@ -564,4 +564,79 @@ enum HayReelLiveTVPresentation {
             upNextCaption: cue.upNextCaption,
             thenCaption: cue.thenCaption)
     }
+
+    // MARK: - Guide quick-tune rails (Favorites / Recently Watched)
+
+    /// Eyebrow above the Favorites quick-tune rail.
+    static var guideFavoritesRailEyebrow: String { "FAVORITES" }
+
+    /// Eyebrow above the Recently Watched quick-tune rail.
+    static var guideRecentsRailEyebrow: String { "RECENTLY WATCHED" }
+
+    /// Bounded recents for the guide quick-tune rail (preserves watch order).
+    static func guideRecentChannels(
+        orderedIDs: [String],
+        from channels: [IPTVChannel],
+        limit: Int = 20
+    ) -> [IPTVChannel] {
+        guard limit > 0, !orderedIDs.isEmpty, !channels.isEmpty else { return [] }
+        var byID: [String: IPTVChannel] = [:]
+        byID.reserveCapacity(channels.count)
+        for channel in channels {
+            if byID[channel.id] == nil {
+                byID[channel.id] = channel
+            }
+        }
+        var seen = Set<String>()
+        var result: [IPTVChannel] = []
+        result.reserveCapacity(min(limit, orderedIDs.count))
+        for id in orderedIDs {
+            guard seen.insert(id).inserted, let channel = byID[id] else { continue }
+            result.append(channel)
+            if result.count >= limit { break }
+        }
+        return result
+    }
+
+    /// Guide rows restricted to recently watched IDs, preserving recents order.
+    static func guideRecentsOnlyChannels(
+        orderedIDs: [String],
+        from rows: [IPTVChannel]
+    ) -> [IPTVChannel] {
+        guard !orderedIDs.isEmpty else { return [] }
+        let allowed = Set(rows.map(\.id))
+        var byID: [String: IPTVChannel] = [:]
+        for channel in rows {
+            if byID[channel.id] == nil {
+                byID[channel.id] = channel
+            }
+        }
+        return orderedIDs.compactMap { id in
+            guard allowed.contains(id) else { return nil }
+            return byID[id]
+        }
+    }
+
+    /// VoiceOver label for a Favorites / Recents quick-tune card.
+    static func guideQuickTuneAccessibility(
+        channelName: String,
+        cue: GuideNowCue,
+        at now: Date,
+        railEyebrow: String
+    ) -> String {
+        var parts = [railEyebrow, channelName]
+        if let current = cue.current {
+            let remaining = cue.remaining(at: now).map { " · \($0)" } ?? ""
+            parts.append("On now \(current.title)\(remaining)")
+        } else {
+            parts.append("No guide listing for this moment")
+        }
+        if let upNext = cue.upNextCaption {
+            parts.append(upNext)
+        }
+        if let then = cue.thenCaption {
+            parts.append(then)
+        }
+        return parts.joined(separator: ". ")
+    }
 }

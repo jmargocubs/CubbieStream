@@ -310,6 +310,38 @@ struct HayReelLiveTVPresentationTests {
         precondition(!emptyList.hasListing)
         precondition(emptyList.accessibilityLabel.contains("No guide listing"))
 
+        precondition(HayReelLiveTVPresentation.guideFavoritesRailEyebrow == "FAVORITES")
+        precondition(HayReelLiveTVPresentation.guideRecentsRailEyebrow == "RECENTLY WATCHED")
+        let cnn = IPTVChannel(
+            id: "cnn", providerID: provider, guideID: "cnn", name: "CNN",
+            streamURL: URL(string: "https://stream.example.test/cnn.m3u8"),
+            logoURL: nil, category: "News", number: "100")
+        let fox = IPTVChannel(
+            id: "fox", providerID: provider, guideID: "fox", name: "FOX",
+            streamURL: URL(string: "https://stream.example.test/fox.m3u8"),
+            logoURL: nil, category: "Entertainment", number: "12")
+        let recentOrdered = HayReelLiveTVPresentation.guideRecentChannels(
+            orderedIDs: ["fox", "missing", "espn", "fox", "cnn"],
+            from: [focusChannel, cnn, fox],
+            limit: 2)
+        precondition(recentOrdered.map(\.id) == ["fox", "espn"])
+        let recentsOnly = HayReelLiveTVPresentation.guideRecentsOnlyChannels(
+            orderedIDs: ["cnn", "espn", "fox"],
+            from: [fox, focusChannel])
+        precondition(recentsOnly.map(\.id) == ["espn", "fox"])
+        precondition(
+            HayReelLiveTVPresentation.guideRecentsOnlyChannels(
+                orderedIDs: ["cnn"], from: [fox, focusChannel]).isEmpty)
+        let quickLabel = HayReelLiveTVPresentation.guideQuickTuneAccessibility(
+            channelName: "ESPN",
+            cue: cue,
+            at: now,
+            railEyebrow: HayReelLiveTVPresentation.guideRecentsRailEyebrow)
+        precondition(quickLabel.contains("RECENTLY WATCHED"))
+        precondition(quickLabel.contains("ESPN"))
+        precondition(quickLabel.contains("SportsCenter"))
+        precondition(quickLabel.contains("Up next"))
+
         print("HayReelLiveTVPresentationTests passed")
     }
 }

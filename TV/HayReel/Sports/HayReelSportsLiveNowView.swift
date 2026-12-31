@@ -15,10 +15,14 @@ struct HayReelSportsLiveNowView: View {
     private var rows: [SportsHubPresentation.LiveNowBoardRow] {
         SportsHubPresentation.liveNowRows(
             from: session.feedGames,
-            filter: filter
-        ) { name, league in
-            session.isFavoriteTeam(name, league: league)
-        }
+            filter: filter,
+            isFavoriteTeam: { name, league in
+                session.isFavoriteTeam(name, league: league)
+            },
+            isFavoriteLeague: { league in
+                session.isFavoriteLeague(league)
+            }
+        )
     }
 
     var body: some View {
@@ -145,6 +149,10 @@ struct HayReelSportsLiveNowView: View {
                 return session.favoriteTeams.isEmpty
                     ? "Follow teams from a matchup to filter Live Now to My Teams."
                     : "None of your followed teams are live right now."
+            case .myLeagues:
+                return session.favoriteLeagues.isEmpty
+                    ? "Follow leagues from a matchup to filter Live Now to My Leagues."
+                    : "None of your followed leagues are live right now."
             }
         }()
         return Text(message)

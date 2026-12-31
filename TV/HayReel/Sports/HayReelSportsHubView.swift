@@ -6,8 +6,8 @@ struct HayReelSportsHubView: View {
     @Environment(HayReelSession.self) private var session
     /// When true and the selected league has favorite teams, league news shows only matching headlines.
     @State private var leagueNewsFavoritesOnly = false
-    /// When true, Scores & Schedule shows only matchups involving favorited teams.
-    @State private var scheduleFavoritesOnly = false
+    /// Scores & Schedule focus: All / My teams / My leagues.
+    @State private var scheduleFocus: SportsHubPresentation.ScheduleFocusFilter = .all
 
     var body: some View {
         ScrollView(.vertical) {
@@ -38,7 +38,7 @@ struct HayReelSportsHubView: View {
             await session.loadLeagueNews()
         }
         .onChange(of: session.selectedLeague) { _, _ in
-            scheduleFavoritesOnly = false
+            scheduleFocus = .all
             Task { await session.refreshSportsFeed() }
         }
         .onChange(of: session.selectedSoccerKey) { _, _ in
@@ -46,8 +46,15 @@ struct HayReelSportsHubView: View {
         }
         .onChange(of: session.favoriteTeams) { _, teams in
             if teams.isEmpty {
-                scheduleFavoritesOnly = false
+                if scheduleFocus == .myTeams {
+                    scheduleFocus = .all
+                }
                 leagueNewsFavoritesOnly = false
+            }
+        }
+        .onChange(of: session.favoriteLeagues) { _, leagues in
+            if leagues.isEmpty, scheduleFocus == .myLeagues {
+                scheduleFocus = .all
             }
         }
     }
@@ -402,12 +409,18 @@ struct HayReelSportsHubView: View {
             favoriteTeamKeys: session.favoriteTeams,
             teamKey: HayReelSession.teamKey
         )
+        let leagueMatchCount = SportsHubPresentation.scheduleLeagueMatchCount(
+            in: scoped,
+            favoriteLeagueIDs: session.favoriteLeagues
+        )
         let games = SportsHubPresentation.filteredScheduleGames(
             scoped,
+            focus: scheduleFocus,
             favoriteTeamKeys: session.favoriteTeams,
-            teamKey: HayReelSession.teamKey,
-            favoritesOnly: scheduleFavoritesOnly
+            favoriteLeagueIDs: session.favoriteLeagues,
+            teamKey: HayReelSession.teamKey
         )
+        let showScheduleFilters = !session.favoriteTeams.isEmpty || !session.favoriteLeagues.isEmpty
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline, spacing: 16) {
                 HayReelSectionHeader(
@@ -416,12 +429,15 @@ struct HayReelSportsHubView: View {
                         dayLabel: dayLabel,
                         scopedCount: scoped.count,
                         shownCount: games.count,
-                        favoriteMatchCount: favoriteMatchCount
+                        favoriteMatchCount: favoriteMatchCount,
+                        leagueMatchCount: leagueMatchCount
                     )
                 )
-                if let badge = SportsHubPresentation.scheduleFavoriteBadgeTitle(
+                if scheduleFocus != .myLeagues,
+                   let badge = SportsHubPresentation.scheduleFavoriteBadgeTitle(
                     matchCount: favoriteMatchCount
-                ) {
+                   )
+                {
                     Text(badge)
                         .font(.caption.weight(.bold))
                         .tracking(0.4)
@@ -430,21 +446,44 @@ struct HayReelSportsHubView: View {
                         .padding(.vertical, 6)
                         .background(HayReelTheme.surfaceElevated, in: Capsule())
                 }
+                if scheduleFocus != .myTeams,
+                   let badge = SportsHubPresentation.scheduleLeagueBadgeTitle(
+                    matchCount: leagueMatchCount
+                   )
+                {
+                    Text(badge)
+                        .font(.caption.weight(.bold))
+                        .tracking(0.4)
+                        .foregroundStyle(HayReelTheme.highlight)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(HayReelTheme.surfaceElevated, in: Capsule())
+                }
             }
 
-            if !session.favoriteTeams.isEmpty {
+            if showScheduleFilters {
                 HStack(spacing: 16) {
                     scheduleFilterChip(
-                        title: "All",
-                        selected: !scheduleFavoritesOnly
+                        title: SportsHubPresentation.ScheduleFocusFilter.all.rawValue,
+                        selected: scheduleFocus == .all
                     ) {
-                        scheduleFavoritesOnly = false
+                        scheduleFocus = .all
                     }
-                    scheduleFilterChip(
-                        title: "My teams",
-                        selected: scheduleFavoritesOnly
-                    ) {
-                        scheduleFavoritesOnly = true
+                    if !session.favoriteTeams.isEmpty {
+                        scheduleFilterChip(
+                            title: SportsHubPresentation.ScheduleFocusFilter.myTeams.rawValue,
+                            selected: scheduleFocus == .myTeams
+                        ) {
+                            scheduleFocus = .myTeams
+                        }
+                    }
+                    if !session.favoriteLeagues.isEmpty {
+                        scheduleFilterChip(
+                            title: SportsHubPresentation.ScheduleFocusFilter.myLeagues.rawValue,
+                            selected: scheduleFocus == .myLeagues
+                        ) {
+                            scheduleFocus = .myLeagues
+                        }
                     }
                     Spacer(minLength: 0)
                 }
@@ -460,8 +499,12 @@ struct HayReelSportsHubView: View {
                 Text("No games listed for \(dayLabel).")
                     .font(.title3)
                     .foregroundStyle(HayReelTheme.textSecondary)
-            } else if games.isEmpty, scheduleFavoritesOnly {
+            } else if games.isEmpty, scheduleFocus == .myTeams {
                 Text("No favorited teams are on the \(dayLabel) scoreboard.")
+                    .font(.title3)
+                    .foregroundStyle(HayReelTheme.textSecondary)
+            } else if games.isEmpty, scheduleFocus == .myLeagues {
+                Text("No followed leagues are on the \(dayLabel) scoreboard.")
                     .font(.title3)
                     .foregroundStyle(HayReelTheme.textSecondary)
             } else {
@@ -480,6 +523,10 @@ struct HayReelSportsHubView: View {
                                         favoriteTeamKeys: session.favoriteTeams,
                                         teamKey: HayReelSession.teamKey
                                     )
+                                    || SportsHubPresentation.gameInvolvesFavoriteLeague(
+                                        game,
+                                        favoriteLeagueIDs: session.favoriteLeagues
+                                    )
                             ) {
                                 session.openSportsDetail(game: game)
                             }
@@ -496,7 +543,8 @@ struct HayReelSportsHubView: View {
         dayLabel: String,
         scopedCount: Int,
         shownCount: Int,
-        favoriteMatchCount: Int
+        favoriteMatchCount: Int,
+        leagueMatchCount: Int
     ) -> String {
         if session.feedLoading, scopedCount == 0 {
             return "Loading \(dayLabel)…"
@@ -504,16 +552,27 @@ struct HayReelSportsHubView: View {
         if scopedCount == 0 {
             return "No games listed for \(dayLabel)."
         }
-        if scheduleFavoritesOnly {
+        switch scheduleFocus {
+        case .myTeams:
             if shownCount == 0 {
                 return "\(dayLabel) · none of your teams"
             }
             return "\(dayLabel) · \(shownCount) of your teams"
+        case .myLeagues:
+            if shownCount == 0 {
+                return "\(dayLabel) · none of your leagues"
+            }
+            return "\(dayLabel) · \(shownCount) in your leagues"
+        case .all:
+            var parts = ["\(dayLabel) · \(scopedCount) games"]
+            if favoriteMatchCount > 0 {
+                parts.append("\(favoriteMatchCount) yours")
+            }
+            if leagueMatchCount > 0 {
+                parts.append("\(leagueMatchCount) league")
+            }
+            return parts.joined(separator: " · ")
         }
-        if favoriteMatchCount > 0 {
-            return "\(dayLabel) · \(scopedCount) games · \(favoriteMatchCount) yours"
-        }
-        return dayLabel
     }
 
     private func scheduleFilterChip(

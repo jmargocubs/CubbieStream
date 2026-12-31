@@ -34,6 +34,16 @@ enum SportsHubPresentation {
         case matched = "Matched"
         case unmatched = "Unmatched"
         case myTeams = "My Teams"
+        case myLeagues = "My Leagues"
+
+        var id: String { rawValue }
+    }
+
+    /// Scores & Schedule focus chips (All / My teams / My leagues).
+    enum ScheduleFocusFilter: String, CaseIterable, Identifiable, Sendable {
+        case all = "All"
+        case myTeams = "My teams"
+        case myLeagues = "My leagues"
 
         var id: String { rawValue }
     }
@@ -90,7 +100,8 @@ enum SportsHubPresentation {
     static func liveNowRows(
         from games: [SportsFeedGame],
         filter: LiveNowFilter = .all,
-        isFavoriteTeam: (String, SportsLeague) -> Bool = { _, _ in false }
+        isFavoriteTeam: (String, SportsLeague) -> Bool = { _, _ in false },
+        isFavoriteLeague: (SportsLeague) -> Bool = { _ in false }
     ) -> [LiveNowBoardRow] {
         let live = games.filter(\.isLive).sorted(by: liveNowSort)
         let rows = live.map(LiveNowBoardRow.init)
@@ -106,6 +117,8 @@ enum SportsHubPresentation {
                 isFavoriteTeam($0.game.away, $0.game.league)
                     || isFavoriteTeam($0.game.home, $0.game.league)
             }
+        case .myLeagues:
+            return rows.filter { isFavoriteLeague($0.game.league) }
         }
     }
 
@@ -533,6 +546,58 @@ enum SportsHubPresentation {
     static func scheduleFavoriteBadgeTitle(matchCount: Int) -> String? {
         guard matchCount > 0 else { return nil }
         return matchCount == 1 ? "1 MY TEAM GAME" : "\(matchCount) MY TEAM GAMES"
+    }
+
+    /// True when the scoreboard game belongs to a followed league.
+    static func gameInvolvesFavoriteLeague(
+        _ game: SportsFeedGame,
+        favoriteLeagueIDs: Set<String>
+    ) -> Bool {
+        guard !favoriteLeagueIDs.isEmpty else { return false }
+        return favoriteLeagueIDs.contains(game.league.rawValue)
+    }
+
+    /// Scores & Schedule list: All / My teams / My leagues focus over a day/league-scoped feed.
+    static func filteredScheduleGames(
+        _ games: [SportsFeedGame],
+        focus: ScheduleFocusFilter,
+        favoriteTeamKeys: Set<String>,
+        favoriteLeagueIDs: Set<String>,
+        teamKey: (String, SportsLeague) -> String
+    ) -> [SportsFeedGame] {
+        switch focus {
+        case .all:
+            return games
+        case .myTeams:
+            return filteredScheduleGames(
+                games,
+                favoriteTeamKeys: favoriteTeamKeys,
+                teamKey: teamKey,
+                favoritesOnly: true)
+        case .myLeagues:
+            guard !favoriteLeagueIDs.isEmpty else { return [] }
+            return games.filter {
+                gameInvolvesFavoriteLeague($0, favoriteLeagueIDs: favoriteLeagueIDs)
+            }
+        }
+    }
+
+    /// Count of followed-league matchups inside a day/league-scoped schedule list.
+    static func scheduleLeagueMatchCount(
+        in games: [SportsFeedGame],
+        favoriteLeagueIDs: Set<String>
+    ) -> Int {
+        guard !favoriteLeagueIDs.isEmpty else { return 0 }
+        return games.reduce(into: 0) { count, game in
+            if gameInvolvesFavoriteLeague(game, favoriteLeagueIDs: favoriteLeagueIDs) {
+                count += 1
+            }
+        }
+    }
+
+    static func scheduleLeagueBadgeTitle(matchCount: Int) -> String? {
+        guard matchCount > 0 else { return nil }
+        return matchCount == 1 ? "1 MY LEAGUE GAME" : "\(matchCount) MY LEAGUE GAMES"
     }
 
     /// Byline · relative publish time for a news card (nil when neither is available).

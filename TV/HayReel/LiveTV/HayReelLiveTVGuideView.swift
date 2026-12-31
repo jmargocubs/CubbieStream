@@ -27,6 +27,7 @@ struct HayReelLiveTVGuideView: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 favoritesRail
+                recentsRail
                 categoryStrip
                 searchRow
                 guideBody
@@ -144,7 +145,7 @@ struct HayReelLiveTVGuideView: View {
     private var favoritesRail: some View {
         if !session.favoriteChannels.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Favorites")
+                Text(HayReelLiveTVPresentation.guideFavoritesRailEyebrow)
                     .font(.headline)
                     .foregroundStyle(HayReelTheme.accent)
                     .padding(.horizontal, 60)
@@ -204,7 +205,14 @@ struct HayReelLiveTVGuideView: View {
                                 .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             }
                             .buttonStyle(.card)
-                            .accessibilityLabel(favoriteRailAccessibility(channel: channel, cue: cue))
+                            .accessibilityLabel(
+                                HayReelLiveTVPresentation.guideQuickTuneAccessibility(
+                                    channelName: channel.name,
+                                    cue: cue,
+                                    at: now,
+                                    railEyebrow: HayReelLiveTVPresentation.guideFavoritesRailEyebrow
+                                )
+                            )
                         }
                     }
                     .padding(.horizontal, 60)
@@ -216,14 +224,105 @@ struct HayReelLiveTVGuideView: View {
         }
     }
 
+    @ViewBuilder
+    private var recentsRail: some View {
+        let recents = HayReelLiveTVPresentation.guideRecentChannels(
+            orderedIDs: session.recentChannelIDs,
+            from: session.channels
+        )
+        if !recents.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(HayReelLiveTVPresentation.guideRecentsRailEyebrow)
+                    .font(.headline)
+                    .foregroundStyle(HayReelTheme.accent)
+                    .padding(.horizontal, 60)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 16) {
+                        ForEach(recents) { channel in
+                            let cue = HayReelLiveTVPresentation.guideNowCue(
+                                programs: session.programs(for: channel), at: now)
+                            Button {
+                                focusedChannelID = channel.id
+                                session.tune(to: channel)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 8) {
+                                        Text(channel.number.map { "#\($0)" } ?? "LIVE")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(HayReelTheme.live)
+                                        Image(systemName: "clock.arrow.circlepath")
+                                            .font(.caption2)
+                                            .foregroundStyle(HayReelTheme.accent)
+                                    }
+                                    Text(channel.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(HayReelTheme.textPrimary)
+                                        .lineLimit(1)
+                                    if let current = cue.current {
+                                        Text(
+                                            HayReelLiveTVPresentation.nowCaption(
+                                                title: current.title,
+                                                remaining: cue.remaining(at: now)
+                                            )
+                                        )
+                                        .font(.caption)
+                                        .foregroundStyle(HayReelTheme.textSecondary)
+                                        .lineLimit(1)
+                                        if let progress = cue.progress(at: now) {
+                                            ProgressView(value: progress)
+                                                .tint(HayReelTheme.live)
+                                        }
+                                    }
+                                    if let upNext = cue.upNextCaption {
+                                        Text(upNext)
+                                            .font(.caption2)
+                                            .foregroundStyle(HayReelTheme.accent)
+                                            .lineLimit(1)
+                                    }
+                                    if let then = cue.thenCaption {
+                                        Text(then)
+                                            .font(.caption2)
+                                            .foregroundStyle(HayReelTheme.textSecondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 12)
+                                .frame(width: 240, alignment: .leading)
+                                .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
+                            .buttonStyle(.card)
+                            .accessibilityLabel(
+                                HayReelLiveTVPresentation.guideQuickTuneAccessibility(
+                                    channelName: channel.name,
+                                    cue: cue,
+                                    at: now,
+                                    railEyebrow: HayReelLiveTVPresentation.guideRecentsRailEyebrow
+                                )
+                            )
+                        }
+                    }
+                    .padding(.horizontal, 60)
+                    .padding(.vertical, 6)
+                }
+            }
+            .padding(.bottom, 8)
+            .focusSection()
+            .accessibilityIdentifier("hayreel.live.guide.recents")
+        }
+    }
+
     private var categoryStrip: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 16) {
                 categoryChip(
                     title: "All",
-                    selected: session.guideCategory == nil && !session.guideFavoritesOnly
+                    selected: session.guideCategory == nil
+                        && !session.guideFavoritesOnly
+                        && !session.guideRecentsOnly
                 ) {
                     session.setGuideFavoritesOnly(false)
+                    session.setGuideRecentsOnly(false)
                     session.setGuideCategory(nil)
                 }
                 categoryChip(
@@ -231,6 +330,12 @@ struct HayReelLiveTVGuideView: View {
                     selected: session.guideFavoritesOnly
                 ) {
                     session.setGuideFavoritesOnly(!session.guideFavoritesOnly)
+                }
+                categoryChip(
+                    title: "Recents",
+                    selected: session.guideRecentsOnly
+                ) {
+                    session.setGuideRecentsOnly(!session.guideRecentsOnly)
                 }
                 ForEach(session.categories) { category in
                     categoryChip(
@@ -349,14 +454,18 @@ struct HayReelLiveTVGuideView: View {
 
     private var emptyGuide: some View {
         VStack(spacing: 16) {
-            Image(systemName: session.guideFavoritesOnly || !session.guideQuery.isEmpty ? "magnifyingglass" : "tv")
+            Image(systemName: session.guideFavoritesOnly || session.guideRecentsOnly || !session.guideQuery.isEmpty ? "magnifyingglass" : "tv")
                 .font(.largeTitle)
                 .foregroundStyle(HayReelTheme.accent)
             Text(emptyGuideMessage)
                 .font(.title3)
                 .foregroundStyle(HayReelTheme.textSecondary)
                 .multilineTextAlignment(.center)
-            if session.guideFavoritesOnly || !session.guideQuery.isEmpty || session.guideCategory != nil {
+            if session.guideFavoritesOnly
+                || session.guideRecentsOnly
+                || !session.guideQuery.isEmpty
+                || session.guideCategory != nil
+            {
                 Button("Clear Filters") {
                     searchText = ""
                     session.clearGuideFilters()
@@ -374,6 +483,9 @@ struct HayReelLiveTVGuideView: View {
         }
         if session.guideFavoritesOnly {
             return "No favorite channels yet. Star a channel from the guide or zap bar."
+        }
+        if session.guideRecentsOnly {
+            return "No recently watched channels yet. Tune a channel to build Recents."
         }
         return "No channels in this category."
     }
@@ -460,24 +572,6 @@ struct HayReelLiveTVGuideView: View {
         .preference(key: HayReelFocusedChannelKey.self, value: focused ? channel.id : nil)
         .scaleEffect(focused ? 1.02 : 1)
         .accessibilityLabel(channelColumnAccessibility(channel: channel, cue: cue))
-    }
-
-    private func favoriteRailAccessibility(
-        channel: IPTVChannel,
-        cue: HayReelLiveTVPresentation.GuideNowCue
-    ) -> String {
-        var parts = [channel.name]
-        if let current = cue.current {
-            let remaining = cue.remaining(at: now).map { " · \($0)" } ?? ""
-            parts.append("On now \(current.title)\(remaining)")
-        }
-        if let upNext = cue.upNextCaption {
-            parts.append(upNext)
-        }
-        if let then = cue.thenCaption {
-            parts.append(then)
-        }
-        return parts.joined(separator: ". ")
     }
 
     private func channelColumnAccessibility(

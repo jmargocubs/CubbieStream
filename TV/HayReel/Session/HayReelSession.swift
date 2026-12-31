@@ -153,6 +153,8 @@ final class HayReelSession {
     private(set) var liveTVMode: LiveTVMode = .home
     private(set) var guideCategory: String?
     private(set) var guideFavoritesOnly = false
+    /// When true, guide rows are restricted to recently watched channels (recents order).
+    private(set) var guideRecentsOnly = false
     private(set) var guideQuery = ""
     /// Dedicated Search-mode query (channel + programme), independent of guide filters.
     private(set) var liveSearchQuery = ""
@@ -285,12 +287,18 @@ final class HayReelSession {
     }
 
     var visibleChannels: [IPTVChannel] {
-        let rows = IPTVGuideCatalog(channels: channels, providerID: channels.first?.providerID)
-            .rows(
-                category: guideCategory,
-                favoritesOnly: guideFavoritesOnly,
-                favoriteIDs: favoriteChannelIDs
+        let catalog = IPTVGuideCatalog(channels: channels, providerID: channels.first?.providerID)
+        var rows = catalog.rows(
+            category: guideCategory,
+            favoritesOnly: guideFavoritesOnly,
+            favoriteIDs: favoriteChannelIDs
+        )
+        if guideRecentsOnly {
+            rows = HayReelLiveTVPresentation.guideRecentsOnlyChannels(
+                orderedIDs: recentChannelIDs,
+                from: rows
             )
+        }
         let query = guideQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return rows }
         return rows.filter { channel in
@@ -837,6 +845,7 @@ final class HayReelSession {
         guideCategory = category
         if category != nil {
             guideFavoritesOnly = false
+            guideRecentsOnly = false
         }
     }
 
@@ -844,6 +853,15 @@ final class HayReelSession {
         guideFavoritesOnly = favoritesOnly
         if favoritesOnly {
             guideCategory = nil
+            guideRecentsOnly = false
+        }
+    }
+
+    func setGuideRecentsOnly(_ recentsOnly: Bool) {
+        guideRecentsOnly = recentsOnly
+        if recentsOnly {
+            guideCategory = nil
+            guideFavoritesOnly = false
         }
     }
 
@@ -858,6 +876,7 @@ final class HayReelSession {
     func clearGuideFilters() {
         guideCategory = nil
         guideFavoritesOnly = false
+        guideRecentsOnly = false
         guideQuery = ""
     }
 
@@ -865,13 +884,16 @@ final class HayReelSession {
         liveTVMode = mode
         switch mode {
         case .favorites:
+            setGuideRecentsOnly(false)
             setGuideFavoritesOnly(true)
             setGuideCategory(nil)
         case .guide:
-            // Mode strip entry starts Guide unfiltered; in-guide chips may re-enable Favorites.
+            // Mode strip entry starts Guide unfiltered; in-guide chips may re-enable Favorites/Recents.
             setGuideFavoritesOnly(false)
+            setGuideRecentsOnly(false)
         case .channels:
             setGuideFavoritesOnly(false)
+            setGuideRecentsOnly(false)
         case .home, .search:
             break
         }

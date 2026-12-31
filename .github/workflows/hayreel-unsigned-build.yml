@@ -26,7 +26,7 @@ jobs:
       - name: Build iOS unsigned
         run: |
           xcodebuild -project CubbieStreamPlayerLab.xcodeproj -scheme CubbieStreamPlayerLab \
-            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -50
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build -50
 
   build-tvos:
     runs-on: macos-26
@@ -47,4 +47,4 @@ jobs:
       - name: Build tvOS unsigned
         run: |
           xcodebuild -project CubbieStreamPlayerLab.xcodeproj -scheme HayReelTV \
-            -destination 'generic/platform=tvOS' CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -80
+            -destination 'generic/platform=tvOS' CODE_SIGNING_ALLOWED=NO build -80

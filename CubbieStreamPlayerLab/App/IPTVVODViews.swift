@@ -1,14 +1,8 @@
 import SwiftUI
 
-// Presentation adapted from Silo (AGPL-3.0-or-later), Copyright (C) 2026 Silo Media L.L.C. and contributors.
-// Donor: jmargocubs/Kyro @ ae62d49f8ecb7d4cd4f8ba7a76d98e15b46bf0ca
-//   iosApp/iosApp/Screens/Browse/BrowseView.swift (search field, control bar, grid — via LibraryBrowseScreen)
-//   iosApp/iosApp/Screens/Detail/MovieDetailContent.swift, SeriesDetailContent.swift and Phone/* (detail page)
-// Modified for Kyro X (2026-11-23): IPTV VOD keeps its own catalog (`IPTVVODBrowsing`), public artwork
-// loader and `IPTVService` playback sources; nothing here is shared with the media-server catalog.
+// HayReel IPTV VOD browse + detail over IPTVVODBrowsing / IPTVService.
+// Movies/TV tab may show this or the media-server catalog; this view owns no tab state.
 
-/// IPTV-only wrapper for the shared page-oriented browse screen. The parent chooses whether the
-/// Movies/TV tab shows this or the media-server catalog; this view owns no tab state.
 struct IPTVVODBrowseView: View {
     let service: IPTVService
     let kind: IPTVVODKind
@@ -48,31 +42,31 @@ struct IPTVVODBrowseView: View {
                     NavigationLink {
                         IPTVVODDetailView(item: item, browse: browse)
                     } label: {
-                        SiloGridPosterCard(item: item, loader: .publicURL)
+                        HayReelGridPosterCard(item: item, loader: .publicURL)
                     }
                     .buttonStyle(.plain)
                 }
             } else {
                 ScrollView {
-                    VStack(spacing: SiloMetrics.padding) {
+                    VStack(spacing: HayReelMetrics.padding) {
                         header
                         if xtreamProviders.isEmpty {
-                            SiloEmptyStateView(icon: "play.rectangle", title: "Choose an IPTV provider",
-                                               subtitle: "Add or select an Xtream account to browse its catalog.")
+                            HayReelEmptyStateView(icon: "play.rectangle", title: "Choose an IPTV provider",
+                                                  subtitle: "Add or select an Xtream account to browse its catalog.")
                                 .padding(.top, 60)
                         } else {
-                            LazyVGrid(columns: SiloPosterGrid.columns(accessibilitySize: false),
-                                      spacing: SiloPosterGrid.rowSpacing) {
-                                ForEach(0..<12, id: \.self) { _ in SiloPosterSkeletonCard() }
+                            LazyVGrid(columns: HayReelPosterGrid.columns(accessibilitySize: false),
+                                      spacing: HayReelPosterGrid.rowSpacing) {
+                                ForEach(0..<12, id: \.self) { _ in HayReelPosterSkeletonCard() }
                             }
-                            .padding(.horizontal, SiloMetrics.padding)
+                            .padding(.horizontal, HayReelMetrics.padding)
                         }
                     }
                 }
-                .background(SiloColor.background)
+                .background(HayReelColor.background)
             }
         }
-        .background(SiloColor.background)
+        .background(HayReelColor.background)
         .task(id: "\(selectedProviderID?.uuidString ?? "none")|\(kind.rawValue)|\(submittedSearch)") {
             if selectedProviderID == nil { selectedProviderID = xtreamProviders.first?.id }
             guard let selectedProviderID else { return }
@@ -99,21 +93,21 @@ struct IPTVVODBrowseView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: SiloMetrics.smallPadding) {
+        VStack(alignment: .leading, spacing: HayReelMetrics.smallPadding) {
             if let pageControls { pageControls }
             searchField
             if let statusMessage {
                 HStack(spacing: 10) {
-                    Text(statusMessage).font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
+                    Text(statusMessage).font(.hayCaption).foregroundStyle(HayReelColor.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     Button { Task { await browse.refresh() } } label: {
-                        SiloControlChip(icon: "arrow.clockwise", text: isFailed ? "Retry" : "Refresh")
+                        HayReelControlChip(icon: "arrow.clockwise", text: isFailed ? "Retry" : "Refresh")
                     }
                     .buttonStyle(.plain)
                     .disabled(selectedProviderID == nil || browse.isLoading)
                 }
-                .padding(.horizontal, SiloMetrics.padding)
+                .padding(.horizontal, HayReelMetrics.padding)
             }
         }
     }
@@ -125,24 +119,24 @@ struct IPTVVODBrowseView: View {
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(SiloColor.secondaryText)
-            TextField("", text: $searchText, prompt: Text("Search titles").foregroundStyle(SiloColor.secondaryText))
-                .foregroundStyle(SiloColor.onSurface)
+            Image(systemName: "magnifyingglass").foregroundStyle(HayReelColor.secondaryText)
+            TextField("", text: $searchText, prompt: Text("Search titles").foregroundStyle(HayReelColor.secondaryText))
+                .foregroundStyle(HayReelColor.onSurface)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
             if !searchText.isEmpty {
                 Button { searchText = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(SiloColor.secondaryText)
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(HayReelColor.secondaryText)
                 }
                 .accessibilityLabel("Clear search")
             }
         }
-        .font(.siloBody)
+        .font(.hayBody)
         .padding(.horizontal, 14).padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: SiloMetrics.cornerRadius).fill(SiloColor.surfaceVariant)
-            .overlay(RoundedRectangle(cornerRadius: SiloMetrics.cornerRadius).stroke(SiloColor.outline, lineWidth: 1)))
-        .padding(.horizontal, SiloMetrics.padding)
+        .background(RoundedRectangle(cornerRadius: HayReelMetrics.cornerRadius).fill(HayReelColor.surfaceVariant)
+            .overlay(RoundedRectangle(cornerRadius: HayReelMetrics.cornerRadius).stroke(HayReelColor.outline, lineWidth: 1)))
+        .padding(.horizontal, HayReelMetrics.padding)
     }
 
     private var statusMessage: String? {
@@ -189,32 +183,35 @@ struct IPTVVODDetailView: View {
     }
 
     private var currentEpisode: MediaItem? {
-        SiloEpisodeSelection.current(selectedID: selectedEpisodeID, loadedEpisodes: browse.episodes,
-                                     policyEpisode: seasonEpisodes.first ?? browse.episodes.first)
+        HayReelEpisodeSelection.current(selectedID: selectedEpisodeID, loadedEpisodes: browse.episodes,
+                                        policyEpisode: seasonEpisodes.first ?? browse.episodes.first)
     }
 
     private var playable: MediaItem? { item.kind == .movie ? shown : currentEpisode }
 
     var body: some View {
         GeometryReader { geometry in
-            let heroHeight = SiloDetailScroll.heroHeight(width: geometry.size.width)
+            let heroHeight = HayReelDetailScroll.heroHeight(width: geometry.size.width)
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 32) {
+                VStack(alignment: .leading, spacing: 24) {
                     hero(width: geometry.size.width)
                     if item.kind != .movie { episodes }
-                    let facts = SiloDetailPresentation.detailFacts(for: shown, credits: .empty,
-                                                                  seasonCount: seasons.filter { ($0.seasonNumber ?? 0) > 0 }.count)
+                    let facts = HayReelDetailPresentation.detailFacts(
+                        for: shown,
+                        credits: .empty,
+                        seasonCount: seasons.filter { ($0.seasonNumber ?? 0) > 0 }.count
+                    )
                     if !facts.isEmpty {
-                        VStack(alignment: .leading, spacing: 14) {
-                            SiloDetailSectionHeader(title: "Details")
-                            SiloDetailFactsList(facts: facts)
+                        VStack(alignment: .leading, spacing: 12) {
+                            HayReelDetailSectionHeader(title: "Details")
+                            HayReelDetailFactsList(facts: facts)
                         }
-                        .padding(.horizontal, SiloMetrics.safePadding)
+                        .padding(.horizontal, HayReelMetrics.safePadding)
                     }
                 }
-                .padding(.bottom, 40)
+                .padding(.bottom, 48)
             }
-            .coordinateSpace(name: SiloDetailScroll.name)
+            .coordinateSpace(name: HayReelDetailScroll.name)
             .ignoresSafeArea(edges: .top)
             .kyroBottomClearance(base: 82)
             .onScrollGeometryChange(for: Bool.self) { scroll in
@@ -225,12 +222,14 @@ struct IPTVVODDetailView: View {
             }
         }
         .background {
-            SiloDetailPageSurface { SiloItemArtwork(item: shown, loader: .publicURL, style: .hero, targetPixelWidth: 420) }
+            HayReelDetailPageSurface {
+                HayReelItemArtwork(item: shown, loader: .publicURL, style: .hero, targetPixelWidth: 420)
+            }
         }
         .navigationTitle(showsNavigationBar ? shown.title : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .toolbarBackground(SiloColor.background, for: .navigationBar)
+        .toolbarBackground(HayReelColor.background, for: .navigationBar)
         .toolbarBackground(showsNavigationBar ? .visible : .hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .task(id: item.id) {
@@ -241,53 +240,63 @@ struct IPTVVODDetailView: View {
     }
 
     private func hero(width: CGFloat) -> some View {
-        let facts = SiloDetailPresentation.factsLine(for: shown, seasonCount: item.kind == .movie ? nil
-                                                     : seasons.filter { ($0.seasonNumber ?? 0) > 0 }.count)
-        return SiloDetailHero(
+        let facts = HayReelDetailPresentation.factsLine(
+            for: shown,
+            seasonCount: item.kind == .movie ? nil : seasons.filter { ($0.seasonNumber ?? 0) > 0 }.count
+        )
+        return HayReelDetailHero(
             title: shown.title,
-            metadata: SiloDetailPresentation.metadataTokens(facts: facts,
-                                                            source: SiloDetailPresentation.sourceTokens(for: shown)),
+            metadata: HayReelDetailPresentation.metadataTokens(
+                facts: facts,
+                source: HayReelDetailPresentation.sourceTokens(for: shown)
+            ),
             overview: shown.overview,
             width: width,
-            artwork: { SiloItemArtwork(item: shown, loader: .publicURL, style: .hero, targetPixelWidth: 1200) },
+            artwork: { HayReelItemArtwork(item: shown, loader: .publicURL, style: .hero, targetPixelWidth: 1200) },
             actions: { actions },
             belowOverview: { messages })
     }
 
     @ViewBuilder private var actions: some View {
         if let playable {
-            let title = item.kind == .movie ? SiloDetailPresentation.itemPlayLabel(isResuming: false)
-                                            : SiloDetailPresentation.episodePlayLabel(playable, isResuming: false)
-            SiloPrimaryPillButton(icon: isPreparingPlayback ? "hourglass" : "play.fill",
-                                  title: isPreparingPlayback ? "Preparing…" : title,
-                                  action: { Task { await play(playable) } })
-                .disabled(isPreparingPlayback)
-                .accessibilityHint("Starts playback immediately")
+            let title = item.kind == .movie
+                ? HayReelDetailPresentation.itemPlayLabel(isResuming: false)
+                : HayReelDetailPresentation.episodePlayLabel(playable, isResuming: false)
+            HayReelPrimaryPillButton(
+                icon: isPreparingPlayback ? "hourglass" : "play.fill",
+                title: isPreparingPlayback ? "Preparing…" : title,
+                action: { Task { await play(playable) } }
+            )
+            .disabled(isPreparingPlayback)
+            .accessibilityHint("Starts playback immediately")
         } else {
-            SiloPrimaryPillButton(icon: "play.fill",
-                                  title: browse.detailError == nil ? "Loading episodes…" : "Unavailable", action: {})
-                .disabled(true).opacity(0.55)
+            HayReelPrimaryPillButton(
+                icon: "play.fill",
+                title: browse.detailError == nil ? "Loading episodes…" : "Unavailable",
+                action: {}
+            )
+            .disabled(true).opacity(0.55)
         }
     }
 
     @ViewBuilder private var messages: some View {
         if let error = browse.detailError {
             VStack(alignment: .leading, spacing: 8) {
-                Text(error).font(.footnote).foregroundStyle(SiloColor.onSurface)
+                Text(error).font(.footnote).foregroundStyle(HayReelColor.onSurface)
                 Button("Retry loading details") { Task { await browse.openDetail(item) } }
-                    .buttonStyle(SiloSecondaryButtonStyle())
+                    .buttonStyle(HayReelSecondaryButtonStyle())
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         if let playbackError {
-            Text(playbackError).font(.caption).foregroundStyle(SiloColor.onSurface).padding(10)
+            Text(playbackError).font(.caption).foregroundStyle(HayReelColor.onSurface).padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(SiloColor.error.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+                .background(HayReelColor.error.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
         }
     }
 
     private var episodes: some View {
-        SeriesEpisodesSection(
+        HayReelSeriesEpisodesSection(
             seasons: seasons,
             selectedSeasonID: activeSeasonNumber.map { "iptv-season-\($0)" },
             episodes: seasonEpisodes,
@@ -297,7 +306,7 @@ struct IPTVVODDetailView: View {
             isLoadingSeasons: browse.episodes.isEmpty && browse.detailError == nil,
             isPreparingPlayback: isPreparingPlayback,
             loader: .publicURL,
-            seriesFallback: SiloArtworkPlan.seriesStillFallback(shown),
+            seriesFallback: HayReelArtworkPlan.seriesStillFallback(shown),
             onSelectSeason: { season in selectedSeasonNumber = season.seasonNumber },
             onSelectEpisode: { episode in withAnimation(.easeOut(duration: 0.18)) { selectedEpisodeID = episode.id } },
             onPlay: { episode in Task { await play(episode) } })

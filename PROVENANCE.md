@@ -6,48 +6,37 @@ Status: replacing Silo-adapted UI with original HayReel components. Behavior/API
 
 ### Round 1 — 2026-12-30 (`8dccf24`)
 
-Replaced foundation adapted files with HayReel originals (temporary `Silo*` typealiases for unreplaced screens):
-
-| Removed adapted file | HayReel replacement |
-|---|---|
-| `App/SiloUI/SiloTokens.swift` | `App/HayReelUI/HayReelTokens.swift` |
-| `Domain/SiloArtworkPlan.swift` | `Domain/HayReelArtworkPlan.swift` |
-| `Domain/HomeFeedModel.swift` | `Domain/HayReelHomeFeed.swift` |
-| `Domain/SiloBrowsePresentation.swift` | `Domain/HayReelBrowsePresentation.swift` |
-| `Domain/SiloDetailPresentation.swift` | `Domain/HayReelDetailPresentation.swift` |
-| `App/HomeCardPresentation.swift` | `App/HayReelHomeCardPresentation.swift` |
-| `App/SeriesDetailPresentation.swift` | `App/HayReelSeriesPresentation.swift` |
-
-AetherEngine remote: `https://github.com/jmargocubs/AetherEngine` @ `420ceccb877aea0b8f01a62d814c5afa9af989bf`.
+Foundation tokens, artwork plan, browse/detail presentation, home card + series presentation → HayReel. AetherEngine → `jmargocubs/AetherEngine` @ `420ceccb`.
 
 ### Round 2 — 2026-12-30 (`d112034`)
 
-Moved artwork + card chrome into HayReel-owned modules; removed Silo provenance headers; restyled placeholder, watched mark, still play affordance, grid gaps; temporary `Silo*` typealiases remain for unreplaced screens.
+`SiloArtwork` / `SiloCards` → `HayReelUI/{HayReelArtwork,HayReelCards}`.
 
-| Removed adapted file | HayReel replacement |
+### Round 3 — 2026-12-30 (`1b2fd22`)
+
+`SiloDetailComponents` / `SiloLibraryViews` → `HayReelUI/{HayReelDetailComponents,HayReelLibraryViews}`; `App/SiloUI/` removed. Sports LIVE NOW shelf + guide Now chrome.
+
+### Round 4 — 2026-12-30
+
+Series episode chrome + detail screens moved onto HayReel:
+
+| Removed / cleared adapted file | HayReel replacement / status |
 |---|---|
-| `App/SiloUI/SiloArtwork.swift` | `App/HayReelUI/HayReelArtwork.swift` |
-| `App/SiloUI/SiloCards.swift` | `App/HayReelUI/HayReelCards.swift` |
+| `App/SeriesDetailViews.swift` | `App/HayReelUI/HayReelSeriesDetailViews.swift` |
+| `App/MediaDetailView.swift` | rewritten on HayReel detail chrome (playback logic kept) |
+| `App/IPTVVODViews.swift` | rewritten on HayReel detail/browse chrome |
+| `App/TrendingDetailView.swift` | Silo header removed; HayReel section header |
 
-### Round 3 — 2026-12-30
+Feature parity: detail/episode rail now uses HayReel season underline chips, compact still cards with corner Play, left current accent.
 
-Replaced remaining SiloUI detail + library modules; emptied `App/SiloUI/`. Fresh HayReel detail hero (short banner, left title, chip metadata, Read more overview, squircle cast, soft fact cards) and library chrome (icon selector, underline tabs, recommended/collections). Temporary `Silo*` typealiases keep unreplaced screens compiling.
+## Remaining adapted (`Adapted from Silo`)
 
-| Removed adapted file | HayReel replacement |
-|---|---|
-| `App/SiloUI/SiloDetailComponents.swift` | `App/HayReelUI/HayReelDetailComponents.swift` |
-| `App/SiloUI/SiloLibraryViews.swift` | `App/HayReelUI/HayReelLibraryViews.swift` |
+4 files, ~4943 lines:
 
-Feature parity: Sports Hub gained LIVE NOW horizontal score tiles + SCOREBOARD list; Live TV guide Now control restyled to HayReel chrome.
+`App/{AppViews,HomeFeedViews,MoviesTabView,MediaCatalogSourceView}.swift`.
 
-## Remaining adapted (`Adapted from Silo` / presentation-adapted)
+Legal notices under `Legal/Silo/` stay until those screens are gone.
 
-8 files, ~6439 lines:
+## Next
 
-`App/{AppViews,HomeFeedViews,MoviesTabView,MediaDetailView,MediaCatalogSourceView,SeriesDetailViews,IPTVVODViews,TrendingDetailView}.swift`.
-
-Legal notices under `Legal/Silo/` stay until those adapted screens are gone.
-
-## Feature parity note
-
-Live TV guide grid and Sports Hub shelves are the active polish target. Next clean-room slice: MediaDetail / SeriesDetailViews (now on HayReel detail chrome) or HomeFeedViews / MoviesTabView.
+HomeFeedViews + MoviesTabView (browse/home presentation), then HomeView slice inside AppViews.

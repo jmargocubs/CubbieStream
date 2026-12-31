@@ -1,12 +1,8 @@
 import SwiftUI
 
-// Adapted from Silo (AGPL-3.0-or-later), Copyright (C) 2026 Silo Media L.L.C. and contributors.
-// Only the "More Like This" header in `RelatedTitlesSection` is donor-derived (jmargocubs/Kyro @ ae62d49,
-// iosApp/iosApp/Screens/Detail/Phone/PhoneSimilarRail.swift; modified 2026-11-23).
+// HayReel trending title detail: TMDB metadata first; library availability checked separately.
+// Confirmed movie → Play here. Confirmed series → Home navigates to library detail.
 
-/// Details for a title from a trending row. It opens at once from TMDB's own metadata; whether the
-/// title is on the active server is checked separately and never delays the page. A movie confirmed
-/// by exact TMDB ID gets Play here. A confirmed series asks Home to navigate to its library detail.
 struct TrendingDetailView: View {
     let title: TrendingTitle
     let service: LibraryService
@@ -280,11 +276,9 @@ struct RelatedTitlesSection: View {
     var body: some View {
         Group {
             VStack(alignment: .leading, spacing: 12) {
-                // Silo PhoneSimilarRail header ("More Like This", PhoneSectionHeader type). Adapted from Silo
-                // (AGPL-3.0-or-later), Copyright (C) 2026 Silo Media L.L.C. and contributors.
-                SiloDetailSectionHeader(title: "More Like This")
+                HayReelDetailSectionHeader(title: "More Like This")
                 if isLoading {
-                    ProgressView().tint(KyroTheme.highlight).frame(maxWidth: .infinity, minHeight: 48)
+                    ProgressView().tint(HayReelColor.onSurface).frame(maxWidth: .infinity, minHeight: 48)
                 } else if requestFailed {
                     HStack {
                         Text("Couldn’t load related titles").font(.subheadline).foregroundStyle(KyroTheme.textSecondary)

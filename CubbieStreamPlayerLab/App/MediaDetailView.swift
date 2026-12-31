@@ -1,17 +1,8 @@
 import SwiftUI
 import UIKit
 
-// Presentation adapted from Silo (AGPL-3.0-or-later), Copyright (C) 2026 Silo Media L.L.C. and contributors.
-// Donor: jmargocubs/Kyro @ ae62d49f8ecb7d4cd4f8ba7a76d98e15b46bf0ca
-//   iosApp/iosApp/Screens/Detail/MovieDetailContent.swift   (page: surface → hero(actions, overview, credit)
-//                                                          → below fold: cast, details, more like this)
-//   iosApp/iosApp/Screens/Detail/SeriesDetailContent.swift  (series: primary "Resume S1·E2", episodes section
-//                                                          first below the fold, then cast and details)
-//   iosApp/iosApp/Screens/Detail/Phone/* (see SiloUI/SiloDetailComponents.swift)
-// Modified for Kyro X (2026-11-23): the data loading, session-scope guards, verified Next Up / premiere
-// policy and the PlaybackSource → PlaybackCoordinator.start path below are Kyro X's own and unchanged;
-// only the view hierarchy is Silo's. Silo's favourite/watchlist/watched/download actions are replaced
-// by actions Kyro X can perform (Start Over, jump to Episodes / Cast / Details).
+// HayReel media detail page over LibraryService + PlaybackCoordinator.
+// Behavior: hero, play/resume, secondary jumps, series episode rail, cast, facts, related.
 
 struct MediaDetailView: View {
     let item: MediaItem
@@ -46,7 +37,7 @@ struct MediaDetailView: View {
     @State private var showsNavigationBar = false
     @State private var relatedTMDBID: Int?
     @State private var seasonRequests = SeriesSeasonRequestGuard()
-    /// The episode the viewer picked in the rail (Silo's NOW VIEWING); nil follows the policy pick.
+    /// Episode the viewer picked in the rail; nil follows the policy pick.
     @State private var selectedEpisodeID: String?
 
     private var librarySessionMatches: Bool {
@@ -56,20 +47,18 @@ struct MediaDetailView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let heroHeight = SiloDetailScroll.heroHeight(width: geometry.size.width)
+            let heroHeight = HayReelDetailScroll.heroHeight(width: geometry.size.width)
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 32) {
+                    VStack(alignment: .leading, spacing: 24) {
                         hero(width: geometry.size.width, proxy: proxy)
                         belowFold
                     }
-                    .padding(.bottom, 40)
+                    .padding(.bottom, 48)
                 }
-                .coordinateSpace(name: SiloDetailScroll.name)
+                .coordinateSpace(name: HayReelDetailScroll.name)
                 .ignoresSafeArea(edges: .top)
                 .kyroBottomClearance(base: 82)
-                // Once the page scrolls past the hero, the bar gets a solid background so the back
-                // button never sits over text; over the artwork it stays transparent.
                 .onScrollGeometryChange(for: Bool.self) { scroll in
                     DetailNavigationChrome.showsBar(offset: scroll.contentOffset.y + scroll.contentInsets.top,
                                                     heroHeight: heroHeight, topInset: geometry.safeAreaInsets.top)
@@ -79,14 +68,14 @@ struct MediaDetailView: View {
             }
         }
         .background {
-            SiloDetailPageSurface {
-                SiloItemArtwork(item: item, loader: .library(service), style: .hero, targetPixelWidth: 420)
+            HayReelDetailPageSurface {
+                HayReelItemArtwork(item: item, loader: .library(service), style: .hero, targetPixelWidth: 420)
             }
         }
         .navigationTitle(showsNavigationBar ? item.title : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .toolbarBackground(SiloColor.background, for: .navigationBar)
+        .toolbarBackground(HayReelColor.background, for: .navigationBar)
         .toolbarBackground(showsNavigationBar ? .visible : .hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .task(id: "\(item.id)|\(service.artworkScope)") {
@@ -203,32 +192,34 @@ struct MediaDetailView: View {
         }
     }
 
-    // MARK: - Hero (Silo PhoneDetailHero)
+    // MARK: - Hero
 
     private var seasonCount: Int? {
         let count = SeriesSeasonPresentation.ordered(seasons).filter { ($0.seasonNumber ?? 0) > 0 }.count
         return count > 0 ? count : nil
     }
 
-    private var creditNames: SiloCreditNames {
-        SiloCreditNames(directors: titleCredits.directors.map(\.name), writers: titleCredits.writers.map(\.name),
-                        creators: titleCredits.creators.map(\.name),
-                        cast: titleCredits.cast.isEmpty ? item.cast.map(\.name) : titleCredits.cast.map(\.name))
+    private var creditNames: HayReelCreditNames {
+        HayReelCreditNames(directors: titleCredits.directors.map(\.name), writers: titleCredits.writers.map(\.name),
+                           creators: titleCredits.creators.map(\.name),
+                           cast: titleCredits.cast.isEmpty ? item.cast.map(\.name) : titleCredits.cast.map(\.name))
     }
 
     private func hero(width: CGFloat, proxy: ScrollViewProxy) -> some View {
-        let facts = SiloDetailPresentation.factsLine(for: item, seasonCount: seasonCount)
-        let tokens = SiloDetailPresentation.metadataTokens(facts: facts,
-                                                           source: SiloDetailPresentation.sourceTokens(for: item))
-        return SiloDetailHero(
+        let facts = HayReelDetailPresentation.factsLine(for: item, seasonCount: seasonCount)
+        let tokens = HayReelDetailPresentation.metadataTokens(
+            facts: facts,
+            source: HayReelDetailPresentation.sourceTokens(for: item)
+        )
+        return HayReelDetailHero(
             title: item.title,
-            logo: item.logoURL.map { (urls: [$0], loader: SiloArtworkLoader.library(service)) },
-            eyebrow: SiloDetailPresentation.eyebrow(for: item),
+            logo: item.logoURL.map { (urls: [$0], loader: HayReelArtworkLoader.library(service)) },
+            eyebrow: HayReelDetailPresentation.eyebrow(for: item),
             metadata: tokens,
             overview: item.overview,
-            creditText: SiloDetailPresentation.creditText(for: item.kind, credits: creditNames),
+            creditText: HayReelDetailPresentation.creditText(for: item.kind, credits: creditNames),
             width: width,
-            artwork: { SiloItemArtwork(item: item, loader: .library(service), style: .hero, targetPixelWidth: 1200) },
+            artwork: { HayReelItemArtwork(item: item, loader: .library(service), style: .hero, targetPixelWidth: 1200) },
             actions: { actionStack(proxy: proxy) },
             belowOverview: { errorBanner })
     }
@@ -237,10 +228,10 @@ struct MediaDetailView: View {
         if let detailError {
             Text(detailError)
                 .font(.caption)
-                .foregroundStyle(SiloColor.onSurface)
+                .foregroundStyle(HayReelColor.onSurface)
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(SiloColor.error.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+                .background(HayReelColor.error.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
         }
     }
 
@@ -268,7 +259,7 @@ struct MediaDetailView: View {
             if case .play(let episode) = seriesPrimary { return episode }
             return nil
         }()
-        return SiloEpisodeSelection.current(selectedID: selectedEpisodeID, loadedEpisodes: episodes, policyEpisode: policy)
+        return HayReelEpisodeSelection.current(selectedID: selectedEpisodeID, loadedEpisodes: episodes, policyEpisode: policy)
     }
 
     private var currentIsViewerPick: Bool {
@@ -288,30 +279,30 @@ struct MediaDetailView: View {
             primaryButton
             if !librarySessionMatches {
                 Text(DetailPresentationPolicy.availabilityMessage(.sessionChanged))
-                    .font(.subheadline).foregroundStyle(SiloColor.secondaryText).multilineTextAlignment(.center)
+                    .font(.subheadline).foregroundStyle(HayReelColor.secondaryText).multilineTextAlignment(.center)
             } else if item.kind == .series, primaryPlayable == nil, case .unavailable(let availability) = seriesPrimary,
                       availability != .checking {
                 Text(DetailPresentationPolicy.availabilityMessage(availability))
-                    .font(.footnote).foregroundStyle(SiloColor.secondaryText).multilineTextAlignment(.center)
+                    .font(.footnote).foregroundStyle(HayReelColor.secondaryText).multilineTextAlignment(.center)
             }
-            SiloLabeledActionRow {
+            HayReelLabeledActionRow {
                 if let playable = primaryPlayable, DetailPresentationPolicy.hasResumeProgress(playable) {
-                    SiloLabeledAction(icon: "arrow.counterclockwise", label: "Start Over",
-                                      accessibilityLabelOverride: "Start over from the beginning") {
+                    HayReelLabeledAction(icon: "arrow.counterclockwise", label: "Start Over",
+                                         accessibilityLabelOverride: "Start over from the beginning") {
                         Task { await startPlayback(playable, fromStart: true) }
                     }
                 }
                 if item.kind == .series {
-                    SiloLabeledAction(icon: "list.bullet.rectangle", label: "Episodes") {
+                    HayReelLabeledAction(icon: "list.bullet.rectangle", label: "Episodes") {
                         withAnimation(reduceMotion ? nil : .easeInOut) { proxy.scrollTo(DetailAnchor.episodes, anchor: .top) }
                     }
                 }
                 if !castEntries.isEmpty {
-                    SiloLabeledAction(icon: "person.2", label: "Cast") {
+                    HayReelLabeledAction(icon: "person.2", label: "Cast") {
                         withAnimation(reduceMotion ? nil : .easeInOut) { proxy.scrollTo(DetailAnchor.cast, anchor: .top) }
                     }
                 }
-                SiloLabeledAction(icon: "info.circle", label: "Details") {
+                HayReelLabeledAction(icon: "info.circle", label: "Details") {
                     withAnimation(reduceMotion ? nil : .easeInOut) { proxy.scrollTo(DetailAnchor.details, anchor: .top) }
                 }
             }
@@ -323,12 +314,12 @@ struct MediaDetailView: View {
         if let playable = primaryPlayable {
             let resuming = DetailPresentationPolicy.hasResumeProgress(playable)
             let title = item.kind == .series
-                ? SiloDetailPresentation.episodePlayLabel(playable, isResuming: resuming)
-                : SiloDetailPresentation.itemPlayLabel(isResuming: resuming)
-            SiloPrimaryPillButton(icon: isPreparingPlayback ? "hourglass" : "play.fill",
-                                  title: isPreparingPlayback ? "Preparing…" : title,
-                                  action: { Task { await startPlayback(playable) } },
-                                  progress: resuming ? DetailPresentationPolicy.progressFraction(playable) : nil)
+                ? HayReelDetailPresentation.episodePlayLabel(playable, isResuming: resuming)
+                : HayReelDetailPresentation.itemPlayLabel(isResuming: resuming)
+            HayReelPrimaryPillButton(icon: isPreparingPlayback ? "hourglass" : "play.fill",
+                                     title: isPreparingPlayback ? "Preparing…" : title,
+                                     action: { Task { await startPlayback(playable) } },
+                                     progress: resuming ? DetailPresentationPolicy.progressFraction(playable) : nil)
                 .disabled(isPreparingPlayback)
                 .accessibilityLabel([isPreparingPlayback ? "Preparing" : title,
                                      item.kind == .series ? DetailPresentationPolicy.episodeActionTitle(playable) : nil]
@@ -336,7 +327,7 @@ struct MediaDetailView: View {
                 .accessibilityHint("Starts playback immediately")
         } else {
             let checking = librarySessionMatches && item.kind == .series && seriesPrimary == .unavailable(.checking)
-            SiloPrimaryPillButton(icon: "play.fill", title: checking ? "Loading episodes…" : "Play", action: {})
+            HayReelPrimaryPillButton(icon: "play.fill", title: checking ? "Loading episodes…" : "Play", action: {})
                 .disabled(true)
                 .opacity(0.55)
         }
@@ -347,54 +338,55 @@ struct MediaDetailView: View {
     private enum DetailAnchor: Hashable { case episodes, cast, details }
 
     private var belowFold: some View {
-        VStack(alignment: .leading, spacing: 36) {
+        VStack(alignment: .leading, spacing: 28) {
             if item.kind == .series { episodeSection.id(DetailAnchor.episodes) }
             if !castEntries.isEmpty {
-                VStack(alignment: .leading, spacing: 14) {
-                    SiloDetailSectionHeader(title: "Cast & Crew").padding(.horizontal, SiloMetrics.safePadding)
-                    SiloCastRail(cast: castEntries, loader: .library(service), service: service)
+                VStack(alignment: .leading, spacing: 12) {
+                    HayReelDetailSectionHeader(title: "Cast & Crew")
+                        .padding(.horizontal, HayReelMetrics.safePadding)
+                    HayReelCastRail(cast: castEntries, loader: .library(service), service: service)
                 }
                 .id(DetailAnchor.cast)
             }
             detailsSection.id(DetailAnchor.details)
             if let relatedTMDBID, let kind = RelatedTitleOrder.kind(for: item.kind) {
                 RelatedTitlesSection(kind: kind, tmdbID: relatedTMDBID, title: item.title, service: service)
-                    .padding(.horizontal, SiloMetrics.safePadding)
+                    .padding(.horizontal, HayReelMetrics.safePadding)
             }
         }
     }
 
-    private var castEntries: [SiloCastEntry] {
+    private var castEntries: [HayReelCastEntry] {
         if !titleCredits.cast.isEmpty {
             return titleCredits.cast.map { member in
-                SiloCastEntry(id: "tmdb-\(member.id)", name: member.name, role: member.role,
-                              portrait: .tmdb(path: member.profilePath), tmdbPersonID: member.id)
+                HayReelCastEntry(id: "tmdb-\(member.id)", name: member.name, role: member.role,
+                                 portrait: .tmdb(path: member.profilePath), tmdbPersonID: member.id)
             }
         }
         return item.cast.map { member in
-            SiloCastEntry(id: member.id, name: member.name, role: member.role,
-                          portrait: .server(member.imageURL), tmdbPersonID: nil)
+            HayReelCastEntry(id: member.id, name: member.name, role: member.role,
+                             portrait: .server(member.imageURL), tmdbPersonID: nil)
         }
     }
 
     @ViewBuilder private var detailsSection: some View {
-        let facts = SiloDetailPresentation.detailFacts(for: item, credits: creditNames, seasonCount: seasonCount)
+        let facts = HayReelDetailPresentation.detailFacts(for: item, credits: creditNames, seasonCount: seasonCount)
         if !facts.isEmpty {
-            VStack(alignment: .leading, spacing: 14) {
-                SiloDetailSectionHeader(title: "Details")
-                SiloDetailFactsList(facts: facts)
+            VStack(alignment: .leading, spacing: 12) {
+                HayReelDetailSectionHeader(title: "Details")
+                HayReelDetailFactsList(facts: facts)
             }
-            .padding(.horizontal, SiloMetrics.safePadding)
+            .padding(.horizontal, HayReelMetrics.safePadding)
         }
     }
 
     private var episodeSection: some View {
-        SeriesEpisodesSection(
+        HayReelSeriesEpisodesSection(
             seasons: seasons, selectedSeasonID: selectedSeasonID, episodes: episodes,
             currentEpisodeID: currentEpisode?.id, currentIsViewerPick: currentIsViewerPick,
             isLoading: isLoadingEpisodes, isLoadingSeasons: seasonPhase == .pending,
             isPreparingPlayback: isPreparingPlayback, loader: .library(service),
-            seriesFallback: SiloArtworkPlan.seriesStillFallback(item),
+            seriesFallback: HayReelArtworkPlan.seriesStillFallback(item),
             onSelectSeason: { season in Task { await loadEpisodes(for: season) } },
             onSelectEpisode: { episode in
                 withAnimation(.easeOut(duration: 0.18)) { selectedEpisodeID = episode.id }

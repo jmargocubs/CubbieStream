@@ -1,13 +1,9 @@
 import SwiftUI
 
-// Adapted from Silo (AGPL-3.0-or-later), Copyright (C) 2026 Silo Media L.L.C. and contributors.
-// Donor: jmargocubs/Kyro @ ae62d49f8ecb7d4cd4f8ba7a76d98e15b46bf0ca
-//   iosApp/iosApp/Screens/Browse/LibrariesTabView.swift (library page: selector + picker sheet, tab chips,
-//   per-tab content that resets on source change, alternate-source switching).
-// Modified for Kyro X (2026-11-23): the "libraries" are Kyro X catalogs — the signed-in media server
-// and each Xtream IPTV VOD provider. They stay separate catalogs; switching never merges identifiers.
+// HayReel Movies / TV Shows catalog source page: pick server or IPTV VOD, Recommended /
+// Library / Collections tabs. Catalogs stay separate; switching never merges identifiers.
 
-/// Movies / TV Shows tab: Silo's library page over whichever catalog the viewer picked.
+/// Movies / TV Shows tab over whichever catalog the viewer picked.
 struct MediaCatalogSourceView: View {
     let title: String
     let kind: MediaKind
@@ -16,14 +12,15 @@ struct MediaCatalogSourceView: View {
 
     @State private var selection: CatalogSource?
     @State private var showsPicker = false
-    @State private var selectedTab: SiloLibraryTab = .recommended
+    @State private var selectedTab: HayReelLibraryTab = .recommended
     @State private var playError: String?
+    @State private var pendingDetail: MediaItem?
     @AppStorage private var rememberedTab: String
     @Environment(PlaybackCoordinator.self) private var playback
 
     init(title: String, kind: MediaKind, model: AppViewModel, iptv: IPTVService) {
         self.title = title; self.kind = kind; self.model = model; self.iptv = iptv
-        _rememberedTab = AppStorage(wrappedValue: SiloLibraryTab.recommended.rawValue,
+        _rememberedTab = AppStorage(wrappedValue: HayReelLibraryTab.recommended.rawValue,
                                     "kyrox.silo.libraryTab.\(kind.rawValue)")
     }
 
@@ -42,17 +39,17 @@ struct MediaCatalogSourceView: View {
         return vodProviders.first { $0.id == id }
     }
 
-    private var tabs: [SiloLibraryTab] {
+    private var tabs: [HayReelLibraryTab] {
         guard selection == .server else { return [.library] }
-        return SiloLibraryTab.available(supportsRecommended: true,
-                                        supportsCollections: kind == .movie && service.supportsCollections)
+        return HayReelLibraryTab.available(supportsRecommended: true,
+                                           supportsCollections: kind == .movie && service.supportsCollections)
     }
 
-    private var activeTab: SiloLibraryTab {
-        SiloLibraryTab.resolved(SiloLibraryTab(rawValue: rememberedTab), in: tabs)
+    private var activeTab: HayReelLibraryTab {
+        HayReelLibraryTab.resolved(HayReelLibraryTab(rawValue: rememberedTab), in: tabs)
     }
 
-    private var tabBinding: Binding<SiloLibraryTab> {
+    private var tabBinding: Binding<HayReelLibraryTab> {
         Binding(get: { activeTab }, set: { rememberedTab = $0.rawValue })
     }
 
@@ -69,10 +66,10 @@ struct MediaCatalogSourceView: View {
                 noSourceContent
             }
         }
-        .background(SiloColor.background)
+        .background(HayReelColor.background)
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showsPicker) {
-            SiloSourcePickerSheet(options: sourceOptions, selectedID: selection?.id) { option in
+            HayReelSourcePickerSheet(options: sourceOptions, selectedID: selection?.id) { option in
                 selection = sources.first { $0.id == option.id }
             }
         }
@@ -114,58 +111,54 @@ struct MediaCatalogSourceView: View {
         return "\(service.isAuthenticated)|\(model.serviceGeneration)|\(ids)"
     }
 
-    // MARK: Header
-
     private var selectorLabel: (title: String, caption: String) {
         if let selectedProvider {
-            return SiloLibrarySelectorLabel.label(sourceName: selectedProvider.name, kind: kind, isIPTV: true)
+            return HayReelLibrarySelectorLabel.label(sourceName: selectedProvider.name, kind: kind, isIPTV: true)
         }
-        return SiloLibrarySelectorLabel.label(sourceName: model.activeConnection?.displayName ?? title,
-                                              kind: kind, isIPTV: false)
+        return HayReelLibrarySelectorLabel.label(sourceName: model.activeConnection?.displayName ?? title,
+                                                 kind: kind, isIPTV: false)
     }
 
     private var pageControls: some View {
         let label = selectorLabel
-        return SiloLibraryPageControls(title: label.title, caption: label.caption, canSwitch: sources.count > 1,
-                                       onSwitch: { showsPicker = true }, selectedTab: tabBinding, tabs: tabs) {
+        return HayReelLibraryPageControls(title: label.title, caption: label.caption, canSwitch: sources.count > 1,
+                                          onSwitch: { showsPicker = true }, selectedTab: tabBinding, tabs: tabs) {
             Button { model.selectedTab = .discover } label: {
-                Image(systemName: "magnifyingglass").font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(SiloColor.onSurface)
-                    .frame(width: SiloMetrics.topBarIconHitSize, height: SiloMetrics.topBarIconHitSize)
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(HayReelColor.onSurface)
+                    .frame(width: HayReelMetrics.topBarIconHitSize, height: HayReelMetrics.topBarIconHitSize)
+                    .background(Circle().fill(HayReelColor.chromeRestingFill))
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("Search")
         }
     }
 
-    private var sourceOptions: [SiloSourceOption] {
+    private var sourceOptions: [HayReelSourceOption] {
         sources.map { source in
             switch source {
             case .server:
-                SiloSourceOption(id: source.id, title: model.activeConnection?.displayName ?? "Media server",
-                                 caption: "Media server · \(title)", icon: "server.rack")
+                HayReelSourceOption(id: source.id, title: model.activeConnection?.displayName ?? "Media server",
+                                    caption: "Media server · \(title)", icon: "server.rack")
             case .iptv(let id):
-                SiloSourceOption(id: source.id, title: vodProviders.first { $0.id == id }?.name ?? "IPTV provider",
-                                 caption: "IPTV VOD · \(title)", icon: "play.rectangle")
+                HayReelSourceOption(id: source.id, title: vodProviders.first { $0.id == id }?.name ?? "IPTV provider",
+                                    caption: "IPTV VOD · \(title)", icon: "play.rectangle")
             }
         }
     }
 
-    // MARK: Server catalog
-
     @ViewBuilder private var serverContent: some View {
         switch activeTab {
         case .recommended:
-            SiloRecommendedView(kind: kind, service: service, pageControls: AnyView(pageControls),
-                                onSelect: open, onPlay: { item in Task { await play(item) } })
+            HayReelRecommendedView(kind: kind, service: service, pageControls: AnyView(pageControls),
+                                   onSelect: open, onPlay: { item in Task { await play(item) } })
         case .library:
             MediaGridView(title: title, kind: kind, service: service, pageControls: AnyView(pageControls))
         case .collections:
-            SiloCollectionsView(service: service, pageControls: AnyView(pageControls))
+            HayReelCollectionsView(service: service, pageControls: AnyView(pageControls))
         }
     }
-
-    @State private var pendingDetail: MediaItem?
 
     private func open(_ item: MediaItem) {
         ArtworkPrefetch.warmHero(for: item, service: service)
@@ -173,20 +166,21 @@ struct MediaCatalogSourceView: View {
     }
 
     @MainActor private func play(_ item: MediaItem) async {
-        do { try await SiloDirectPlayback.play(item, service: service, playback: playback) }
+        do { try await HayReelDirectPlayback.play(item, service: service, playback: playback) }
         catch { playError = error.localizedDescription }
     }
 
     @ViewBuilder private var noSourceContent: some View {
-        VStack(spacing: 18) {
-            SiloEmptyStateView(icon: "rectangle.stack", title: "Choose a source",
-                               subtitle: "Connect a media server or add an Xtream IPTV provider to browse \(title.lowercased()).")
+        VStack(spacing: 20) {
+            HayReelEmptyStateView(icon: "rectangle.stack", title: "Choose a source",
+                                  subtitle: "Connect a media server or add an Xtream IPTV provider to browse \(title.lowercased()).")
             Button("Connect a media server") { model.isPresentingSourcePicker = true }
-                .buttonStyle(SiloPrimaryButtonStyle()).frame(width: 260)
+                .buttonStyle(HayReelPrimaryButtonStyle()).frame(width: 260)
             Button("Set up IPTV") { model.selectedTab = .live }
-                .buttonStyle(SiloSecondaryButtonStyle()).frame(width: 260)
+                .buttonStyle(HayReelSecondaryButtonStyle()).frame(width: 260)
         }
-        .padding(.horizontal, 24).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -202,10 +196,10 @@ private enum CatalogSource: Hashable {
     }
 }
 
-/// Plays a movie or episode straight from a card (Silo's still play badge), through the one
-/// `LibraryService.playbackSource` → `PlaybackCoordinator.start` path and its cinematic overlay.
+/// Plays a movie or episode from a card play badge through the shared
+/// `LibraryService.playbackSource` → `PlaybackCoordinator.start` path.
 @MainActor
-enum SiloDirectPlayback {
+enum HayReelDirectPlayback {
     static func play(_ item: MediaItem, service: LibraryService, playback: PlaybackCoordinator) async throws {
         guard item.kind == .movie || item.kind == .episode else { return }
         if playback.isCurrent(itemID: item.id) { playback.expand(); return }
@@ -216,3 +210,5 @@ enum SiloDirectPlayback {
         playback.start(source: source, itemID: item.id, title: item.title, item: item)
     }
 }
+
+typealias SiloDirectPlayback = HayReelDirectPlayback

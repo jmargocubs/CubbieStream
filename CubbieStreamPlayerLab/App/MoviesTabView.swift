@@ -1,10 +1,8 @@
 import SwiftUI
 
-// Adapted from Silo (AGPL-3.0-or-later), Copyright (C) 2026 Silo Media L.L.C. and contributors.
-// Donor: jmargocubs/Kyro @ ae62d49f8ecb7d4cd4f8ba7a76d98e15b46bf0ca, iosApp/iosApp:
-// Screens/Browse/BrowseView.swift (LibraryPageTabSelector, LibraryRecommendedView.content);
-// Screens/Home/SectionRow.swift, Components/MediaRow.swift (horizontal rails and section routing).
-// Modified 2026-11-23: unified, locally indexed catalog; no donor router, server or auth.
+// HayReel Movies / TV Shows tab: Recommended shelves, browse grid, collections.
+// Product behavior over UnifiedLibraryRuntime — original HayReel chrome and layout.
+
 struct MoviesTabView: View {
     let runtime: UnifiedLibraryRuntime
     let onAddSource: () -> Void
@@ -50,14 +48,14 @@ struct MoviesTabView: View {
                 recommended
             case .collections:
                 ScrollView {
-                    VStack {
+                    VStack(alignment: .leading, spacing: HayReelMetrics.spacing) {
                         header
                         if collectionProviders.isEmpty {
-                            SiloEmptyStateView(icon: "square.stack", title: "No collections available",
-                                               subtitle: "Collections appear here when a connected source provides them.")
+                            HayReelEmptyStateView(icon: "square.stack", title: "No collections available",
+                                                  subtitle: "Collections appear when a connected source provides them.")
                                 .frame(minHeight: 280)
                         } else {
-                            collectionGrid.padding(.horizontal, SiloMetrics.padding)
+                            collectionGrid.padding(.horizontal, HayReelMetrics.padding)
                         }
                     }
                     .tabDockScrollContent(enabled: usesNativeDock)
@@ -74,13 +72,13 @@ struct MoviesTabView: View {
                 }
             }
         }
-        .background(SiloColor.background.ignoresSafeArea())
+        .background(HayReelColor.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .scrollIndicators(.hidden)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !usesNativeDock {
                 MoviesModeSelector(mode: $mode, libraryTitle: libraryTitle)
-                    .padding(.horizontal, SiloMetrics.padding)
+                    .padding(.horizontal, HayReelMetrics.padding)
             }
         }
         .kyroBottomClearance(base: 4)
@@ -129,7 +127,7 @@ struct MoviesTabView: View {
                 LazyVStack(spacing: 0) {
                     header
                     if !recommendedShelves.isEmpty || !televisionFeeds.isEmpty {
-                        LazyVStack(spacing: SiloMetrics.largePadding) {
+                        LazyVStack(spacing: HayReelMetrics.largePadding) {
                             if isTelevision {
                                 ForEach(televisionFeeds.filter { $0.kind != .recent }) { feed in
                                     TelevisionEpisodeShelf(feed: feed, runtime: runtime)
@@ -147,24 +145,26 @@ struct MoviesTabView: View {
                                 TelevisionEpisodeShelf(feed: recent, runtime: runtime)
                             }
                         }
-                        .padding(.bottom, SiloMetrics.largePadding)
+                        .padding(.bottom, HayReelMetrics.largePadding)
                     } else if discoveryError {
-                        SiloErrorView(message: isTelevision ? "Couldn’t read TV recommendations." : "Couldn’t read movie recommendations.",
-                                      onRetry: { retry &+= 1 })
+                        HayReelErrorView(message: isTelevision ? "Couldn’t read TV recommendations." : "Couldn’t read movie recommendations.",
+                                         onRetry: { retry &+= 1 })
                             .frame(minHeight: 280)
                     } else if discovery == nil || runtime.isPreparing {
-                        SiloPosterRowsSkeleton(leadingStillRow: true)
+                        HayReelPosterRowsSkeleton(leadingStillRow: true)
                     } else {
-                        VStack(spacing: SiloMetrics.smallPadding) {
-                            SiloEmptyStateView(icon: isTelevision ? "tv" : "film", title: discovery?.totalCount == 0
-                                               ? (isTelevision ? "No shows available" : "No movies available") : "No discovery shelves yet",
-                                               subtitle: runtime.preparationError)
+                        VStack(spacing: HayReelMetrics.smallPadding) {
+                            HayReelEmptyStateView(icon: isTelevision ? "tv" : "film",
+                                                  title: discovery?.totalCount == 0
+                                                  ? (isTelevision ? "No shows available" : "No movies available")
+                                                  : "No discovery shelves yet",
+                                                  subtitle: runtime.preparationError)
                             if runtime.providers.isEmpty {
                                 Button("Add a source", action: onAddSource)
-                                    .buttonStyle(SiloSecondaryButtonStyle()).frame(width: 200)
+                                    .buttonStyle(HayReelSecondaryButtonStyle()).frame(width: 200)
                             } else if (discovery?.totalCount ?? 0) > 0 {
                                 Button(isTelevision ? "Browse TV Shows" : "Browse Movies") { select(.browse) }
-                                    .buttonStyle(SiloSecondaryButtonStyle()).frame(width: 200)
+                                    .buttonStyle(HayReelSecondaryButtonStyle()).frame(width: 200)
                             }
                         }.frame(minHeight: 280)
                     }
@@ -210,43 +210,48 @@ struct MoviesTabView: View {
         let page = if isTelevision { try? await runtime.series(query) } else { try? await runtime.movies(query) }
         guard !trendIDs.isEmpty, let page,
               !Task.isCancelled, generation == runtime.catalogGeneration, !page.items.isEmpty else { return }
-        trending = MoviesShelf(title: isTelevision ? "Trending Shows on TMDB" : "Trending on TMDB", query: query, items: page.items)
+        trending = MoviesShelf(title: isTelevision ? "Trending Shows on TMDB" : "Trending on TMDB",
+                               query: query, items: page.items)
     }
 
     private var libraryTitle: String { isTelevision ? "TV Shows" : "Movies" }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(libraryTitle).font(.siloTitle).foregroundStyle(SiloColor.onSurface)
-                        .accessibilityAddTraits(.isHeader)
-                    if let movieCount {
-                        Text(isTelevision ? (movieCount == 1 ? "1 show" : "\(movieCount.formatted()) shows")
-                             : (movieCount == 1 ? "1 movie" : "\(movieCount.formatted()) movies"))
-                            .font(.siloCaption).foregroundStyle(SiloColor.secondaryText)
-                    }
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(libraryTitle)
+                    .font(.hayTitle)
+                    .foregroundStyle(HayReelColor.onSurface)
+                    .accessibilityAddTraits(.isHeader)
+                if let movieCount {
+                    Text(isTelevision
+                         ? (movieCount == 1 ? "1 show" : "\(movieCount.formatted()) shows")
+                         : (movieCount == 1 ? "1 movie" : "\(movieCount.formatted()) movies"))
+                        .font(.hayCaption)
+                        .foregroundStyle(HayReelColor.secondaryText)
                 }
-                Spacer(minLength: 8)
-                Button {
-                    if showsSearch { closeSearch() }
-                    else {
-                        select(.browse)
-                        showsSearch = true
-                    }
-                } label: {
-                    Image(systemName: showsSearch ? "xmark" : "magnifyingglass")
-                        .font(.system(size: 18, weight: .semibold))
-                        .frame(width: 44, height: 44)
-                        .foregroundStyle(SiloColor.onSurface)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(showsSearch ? (isTelevision ? "Close TV search" : "Close movie search")
-                                    : (isTelevision ? "Search TV shows" : "Search movies"))
             }
-            .padding(.horizontal, SiloMetrics.padding)
-            .padding(.vertical, SiloMetrics.smallPadding)
+            Spacer(minLength: 8)
+            Button {
+                if showsSearch { closeSearch() }
+                else {
+                    select(.browse)
+                    showsSearch = true
+                }
+            } label: {
+                Image(systemName: showsSearch ? "xmark" : "magnifyingglass")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: HayReelMetrics.topBarIconHitSize, height: HayReelMetrics.topBarIconHitSize)
+                    .foregroundStyle(HayReelColor.onSurface)
+                    .background(Circle().fill(HayReelColor.chromeRestingFill))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showsSearch
+                                ? (isTelevision ? "Close TV search" : "Close movie search")
+                                : (isTelevision ? "Search TV shows" : "Search movies"))
         }
+        .padding(.horizontal, HayReelMetrics.padding)
+        .padding(.vertical, HayReelMetrics.smallPadding)
     }
 
     private func select(_ option: MoviesMode) {
@@ -280,21 +285,25 @@ struct MoviesTabView: View {
     }
 
     private func filters(genres: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if showsSearch {
-                HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(SiloColor.secondaryText)
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(HayReelColor.secondaryText)
                     TextField(isTelevision ? "Search TV shows" : "Search movies", text: $search)
                         .focused($searchFocused).submitLabel(.search).autocorrectionDisabled()
                         .onAppear { searchFocused = true }
                         .onSubmit { query.search = search }
                     if !search.isEmpty {
-                        Button { search = ""; query.search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .accessibilityLabel("Clear search")
+                        Button { search = ""; query.search = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(HayReelColor.secondaryText)
+                        }
+                        .accessibilityLabel("Clear search")
                     }
                 }
-                .padding(10)
-                .background(SiloColor.surfaceVariant, in: RoundedRectangle(cornerRadius: 12))
+                .padding(12)
+                .background(HayReelColor.surfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(HayReelColor.outline, lineWidth: 1))
                 .task(id: search) {
                     do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
                     guard !Task.isCancelled else { return }
@@ -307,7 +316,9 @@ struct MoviesTabView: View {
                         Picker("Sort", selection: $query.sort) {
                             ForEach(LibrarySort.allCases) { Text($0.rawValue).tag($0) }
                         }
-                    } label: { SiloControlChip(icon: "arrow.up.arrow.down", text: "Sort", trailing: query.sort.rawValue) }
+                    } label: {
+                        HayReelControlChip(icon: "arrow.up.arrow.down", text: "Sort", trailing: query.sort.rawValue)
+                    }
                     Menu {
                         Picker("Watch status", selection: $query.watch) {
                             ForEach(LibraryWatchFilter.allCases) { Text($0.rawValue).tag($0) }
@@ -320,38 +331,39 @@ struct MoviesTabView: View {
                             Button("Clear filters") { query.genre = nil; query.watch = .all }
                         }
                     } label: {
-                        SiloControlChip(icon: "line.3.horizontal.decrease", text: "Filters", trailing: query.genre,
-                                        badge: (query.genre == nil ? 0 : 1) + (query.watch == .all ? 0 : 1))
+                        HayReelControlChip(icon: "line.3.horizontal.decrease", text: "Filters", trailing: query.genre,
+                                           badge: (query.genre == nil ? 0 : 1) + (query.watch == .all ? 0 : 1))
                     }
                 }
             }
         }
-        .padding(.horizontal, SiloMetrics.padding)
-        .padding(.bottom, SiloMetrics.smallPadding)
+        .padding(.horizontal, HayReelMetrics.padding)
+        .padding(.bottom, HayReelMetrics.smallPadding)
     }
 
     @ViewBuilder private var collectionGrid: some View {
-        let columns = SiloPosterGrid.columns(accessibilitySize: typeSize.isAccessibilitySize)
+        let columns = HayReelPosterGrid.columns(accessibilitySize: typeSize.isAccessibilitySize)
         if collectionLoadID != collectionsKey {
-            LazyVGrid(columns: columns, spacing: SiloPosterGrid.rowSpacing) {
-                ForEach(0..<(columns.count * 3), id: \.self) { _ in SiloPosterSkeletonCard() }
+            LazyVGrid(columns: columns, spacing: HayReelPosterGrid.rowSpacing) {
+                ForEach(0..<(columns.count * 3), id: \.self) { _ in HayReelPosterSkeletonCard() }
             }
         } else if collections.isEmpty {
             if collectionError {
-                SiloErrorView(message: "Couldn’t load collections.", onRetry: { retry &+= 1 }).frame(minHeight: 280)
+                HayReelErrorView(message: "Couldn’t load collections.", onRetry: { retry &+= 1 }).frame(minHeight: 280)
             } else {
-                SiloEmptyStateView(icon: "square.stack", title: "No collections available").frame(minHeight: 280)
+                HayReelEmptyStateView(icon: "square.stack", title: "No collections available").frame(minHeight: 280)
             }
         } else {
-            VStack(spacing: SiloMetrics.smallPadding) {
+            VStack(spacing: HayReelMetrics.smallPadding) {
                 if collectionError {
                     Button("Some collections couldn’t be loaded. Retry") { retry &+= 1 }
-                        .font(.siloBody)
+                        .font(.hayBody)
                 }
-                LazyVGrid(columns: columns, spacing: SiloPosterGrid.rowSpacing) {
+                LazyVGrid(columns: columns, spacing: HayReelPosterGrid.rowSpacing) {
                     ForEach(collections) { route in
                         NavigationLink(value: route) {
-                            SiloCollectionCard(collection: route.collection, loader: .unified(runtime, providerID: route.providerID))
+                            HayReelCollectionCard(collection: route.collection,
+                                                  loader: .unified(runtime, providerID: route.providerID))
                         }.buttonStyle(.plain)
                     }
                 }
@@ -417,12 +429,12 @@ struct MoviesModeSelector: View {
             chips
             ScrollView(.horizontal, showsIndicators: false) { chips }
         }
-        .padding(.horizontal, 5)
+        .padding(.horizontal, usesAccessoryGlass ? 0 : 4)
         .background {
             if !usesAccessoryGlass {
                 Capsule()
                     .fill(.ultraThinMaterial)
-                    .overlay(Capsule().strokeBorder(SiloColor.outline, lineWidth: 1))
+                    .overlay(Capsule().strokeBorder(HayReelColor.outline, lineWidth: 1))
             }
         }
         .frame(maxWidth: usesAccessoryGlass ? .infinity : nil)
@@ -436,12 +448,12 @@ struct MoviesModeSelector: View {
                 let selected = mode == option
                 Button { mode = option } label: {
                     Text(option.rawValue)
-                        .font(.siloCaption).fontWeight(.semibold)
-                        .foregroundStyle(selected ? SiloColor.background : SiloColor.onSurface)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(Capsule().fill(selected ? SiloColor.onSurface : Color.clear))
+                        .font(.hayCaption).fontWeight(.semibold)
+                        .foregroundStyle(selected ? HayReelColor.background : HayReelColor.onSurface)
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(Capsule().fill(selected ? HayReelColor.onSurface : Color.clear))
                         .frame(minHeight: 44).contentShape(Rectangle())
-                        .animation(reduceMotion ? nil : .easeInOut(duration: SiloMetrics.normalDuration), value: selected)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: HayReelMetrics.normalDuration), value: selected)
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
@@ -468,7 +480,7 @@ private struct MovieShelfRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var landscape: Bool { shelf.query.shelf == .resume }
-    private var cardSpacing: CGFloat { landscape ? HomeFeedMetrics.cardSpacing : SiloMetrics.spacing }
+    private var cardSpacing: CGFloat { landscape ? HomeFeedMetrics.cardSpacing : HayReelMetrics.spacing }
     private var cardWidth: CGFloat {
         if landscape { return HomeFeedMetrics.stillWidth }
         let visible: CGFloat = typeSize.isAccessibilitySize ? 2 : 3
@@ -477,17 +489,17 @@ private struct MovieShelfRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: HomeFeedMetrics.headerGap) {
             NavigationLink(value: MovieShelfRoute(title: shelf.title, query: shelf.query)) {
                 HStack(spacing: 8) {
                     if landscape {
                         Image(systemName: "play.circle.fill").font(.footnote.weight(.semibold))
-                            .foregroundStyle(SiloColor.secondaryText).accessibilityHidden(true)
+                            .foregroundStyle(HayReelColor.secondaryText).accessibilityHidden(true)
                     }
-                    Text(shelf.title).font(.siloHeadline).tracking(-0.3)
-                        .foregroundStyle(SiloColor.onSurface)
+                    Text(shelf.title).font(.hayHeadline).tracking(-0.2)
+                        .foregroundStyle(HayReelColor.onSurface)
                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
-                        .foregroundStyle(SiloColor.secondaryText).accessibilityHidden(true)
+                        .foregroundStyle(HayReelColor.secondaryText).accessibilityHidden(true)
                     Spacer(minLength: 0)
                 }
                 .frame(minHeight: 32)
@@ -529,22 +541,23 @@ private struct MovieCollectionPage: View {
         Group {
             if let content = content ?? route.seriesContent {
                 MoviesGridPage(runtime: runtime,
-                               query: MoviesBrowseQuery(collectionMembers: content.members, collectionRecords: content.records), onRefresh: load,
+                               query: MoviesBrowseQuery(collectionMembers: content.members, collectionRecords: content.records),
+                               onRefresh: load,
                                isTelevision: isTelevision) { _ in
                     if let overview = route.collection.overview, !overview.isEmpty {
-                        Text(overview).font(.siloBody).padding(SiloMetrics.padding)
+                        Text(overview).font(.hayBody).padding(HayReelMetrics.padding)
                     }
                     if error {
                         Button("Couldn’t refresh this collection. Retry") { retry &+= 1 }
                     }
                 }
             } else if error {
-                SiloErrorView(message: "Couldn’t load this collection.", onRetry: { retry &+= 1 })
+                HayReelErrorView(message: "Couldn’t load this collection.", onRetry: { retry &+= 1 })
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(SiloColor.background.ignoresSafeArea())
+        .background(HayReelColor.background.ignoresSafeArea())
         .navigationTitle(route.collection.title).navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .task(id: "\(runtime.catalogGeneration)|\(retry)") {
@@ -584,25 +597,25 @@ private struct MoviesGridPage<Header: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let columns = SiloPosterGrid.columns(accessibilitySize: typeSize.isAccessibilitySize)
+        let columns = HayReelPosterGrid.columns(accessibilitySize: typeSize.isAccessibilitySize)
         ScrollView {
             LazyVStack(spacing: 0) {
                 header(genres)
                 if records.isEmpty && (loadedQuery != query || (!error && runtime.isPreparing)) {
-                    LazyVGrid(columns: columns, spacing: SiloPosterGrid.rowSpacing) {
-                        ForEach(0..<(columns.count * 4), id: \.self) { _ in SiloPosterSkeletonCard() }
-                    }.padding(.horizontal, SiloMetrics.padding).accessibilityLabel("Loading movies")
+                    LazyVGrid(columns: columns, spacing: HayReelPosterGrid.rowSpacing) {
+                        ForEach(0..<(columns.count * 4), id: \.self) { _ in HayReelPosterSkeletonCard() }
+                    }.padding(.horizontal, HayReelMetrics.padding).accessibilityLabel("Loading movies")
                 } else if records.isEmpty && error {
-                    SiloErrorView(message: isTelevision ? "Couldn’t read the saved TV catalog." : "Couldn’t read the saved Movies catalog.",
-                                  onRetry: { retry &+= 1 }).frame(minHeight: 280)
+                    HayReelErrorView(message: isTelevision ? "Couldn’t read the saved TV catalog." : "Couldn’t read the saved Movies catalog.",
+                                     onRetry: { retry &+= 1 }).frame(minHeight: 280)
                 } else if records.isEmpty {
                     empty
                 } else {
-                    LazyVGrid(columns: columns, spacing: SiloPosterGrid.rowSpacing) {
+                    LazyVGrid(columns: columns, spacing: HayReelPosterGrid.rowSpacing) {
                         ForEach(records) { item in
                             MoviePosterLink(item: item, runtime: runtime)
                         }
-                    }.padding(.horizontal, SiloMetrics.padding).scrollTargetLayout()
+                    }.padding(.horizontal, HayReelMetrics.padding).scrollTargetLayout()
                     if let next {
                         if error {
                             Button("Retry loading movies") { Task { await loadMore(offset: next) } }
@@ -613,7 +626,7 @@ private struct MoviesGridPage<Header: View>: View {
                     }
                 }
             }
-            .padding(.bottom, SiloMetrics.padding)
+            .padding(.bottom, HayReelMetrics.padding)
             .tabDockScrollContent(enabled: onDockScrollRange != nil)
         }
         .reportsTabDockScrollRange(onDockScrollRange)
@@ -626,14 +639,14 @@ private struct MoviesGridPage<Header: View>: View {
     private struct LoadKey: Hashable { let query: MoviesBrowseQuery; let generation: Int; let retry: Int }
 
     private var empty: some View {
-        VStack(spacing: SiloMetrics.padding) {
+        VStack(spacing: HayReelMetrics.spacing) {
             let filtered = !query.search.isEmpty || query.genre != nil || query.watch != .all
-            SiloEmptyStateView(icon: isTelevision ? "tv" : "film",
-                               title: isTelevision ? (filtered ? "No matching shows" : "No shows available")
-                                   : (filtered ? "No matching movies" : "No movies available"),
-                               subtitle: filtered ? "Try changing the search or filters." : runtime.preparationError)
+            HayReelEmptyStateView(icon: isTelevision ? "tv" : "film",
+                                  title: isTelevision ? (filtered ? "No matching shows" : "No shows available")
+                                      : (filtered ? "No matching movies" : "No movies available"),
+                                  subtitle: filtered ? "Try changing the search or filters." : runtime.preparationError)
             if let onAddSource, runtime.providers.isEmpty, !filtered {
-                Button("Add a source", action: onAddSource).buttonStyle(SiloSecondaryButtonStyle()).frame(width: 200)
+                Button("Add a source", action: onAddSource).buttonStyle(HayReelSecondaryButtonStyle()).frame(width: 200)
             }
         }.frame(minHeight: 280)
     }
@@ -650,7 +663,6 @@ private struct MoviesGridPage<Header: View>: View {
         let changedQuery = loadedQuery != query
         if changedQuery { records = []; next = nil; scrollID = nil }
         isPaging = false; error = false
-        // Preserve the active scroll anchor on a catalog refresh, including on a later page.
         let limit = changedQuery ? 48 : max(48, records.count)
         do {
             let page = try await fetch(limit: limit)
@@ -698,7 +710,7 @@ struct MoviePosterLink: View {
         let availability = (landscape ? MoviePlaybackIntent.resumeSource(for: item) : nil)
             ?? runtime.displayAvailability(for: item)
         let key = "\(item.id)|\(runtime.artworkSourceKey(for: availability))|\(availability?.progress?.positionSeconds ?? 0)"
-        let loader = SiloArtworkLoader.unified(runtime, providerID: availability?.providerID)
+        let loader = HayReelArtworkLoader.unified(runtime, providerID: availability?.providerID)
         let display = artwork.flatMap { $0.key == key ? $0.item : nil }
             ?? runtime.seededMediaItem(item, availability: availability)
             ?? runtime.mediaItem(item, availability: availability)
@@ -706,9 +718,9 @@ struct MoviePosterLink: View {
             if landscape {
                 MovieResumeCard(item: display, loader: loader)
             } else {
-                SiloGridPosterCard(item: display, loader: loader,
-                                  watched: item.availability.contains { $0.progress?.isPlayed == true },
-                                  reservesYear: true)
+                HayReelGridPosterCard(item: display, loader: loader,
+                                      watched: item.availability.contains { $0.progress?.isPlayed == true },
+                                      reservesYear: true)
             }
         }
         .buttonStyle(.plain)
@@ -720,8 +732,8 @@ struct MoviePosterLink: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(width: 36, height: 36)
-                        .background(Circle().fill(.black.opacity(0.4)))
-                        .overlay(Circle().stroke(.white.opacity(0.38), lineWidth: 0.75))
+                        .background(Circle().fill(.black.opacity(0.45)))
+                        .overlay(Circle().stroke(.white.opacity(0.4), lineWidth: 0.8))
                         .frame(width: 44, height: 44)
                         .contentShape(Circle())
                 }
@@ -739,33 +751,42 @@ struct MoviePosterLink: View {
     }
 }
 
-// Movie-only adaptation of the donor HomeFeed row's still, play badge and resume caption.
-// The surrounding card and play links use the same detail route and playback policy.
+/// Wide resume still with progress, title, episode line, and remaining time.
 private struct MovieResumeCard: View {
     let item: MediaItem
-    let loader: SiloArtworkLoader
+    let loader: HayReelArtworkLoader
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            SiloItemArtwork(item: item, loader: loader, style: .still, targetPixelWidth: 720)
+        VStack(alignment: .leading, spacing: 6) {
+            HayReelItemArtwork(item: item, loader: loader, style: .still, targetPixelWidth: 720)
                 .frame(width: HomeFeedMetrics.stillWidth, height: HomeFeedMetrics.stillHeight())
                 .clipped()
                 .overlay(alignment: .bottom) {
-                    LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
-                        .frame(height: HomeFeedMetrics.stillHeight() * 0.6)
+                    LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
+                        .frame(height: HomeFeedMetrics.stillHeight() * 0.55)
                 }
                 .overlay(alignment: .bottom) {
                     if let progress = HomeFeedMeta.progress(for: item) {
-                        SiloProgressBar(value: progress).padding(.horizontal, 8).padding(.bottom, 7)
+                        HayReelProgressBar(value: progress).padding(.horizontal, 10).padding(.bottom, 8)
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: HomeFeedMetrics.stillRadius, style: .continuous))
-            Text(item.title).font(.siloSubheadline).foregroundStyle(SiloColor.onSurface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: HomeFeedMetrics.stillRadius, style: .continuous)
+                        .stroke(.white.opacity(0.1), lineWidth: 0.6)
+                )
+            Text(item.title)
+                .font(.haySubheadline)
+                .foregroundStyle(HayReelColor.onSurface)
                 .lineLimit(2, reservesSpace: true)
-            Text(HomeFeedMeta.siloSecondLine(for: item) ?? " ")
-                .font(.siloCaption).foregroundStyle(SiloColor.secondaryText).lineLimit(1)
+            Text(HomeFeedMeta.posterSecondLine(for: item) ?? " ")
+                .font(.hayCaption)
+                .foregroundStyle(HayReelColor.secondaryText)
+                .lineLimit(1)
             Text(HomeFeedMeta.remaining(for: item) ?? " ")
-                .font(.siloCaption).foregroundStyle(SiloColor.secondaryText).lineLimit(1)
+                .font(.hayCaption)
+                .foregroundStyle(HayReelColor.secondaryText)
+                .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)

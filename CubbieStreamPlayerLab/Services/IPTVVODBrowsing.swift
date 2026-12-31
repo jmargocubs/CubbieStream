@@ -65,7 +65,7 @@ final class IPTVVODBrowsing: LibraryBrowseDataSource {
         kind == self.kind.mediaKind ? categories.map(\.name) : []
     }
 
-    /// `LibraryBrowseScreen` uses the same query seam as Silo/Jellyfin. Xtream has category
+    /// `LibraryBrowseScreen` uses the same query seam as Jellyfin/server catalogs. Xtream has category
     /// filtering but no watched state or server-side sort; unsupported choices are not faked.
     func loadPage(_ browseQuery: LibraryBrowseQuery, reset: Bool) async {
         guard browseQuery.kind == kind.mediaKind else { return }

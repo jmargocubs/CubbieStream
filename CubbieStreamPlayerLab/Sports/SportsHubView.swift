@@ -37,6 +37,17 @@ struct SportsHubView: View {
         store.visibleFeedGames.filter { !$0.isLive || store.feedStale }
     }
 
+    private var myTeamsGames: [SportsFeedGame] {
+        store.visibleFeedGames.filter {
+            store.favoriteTeams.contains(SportsHubStore.teamKey($0.away, league: $0.league))
+                || store.favoriteTeams.contains(SportsHubStore.teamKey($0.home, league: $0.league))
+        }
+    }
+
+    private var myLeaguesGames: [SportsFeedGame] {
+        store.visibleFeedGames.filter { store.favoriteLeagues.contains($0.league.rawValue) }
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
@@ -46,6 +57,7 @@ struct SportsHubView: View {
                 filters
                 DatePicker("Schedule", selection: $store.selectedDay, displayedComponents: .date)
                 if store.selectedLeague == .soccer { soccerCompetitionPicker }
+                favoritesShelves
                 scoreboardShelves
                 if !service.providers.isEmpty {
                     if store.isShowingCachedGuide {
@@ -136,6 +148,31 @@ struct SportsHubView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var favoritesShelves: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if !myTeamsGames.isEmpty {
+                shelfTitle("MY TEAMS")
+                VStack(spacing: 10) {
+                    ForEach(myTeamsGames.prefix(12)) { game in
+                        feedCard(game)
+                    }
+                }
+            }
+            if !myLeaguesGames.isEmpty {
+                shelfTitle("MY LEAGUES")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(myLeaguesGames.prefix(16)) { game in
+                            compactScoreCard(game, width: 220)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .scrollClipDisabled()
+            }
+        }
+    }
+
     private var scoreboardShelves: some View {
         VStack(alignment: .leading, spacing: 18) {
             if store.feedLoading && store.feedGames.isEmpty {
@@ -217,10 +254,22 @@ struct SportsHubView: View {
                 scoreLine(team: game.away, score: game.awayScore)
                 scoreLine(team: game.home, score: game.homeScore)
                 if game.isLive && !store.feedStale {
-                    Text(game.channels.isEmpty ? "No matched stream" : "\(game.channels.count) stream(s)")
-                        .font(.caption2)
-                        .foregroundStyle(HayReelColor.secondaryText)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 9, weight: .bold))
+                        Text(game.channels.isEmpty ? "Find stream" : "Watch")
+                            .font(.caption2.weight(.semibold))
+                        if !game.channels.isEmpty {
+                            Text("· \(game.channels.count)")
+                                .font(.caption2)
+                                .foregroundStyle(HayReelColor.secondaryText)
+                        }
+                    }
+                    .foregroundStyle(HayReelColor.onSurface)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(HayReelColor.chromeRestingFill))
+                    .overlay(Capsule().stroke(HayReelColor.outline, lineWidth: 1))
                 }
             }
             .foregroundStyle(HayReelColor.onSurface)
@@ -232,7 +281,8 @@ struct SportsHubView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(HayReelColor.outline, lineWidth: 1)
+                    .stroke(game.isLive && !store.feedStale ? Color.red.opacity(0.45) : HayReelColor.outline,
+                            lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -320,7 +370,7 @@ struct SportsHubView: View {
                     } label: {
                         VStack(spacing: 6) {
                             Text(tab.rawValue).font(.subheadline.weight(.semibold))
-                            Capsule().fill(selectedWatchTab == tab ? KyroTheme.highlight : .clear)
+                            Capsule().fill(selectedWatchTab == tab ? HayReelColor.onSurface : .clear)
                                 .frame(height: 3)
                         }
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .bottom)
@@ -339,21 +389,21 @@ struct SportsHubView: View {
                         Button { watch(channel, in: event) } label: {
                             Label("Watch on \(channel.name)", systemImage: "play.fill")
                         }
-                        .buttonStyle(.borderedProminent).tint(KyroTheme.accent)
+                        .buttonStyle(.borderedProminent).tint(HayReelColor.onSurface)
                     }
                 } else if game.isLive {
                     Text("No event-specific stream verified. Browse your IPTV guide for channels.")
-                        .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                        .font(.caption).foregroundStyle(HayReelColor.secondaryText)
                 } else {
                     Text("Watch choices appear only for a source-reported live game with an event-specific guide match.")
-                        .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                        .font(.caption).foregroundStyle(HayReelColor.secondaryText)
                 }
             } else if selectedWatchTab == .guide {
                 if service.providers.isEmpty {
                     Text("Add an IPTV provider in Live TV to see guide listings.")
                 } else {
                     Text("Only event-specific channels above are watch candidates. Other guide listings are informational.")
-                        .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                        .font(.caption).foregroundStyle(HayReelColor.secondaryText)
                     ForEach(store.visibleEvents.filter { $0.league == game.league }.prefix(8)) { event in
                         Button("\(event.title) · \(event.start.formatted(date: .abbreviated, time: .shortened))") {
                             selectedFeedID = nil
@@ -369,16 +419,16 @@ struct SportsHubView: View {
             }
         }
         .padding(16)
-        .background(KyroTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+        .background(HayReelColor.surfaceElevated, in: RoundedRectangle(cornerRadius: 18))
     }
 
     private func feedDetails(_ game: SportsFeedGame) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if let competition = game.competition { Text(competition).font(.subheadline.weight(.semibold)) }
-            if let round = game.round { Text(round).font(.caption).foregroundStyle(KyroTheme.textSecondary) }
+            if let round = game.round { Text(round).font(.caption).foregroundStyle(HayReelColor.secondaryText) }
             if let venue = game.venue { Label(venue, systemImage: "mappin") }
             if let broadcast = game.broadcast { Text("Listed broadcaster: \(broadcast)") }
-            Text("Game data: \(game.source)").font(.caption).foregroundStyle(KyroTheme.textSecondary)
+            Text("Game data: \(game.source)").font(.caption).foregroundStyle(HayReelColor.secondaryText)
             if game.league == .atp || game.league == .wta {
                 if !game.sets.isEmpty {
                     Text("ESPN SET SCORES").font(.headline)
@@ -392,12 +442,12 @@ struct SportsHubView: View {
                     }
                 }
                 Text("Serve, return, ranking, and head-to-head statistics are unavailable from the enabled sources.")
-                    .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                    .font(.caption).foregroundStyle(HayReelColor.secondaryText)
             }
             if store.detailLoading { ProgressView("Loading game details") }
             if store.detailStale { Text("Showing saved game details").font(.caption) }
             if let error = store.detailError {
-                Text(error).font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                Text(error).font(.caption).foregroundStyle(HayReelColor.secondaryText)
             }
             if let detail = store.detail {
                 if !detail.statistics.isEmpty {
@@ -412,7 +462,7 @@ struct SportsHubView: View {
                     ForEach(detail.players.indices, id: \.self) { index in
                         VStack(alignment: .leading) {
                             Text("\(detail.players[index].name) · \(detail.players[index].team)").font(.subheadline)
-                            Text(detail.players[index].line).font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                            Text(detail.players[index].line).font(.caption).foregroundStyle(HayReelColor.secondaryText)
                         }
                     }
                 }
@@ -425,7 +475,7 @@ struct SportsHubView: View {
                 }
                 if detail.statistics.isEmpty && detail.players.isEmpty && detail.news.isEmpty {
                     Text("No statistics or news reported for this game.")
-                        .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                        .font(.caption).foregroundStyle(HayReelColor.secondaryText)
                 }
             }
         }
@@ -450,31 +500,32 @@ struct SportsHubView: View {
             }
         }
         .pickerStyle(.menu)
-        .tint(KyroTheme.highlight)
+        .tint(HayReelColor.onSurface)
         .accessibilityLabel("Soccer competition")
     }
 
     private func filter(_ title: String, league: SportsLeague?) -> some View {
-        Button { store.selectedLeague = league } label: {
+        let selected = store.selectedLeague == league
+        return Button { store.selectedLeague = league } label: {
             Text(title).font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 13).padding(.vertical, 9)
-                .background(store.selectedLeague == league ? KyroTheme.accent : KyroTheme.surface,
-                            in: Capsule())
+                .background(selected ? HayReelColor.onSurface : HayReelColor.surfaceElevated, in: Capsule())
+                .overlay(Capsule().stroke(HayReelColor.outline, lineWidth: selected ? 0 : 1))
         }
-        .foregroundStyle(KyroTheme.textPrimary)
+        .foregroundStyle(selected ? HayReelColor.background : HayReelColor.onSurface)
     }
 
     private func eventCard(_ event: SportsEvent) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(event.league.rawValue.uppercased())
-                    .font(.caption.bold()).tracking(1.2).foregroundStyle(KyroTheme.highlight)
+                    .font(.caption.bold()).tracking(1.2).foregroundStyle(HayReelColor.onSurface)
                 Spacer()
                 if event.isLive(at: now) {
                     Label("Live", systemImage: "dot.radiowaves.left.and.right")
                         .font(.caption.bold()).foregroundStyle(.red)
                 } else {
-                    Text(event.start, style: .date).font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                    Text(event.start, style: .date).font(.caption).foregroundStyle(HayReelColor.secondaryText)
                 }
             }
             Button { select(event) } label: {
@@ -483,20 +534,20 @@ struct SportsHubView: View {
                     Spacer()
                     Image(systemName: "chevron.right").font(.caption.bold())
                 }
-                .foregroundStyle(KyroTheme.textPrimary)
+                .foregroundStyle(HayReelColor.onSurface)
             }.buttonStyle(.plain)
             HStack {
                 Text(event.start, style: .time)
                 Spacer()
                 Text("\(event.channels.count) \(event.channels.count == 1 ? "stream" : "streams")")
             }
-            .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+            .font(.caption).foregroundStyle(HayReelColor.secondaryText)
             if event.isLive(at: now), event.channels.count == 1, let channel = event.channels.first {
                 Button { watch(channel, in: event) } label: {
                     Label("Watch on \(channel.name)", systemImage: "play.fill")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent).tint(KyroTheme.accent)
+                .buttonStyle(.borderedProminent).tint(HayReelColor.onSurface)
                 .disabled(channel.streamURL == nil)
             } else if event.isLive(at: now) {
                 Menu {
@@ -508,14 +559,14 @@ struct SportsHubView: View {
                     Label("Choose stream", systemImage: "play.fill")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent).tint(KyroTheme.accent)
+                .buttonStyle(.borderedProminent).tint(HayReelColor.onSurface)
             } else {
                 Text("Watch is available only while your guide lists this event as live.")
-                    .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+                    .font(.caption).foregroundStyle(HayReelColor.secondaryText)
             }
         }
         .padding(16)
-        .background(KyroTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+        .background(HayReelColor.surfaceElevated, in: RoundedRectangle(cornerRadius: 18))
     }
 
     private func watching(_ event: SportsEvent) -> some View {
@@ -523,8 +574,8 @@ struct SportsHubView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(event.league.rawValue.uppercased())
-                        .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
-                    Text(event.title).font(.title3.bold()).foregroundStyle(KyroTheme.textPrimary)
+                        .font(.caption.bold()).foregroundStyle(HayReelColor.onSurface)
+                    Text(event.title).font(.title3.bold()).foregroundStyle(HayReelColor.onSurface)
                 }
                 Spacer()
                 Button {
@@ -541,26 +592,26 @@ struct SportsHubView: View {
                 Spacer()
                 Text("\(event.channels.count) \(event.channels.count == 1 ? "stream" : "streams")")
             }
-            .font(.caption).foregroundStyle(KyroTheme.textSecondary)
+            .font(.caption).foregroundStyle(HayReelColor.secondaryText)
             if event.channels.count > 1, event.isLive(at: now) {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
                         ForEach(event.channels, id: \.sportsIdentity) { channel in
                             Button(channel.name) { watch(channel, in: event) }
                                 .buttonStyle(.bordered)
-                                .tint(KyroTheme.accent)
+                                .tint(HayReelColor.onSurface)
                                 .disabled(channel.streamURL == nil)
                         }
                     }
                 }.scrollIndicators(.hidden)
             }
             Text("Guide details")
-                .font(.headline).foregroundStyle(KyroTheme.textPrimary)
+                .font(.headline).foregroundStyle(HayReelColor.onSurface)
             Text("Matchup and time are supplied by your IPTV guide. Scores, box scores, statistics, and news are unavailable without an approved sports data source.")
-                .font(.subheadline).foregroundStyle(KyroTheme.textSecondary)
+                .font(.subheadline).foregroundStyle(HayReelColor.secondaryText)
         }
         .padding(16)
-        .background(KyroTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+        .background(HayReelColor.surfaceElevated, in: RoundedRectangle(cornerRadius: 18))
     }
 
     private func inlinePlayer(for event: SportsEvent) -> some View {
@@ -582,10 +633,10 @@ struct SportsHubView: View {
                         if let current = playback.currentLiveChannel,
                            let next = event.channels.first(where: { $0.id != current.id && $0.streamURL != nil }) {
                             Button("Try another stream") { watch(next, in: event) }
-                                .buttonStyle(.borderedProminent).tint(KyroTheme.accent)
+                                .buttonStyle(.borderedProminent).tint(HayReelColor.onSurface)
                         } else {
                             Button("Retry") { Task { await session.retry() } }
-                                .buttonStyle(.borderedProminent).tint(KyroTheme.accent)
+                                .buttonStyle(.borderedProminent).tint(HayReelColor.onSurface)
                         }
                     }
                     .foregroundStyle(.white).padding(16).background(.black.opacity(0.78))

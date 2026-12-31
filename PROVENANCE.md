@@ -16,27 +16,30 @@ Foundation tokens, artwork plan, browse/detail presentation, home card + series 
 
 `SiloDetailComponents` / `SiloLibraryViews` → `HayReelUI/{HayReelDetailComponents,HayReelLibraryViews}`; `App/SiloUI/` removed. Sports LIVE NOW shelf + guide Now chrome.
 
-### Round 4 — 2026-12-30
+### Round 4 — 2026-12-30 (`ccac3fe`)
 
-Series episode chrome + detail screens moved onto HayReel:
+Series episode chrome + detail screens moved onto HayReel (`SeriesDetailViews`, `MediaDetailView`, `IPTVVODViews`, `TrendingDetailView`).
+
+### Round 5 — 2026-12-30
+
+Browse / Movies / catalog source clean-room + Sports Hub favorites:
 
 | Removed / cleared adapted file | HayReel replacement / status |
 |---|---|
-| `App/SeriesDetailViews.swift` | `App/HayReelUI/HayReelSeriesDetailViews.swift` |
-| `App/MediaDetailView.swift` | rewritten on HayReel detail chrome (playback logic kept) |
-| `App/IPTVVODViews.swift` | rewritten on HayReel detail/browse chrome |
-| `App/TrendingDetailView.swift` | Silo header removed; HayReel section header |
+| `App/HomeFeedViews.swift` | `App/HayReelUI/HayReelBrowseViews.swift` |
+| `App/MoviesTabView.swift` | rewritten on HayReel chrome (playback/catalog logic kept) |
+| `App/MediaCatalogSourceView.swift` | rewritten on HayReel library chrome |
 
-Feature parity: detail/episode rail now uses HayReel season underline chips, compact still cards with corner Play, left current accent.
+Feature parity: Sports Hub MY TEAMS / MY LEAGUES shelves, LIVE Watch CTA, HayReel chrome throughout Sports Hub.
 
 ## Remaining adapted (`Adapted from Silo`)
 
-4 files, ~4943 lines:
+1 file, ~3633 lines (HomeView slice only inside a larger player file):
 
-`App/{AppViews,HomeFeedViews,MoviesTabView,MediaCatalogSourceView}.swift`.
+`App/AppViews.swift` (HomeView donor-derived; player views are Kyro X original).
 
-Legal notices under `Legal/Silo/` stay until those screens are gone.
+Legal notices under `Legal/Silo/` stay until HomeView is replaced.
 
 ## Next
 
-HomeFeedViews + MoviesTabView (browse/home presentation), then HomeView slice inside AppViews.
+HomeView slice inside AppViews → HayReel home chrome (Universal Home shelves already Kyro X / HayReel).

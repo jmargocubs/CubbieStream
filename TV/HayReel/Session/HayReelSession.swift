@@ -2320,6 +2320,9 @@ final class HayReelSession {
             if let value, let channel = channel(id: value) {
                 tune(to: channel)
             }
+        case .openLiveGuide:
+            selectedTab = .liveTV
+            openProgrammeReminder(actionValue: value)
         case .playLibraryItem:
             selectedTab = .library
             if let value, let media = libraryItem(id: value) {
@@ -2563,6 +2566,13 @@ final class HayReelSession {
         return notifications.contains { $0.sourceKey == key }
     }
 
+    /// Remove a pinned tip-off reminder from Alerts.
+    @discardableResult
+    func clearTipOffReminder(gameID: String) -> Bool {
+        let key = SportsHubPresentation.tipOffReminderSourceKey(gameID: gameID)
+        return removeNotifications(sourceKey: key)
+    }
+
     /// Pin a living-room tip-off reminder into Alerts (deep-links back to the matchup).
     @discardableResult
     func remindTipOff(for game: SportsFeedGame, now: Date = .now) -> Bool {
@@ -2610,6 +2620,118 @@ final class HayReelSession {
             publishTopShelf(now: now)
         }
         return posted || hasTipOffReminder(gameID: event.id)
+    }
+
+    /// Toggle tip-off reminder: pin when missing, clear when already set.
+    @discardableResult
+    func toggleTipOffReminder(for game: SportsFeedGame, now: Date = .now) -> Bool {
+        if hasTipOffReminder(gameID: game.id) {
+            return clearTipOffReminder(gameID: game.id)
+        }
+        return remindTipOff(for: game, now: now)
+    }
+
+    /// Toggle tip-off reminder for a guide-backed Sports event.
+    @discardableResult
+    func toggleTipOffReminder(for event: SportsEvent, now: Date = .now) -> Bool {
+        if hasTipOffReminder(gameID: event.id) {
+            return clearTipOffReminder(gameID: event.id)
+        }
+        return remindTipOff(for: event, now: now)
+    }
+
+    /// Whether a manual Live TV programme reminder is already in Alerts.
+    func hasProgrammeReminder(channelID: String, programID: String) -> Bool {
+        let key = HayReelLiveTVPresentation.programmeReminderSourceKey(
+            channelID: channelID, programID: programID)
+        return notifications.contains { $0.sourceKey == key }
+    }
+
+    /// Remove a pinned Live TV programme reminder from Alerts.
+    @discardableResult
+    func clearProgrammeReminder(channelID: String, programID: String) -> Bool {
+        let key = HayReelLiveTVPresentation.programmeReminderSourceKey(
+            channelID: channelID, programID: programID)
+        return removeNotifications(sourceKey: key)
+    }
+
+    /// Pin an upcoming guide listing into Alerts (deep-links back to the Live TV Guide).
+    @discardableResult
+    func remindProgramme(
+        channel: IPTVChannel,
+        program: EPGProgram,
+        now: Date = .now
+    ) -> Bool {
+        guard HayReelLiveTVPresentation.canRemindProgramme(program, at: now) else { return false }
+        let posted = postNotificationIfNeeded(
+            sourceKey: HayReelLiveTVPresentation.programmeReminderSourceKey(
+                channelID: channel.id, programID: program.id),
+            category: .liveTV,
+            title: HayReelLiveTVPresentation.programmeReminderTitle(
+                channelName: channel.name, programTitle: program.title),
+            body: HayReelLiveTVPresentation.programmeReminderBody(
+                channel: channel, program: program, at: now),
+            accent: Self.notificationAccent,
+            action: .openLiveGuide,
+            actionValue: HayReelLiveTVPresentation.programmeReminderActionValue(
+                channelID: channel.id, programID: program.id),
+            now: now
+        )
+        if posted {
+            publishTopShelf(now: now)
+        }
+        return posted || hasProgrammeReminder(channelID: channel.id, programID: program.id)
+    }
+
+    /// Toggle Live TV programme reminder: pin when missing, clear when already set.
+    @discardableResult
+    func toggleProgrammeReminder(
+        channel: IPTVChannel,
+        program: EPGProgram,
+        now: Date = .now
+    ) -> Bool {
+        if hasProgrammeReminder(channelID: channel.id, programID: program.id) {
+            return clearProgrammeReminder(channelID: channel.id, programID: program.id)
+        }
+        return remindProgramme(channel: channel, program: program, now: now)
+    }
+
+    /// Open a programme-reminder deep link: tune when that listing is ON NOW, else Guide jump.
+    private func openProgrammeReminder(actionValue: String?, now: Date = .now) {
+        guard let actionValue else {
+            openLiveTVGuide(jumpToNow: true)
+            return
+        }
+        let channelID: String
+        let programID: String?
+        if let parsed = HayReelLiveTVPresentation.parseProgrammeReminderActionValue(actionValue) {
+            channelID = parsed.channelID
+            programID = parsed.programID
+        } else {
+            channelID = actionValue
+            programID = nil
+        }
+        guard let channel = channel(id: channelID) else {
+            openLiveTVGuide(jumpToNow: true)
+            return
+        }
+        if let programID,
+           let program = programs(for: channel).first(where: { $0.id == programID }),
+           HayReelLiveTVPresentation.guideCellTunesOnSelect(program, at: now) {
+            tune(to: channel)
+            return
+        }
+        openLiveTVGuide(channelID: channel.id, jumpToNow: true)
+    }
+
+    @discardableResult
+    private func removeNotifications(sourceKey: String) -> Bool {
+        let before = notifications.count
+        notifications.removeAll { $0.sourceKey == sourceKey }
+        guard notifications.count != before else { return false }
+        persistNotifications()
+        publishTopShelf()
+        return true
     }
 
     func handleDeepLink(_ url: URL) {

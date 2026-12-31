@@ -131,18 +131,19 @@ struct HayReelSportsEventDetailView: View {
     @ViewBuilder
     private var tipOffReminderSection: some View {
         switch content {
-        case .game(let game) where SportsHubPresentation.canRemindTipOff(for: game):
+        case .game(let game) where SportsHubPresentation.canRemindTipOff(for: game)
+            || session.hasTipOffReminder(gameID: game.id):
             tipOffReminderCard(
                 reminded: session.hasTipOffReminder(gameID: game.id),
                 detail: SportsHubPresentation.tipOffReminderBody(for: game)
             ) {
-                _ = session.remindTipOff(for: game)
+                _ = session.toggleTipOffReminder(for: game)
             }
         case .event(let event)
             where SportsHubPresentation.canRemindTipOff(
                 eventStart: event.start,
                 isLive: event.isLive(at: .now)
-            ):
+            ) || session.hasTipOffReminder(gameID: event.id):
             tipOffReminderCard(
                 reminded: session.hasTipOffReminder(gameID: event.id),
                 detail: SportsHubPresentation.tipOffReminderBody(
@@ -151,7 +152,7 @@ struct HayReelSportsEventDetailView: View {
                     broadcast: nil
                 )
             ) {
-                _ = session.remindTipOff(for: event)
+                _ = session.toggleTipOffReminder(for: event)
             }
         default:
             EmptyView()
@@ -167,7 +168,7 @@ struct HayReelSportsEventDetailView: View {
             HayReelSectionHeader(
                 title: "Tip-off Alert",
                 subtitle: reminded
-                    ? "Pinned in Alerts — open it from Home or the Alerts tab."
+                    ? "Pinned in Alerts — tap Clear Reminder to remove it."
                     : "Pin a reminder to Alerts before tip-off."
             )
             Text(detail)
@@ -176,9 +177,9 @@ struct HayReelSportsEventDetailView: View {
             Button(action: action) {
                 Label(
                     reminded
-                        ? SportsHubPresentation.tipOffRemindedButtonTitle
+                        ? SportsHubPresentation.tipOffClearReminderButtonTitle
                         : SportsHubPresentation.tipOffRemindButtonTitle,
-                    systemImage: reminded ? "bell.fill" : "bell"
+                    systemImage: reminded ? "bell.slash" : "bell"
                 )
                 .font(.headline)
                 .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
@@ -186,8 +187,12 @@ struct HayReelSportsEventDetailView: View {
             }
             .buttonStyle(.card)
             .tint(reminded ? HayReelTheme.accent : HayReelTheme.live)
-            .disabled(reminded)
             .accessibilityIdentifier("hayreel.sports.tipOffRemind")
+            .accessibilityLabel(
+                reminded
+                    ? SportsHubPresentation.tipOffClearReminderButtonTitle
+                    : SportsHubPresentation.tipOffRemindButtonTitle
+            )
         }
         .focusSection()
     }

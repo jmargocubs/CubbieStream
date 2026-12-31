@@ -595,20 +595,20 @@ struct HayReelSportsHubView: View {
                                 session.openSportsDetail(game: game)
                             }
                             .contextMenu {
-                                if SportsHubPresentation.canRemindTipOff(for: game) {
+                                if SportsHubPresentation.canRemindTipOff(for: game)
+                                    || session.hasTipOffReminder(gameID: game.id) {
                                     Button {
-                                        _ = session.remindTipOff(for: game)
+                                        _ = session.toggleTipOffReminder(for: game)
                                     } label: {
                                         Label(
                                             session.hasTipOffReminder(gameID: game.id)
-                                                ? SportsHubPresentation.tipOffRemindedButtonTitle
+                                                ? SportsHubPresentation.tipOffClearReminderButtonTitle
                                                 : SportsHubPresentation.tipOffRemindButtonTitle,
                                             systemImage: session.hasTipOffReminder(gameID: game.id)
-                                                ? "bell.fill"
+                                                ? "bell.slash"
                                                 : "bell"
                                         )
                                     }
-                                    .disabled(session.hasTipOffReminder(gameID: game.id))
                                 }
                                 Button {
                                     session.openSportsDetail(game: game)

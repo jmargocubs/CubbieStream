@@ -501,6 +501,46 @@ struct HayReelLiveTVPresentationTests {
         precondition(pastDetail.statusLine.hasPrefix("Ended"))
         precondition(!pastDetail.tunesOnSelect)
 
+        precondition(
+            HayReelLiveTVPresentation.canRemindProgramme(nextProgram, at: now),
+            "upcoming listings can pin a Remind Me alert")
+        precondition(
+            !HayReelLiveTVPresentation.canRemindProgramme(focusProgram, at: now),
+            "ON NOW listings do not offer Remind Me")
+        precondition(
+            !HayReelLiveTVPresentation.canRemindProgramme(pastProgram, at: now),
+            "earlier listings do not offer Remind Me")
+        precondition(
+            HayReelLiveTVPresentation.programmeReminderSourceKey(
+                channelID: "espn", programID: "next")
+                == "live-remind|espn|next")
+        precondition(
+            HayReelLiveTVPresentation.programmeReminderActionValue(
+                channelID: "espn", programID: "next")
+                == "espn|next")
+        let parsedReminder = HayReelLiveTVPresentation.parseProgrammeReminderActionValue(
+            "espn|next")
+        precondition(parsedReminder?.channelID == "espn")
+        precondition(parsedReminder?.programID == "next")
+        precondition(
+            HayReelLiveTVPresentation.parseProgrammeReminderActionValue("espn") == nil)
+        precondition(
+            HayReelLiveTVPresentation.parseProgrammeReminderActionValue("|") == nil)
+        precondition(
+            HayReelLiveTVPresentation.programmeRemindButtonTitle == "Remind Me")
+        precondition(
+            HayReelLiveTVPresentation.programmeRemindedButtonTitle == "Reminder Set")
+        precondition(
+            HayReelLiveTVPresentation.programmeClearReminderButtonTitle == "Clear Reminder")
+        let remindTitle = HayReelLiveTVPresentation.programmeReminderTitle(
+            channelName: "ESPN", programTitle: "NBA Tonight")
+        precondition(remindTitle.contains("ESPN"))
+        precondition(remindTitle.contains("upcoming"))
+        let remindBody = HayReelLiveTVPresentation.programmeReminderBody(
+            channel: focusChannel, program: nextProgram, at: now)
+        precondition(remindBody.contains("NBA Tonight"))
+        precondition(remindBody.contains("Starts in") || remindBody.contains("Ch"))
+
         print("HayReelLiveTVPresentationTests passed")
     }
 }

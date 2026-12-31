@@ -947,4 +947,58 @@ enum HayReelLiveTVPresentation {
             tunesOnSelect: guideCellTunesOnSelect(program, at: now)
         )
     }
+
+    // MARK: - Guide programme Remind Me (Alerts inbox)
+
+    /// Manual Remind Me is for upcoming listings that have not started.
+    static func canRemindProgramme(_ program: EPGProgram, at now: Date = .now) -> Bool {
+        IPTVGuideProgramState(program, at: now) == .upcoming
+            && program.startDate.timeIntervalSince(now) > 0
+    }
+
+    static func programmeReminderSourceKey(channelID: String, programID: String) -> String {
+        "live-remind|\(channelID)|\(programID)"
+    }
+
+    /// Alerts action payload: `channelID|programID`.
+    static func programmeReminderActionValue(channelID: String, programID: String) -> String {
+        "\(channelID)|\(programID)"
+    }
+
+    static func parseProgrammeReminderActionValue(
+        _ value: String
+    ) -> (channelID: String, programID: String)? {
+        let parts = value.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        let channelID = String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let programID = String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !channelID.isEmpty, !programID.isEmpty else { return nil }
+        return (channelID, programID)
+    }
+
+    static var programmeRemindButtonTitle: String { "Remind Me" }
+
+    static var programmeRemindedButtonTitle: String { "Reminder Set" }
+
+    static var programmeClearReminderButtonTitle: String { "Clear Reminder" }
+
+    static func programmeReminderTitle(channelName: String, programTitle: String) -> String {
+        "\(channelName) · upcoming"
+    }
+
+    static func programmeReminderBody(
+        channel: IPTVChannel,
+        program: EPGProgram,
+        at now: Date = .now
+    ) -> String {
+        var parts = [program.title]
+        let starts = Build111LiveTVWatchDetails.startsInText(start: program.startDate, now: now)
+        parts.append(starts)
+        parts.append(guideFocusTimeRange(start: program.startDate, end: program.endDate))
+        if let number = channel.number?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !number.isEmpty {
+            parts.append("Ch \(number)")
+        }
+        return parts.joined(separator: " · ")
+    }
 }

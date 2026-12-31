@@ -842,6 +842,8 @@ struct SportsHubTests {
                 == "sports-remind|tip-soon")
         precondition(SportsHubPresentation.tipOffRemindButtonTitle == "Remind Me")
         precondition(SportsHubPresentation.tipOffRemindedButtonTitle == "Reminder Set")
+        precondition(
+            SportsHubPresentation.tipOffClearReminderButtonTitle == "Clear Reminder")
         let remindTitle = SportsHubPresentation.tipOffReminderTitle(
             league: tipOffSoon.league, title: tipOffSoon.title)
         precondition(remindTitle.contains("tip-off reminder"))

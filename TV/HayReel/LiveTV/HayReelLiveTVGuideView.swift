@@ -709,11 +709,18 @@ struct HayReelLiveTVGuideView: View {
                 HayReelGuideProgramDock(
                     detail: detail,
                     isFavorite: session.isFavorite(channel),
+                    canRemind: HayReelLiveTVPresentation.canRemindProgramme(program, at: now),
+                    isReminded: session.hasProgrammeReminder(
+                        channelID: channel.id, programID: program.id),
                     onPrimary: {
                         selectedProgramID = nil
                         session.tune(to: channel)
                     },
                     onFavorite: { session.toggleFavorite(channel) },
+                    onRemind: {
+                        _ = session.toggleProgrammeReminder(
+                            channel: channel, program: program, now: now)
+                    },
                     onClear: { selectedProgramID = nil }
                 )
                 .padding(.horizontal, 60)

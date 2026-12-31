@@ -244,6 +244,7 @@ struct HayReelNotificationsView: View {
         switch item.action {
         case .openSportsEvent: "Open Matchup"
         case .playLiveChannel: "Tune Channel"
+        case .openLiveGuide: "Open Guide"
         case .playLibraryItem: "Play"
         case .openLibraryItem: "Open Title"
         case .openDownloads: "Open Downloads"

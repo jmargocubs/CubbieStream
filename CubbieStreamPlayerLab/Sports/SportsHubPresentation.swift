@@ -942,6 +942,9 @@ enum SportsHubPresentation {
 
     static var tipOffRemindedButtonTitle: String { "Reminder Set" }
 
+    /// Living-room clear action once a tip-off reminder is pinned in Alerts.
+    static var tipOffClearReminderButtonTitle: String { "Clear Reminder" }
+
     static func tipOffReminderTitle(league: SportsLeague, title: String) -> String {
         "\(league.rawValue) tip-off reminder"
     }

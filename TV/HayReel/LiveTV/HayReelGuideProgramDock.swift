@@ -5,8 +5,11 @@ import SwiftUI
 struct HayReelGuideProgramDock: View {
     let detail: HayReelLiveTVPresentation.GuideProgramDetail
     let isFavorite: Bool
+    let canRemind: Bool
+    let isReminded: Bool
     let onPrimary: () -> Void
     let onFavorite: () -> Void
+    let onRemind: () -> Void
     let onClear: () -> Void
 
     var body: some View {
@@ -45,6 +48,12 @@ struct HayReelGuideProgramDock: View {
                     Image(systemName: "star.fill")
                         .font(.caption)
                         .foregroundStyle(HayReelTheme.highlight)
+                }
+                if isReminded {
+                    Image(systemName: "bell.fill")
+                        .font(.caption)
+                        .foregroundStyle(HayReelTheme.accent)
+                        .accessibilityLabel("Reminder set")
                 }
             }
 
@@ -93,6 +102,28 @@ struct HayReelGuideProgramDock: View {
             }
             .buttonStyle(.card)
             .accessibilityIdentifier("hayreel.live.guideProgramDock.watch")
+
+            if canRemind {
+                Button(action: onRemind) {
+                    Label(
+                        isReminded
+                            ? HayReelLiveTVPresentation.programmeClearReminderButtonTitle
+                            : HayReelLiveTVPresentation.programmeRemindButtonTitle,
+                        systemImage: isReminded ? "bell.slash" : "bell"
+                    )
+                    .font(.headline)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                }
+                .buttonStyle(.card)
+                .tint(isReminded ? HayReelTheme.accent : HayReelTheme.live)
+                .accessibilityIdentifier("hayreel.live.guideProgramDock.remind")
+                .accessibilityLabel(
+                    isReminded
+                        ? HayReelLiveTVPresentation.programmeClearReminderButtonTitle
+                        : HayReelLiveTVPresentation.programmeRemindButtonTitle
+                )
+            }
 
             Button(action: onFavorite) {
                 Label(

@@ -45,6 +45,9 @@ enum HayReelNotificationAction: String, Codable, Equatable, Sendable {
     case none
     case openSportsEvent
     case playLiveChannel
+    /// Jump to Live TV Guide on a channel (programme Remind Me).
+    /// `actionValue` is `channelID` or `channelID|programID`.
+    case openLiveGuide
     case playLibraryItem
     case openLibraryItem
     case openDownloads

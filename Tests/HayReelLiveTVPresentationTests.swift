@@ -723,6 +723,79 @@ struct HayReelLiveTVPresentationTests {
                 partnerName: nil, available: false)
                 .contains("Unavailable"))
 
+        // Featured hero (Live TV Home).
+        precondition(HayReelLiveTVPresentation.featuredLimit == 6)
+        precondition(HayReelLiveTVPresentation.featuredAdvanceSeconds == 7)
+        precondition(HayReelLiveTVPresentation.featuredShelfTitle == "Featured")
+        precondition(HayReelLiveTVPresentation.featuredTuneButtonTitle == "Watch")
+        let featuredRecents = [
+            channel("espn"),
+            channel("espn2"),
+            channel("news"),
+            channel("dead", stream: false),
+        ]
+        let featuredFavorites = [
+            channel("espn"),
+            channel("cnn"),
+            channel("fox"),
+        ]
+        let featuredIDs = HayReelLiveTVPresentation.featuredChannels(
+            recents: featuredRecents,
+            favorites: featuredFavorites
+        ).map(\.id)
+        precondition(featuredIDs == ["espn", "espn2", "news", "cnn", "fox"])
+        precondition(
+            HayReelLiveTVPresentation.featuredChannels(
+                recents: featuredRecents,
+                favorites: featuredFavorites,
+                limit: 2
+            ).map(\.id) == ["espn", "espn2"])
+        let featuredCards = HayReelLiveTVPresentation.featuredHeroCards(
+            recents: [channel("espn")],
+            favorites: [channel("cnn")],
+            programs: { ch in
+                ch.id == "espn" ? [program, nextProgram] : []
+            },
+            now: now
+        )
+        precondition(featuredCards.map(\.id) == ["espn", "cnn"])
+        precondition(featuredCards[0].currentTitle == "SportsCenter")
+        precondition(featuredCards[0].nextTitle == "NBA Tonight")
+        precondition(featuredCards[0].progress != nil)
+        precondition(featuredCards[0].nowCaption?.contains("SportsCenter") == true)
+        precondition(featuredCards[1].currentTitle == nil)
+        precondition(
+            HayReelLiveTVPresentation.retainedFeaturedIndex(
+                currentID: "cnn", cards: featuredCards) == 1)
+        precondition(
+            HayReelLiveTVPresentation.retainedFeaturedIndex(
+                currentID: "missing", cards: featuredCards) == 0)
+        precondition(
+            HayReelLiveTVPresentation.featuredNextIndex(current: 0, count: 2) == 1)
+        precondition(
+            HayReelLiveTVPresentation.featuredNextIndex(current: 1, count: 2) == 0)
+        precondition(
+            HayReelLiveTVPresentation.featuredAutoAdvanceEnabled(
+                cardCount: 2, reduceMotion: false, isInteracting: false))
+        precondition(
+            !HayReelLiveTVPresentation.featuredAutoAdvanceEnabled(
+                cardCount: 1, reduceMotion: false, isInteracting: false))
+        precondition(
+            !HayReelLiveTVPresentation.featuredAutoAdvanceEnabled(
+                cardCount: 2, reduceMotion: true, isInteracting: false))
+        precondition(
+            !HayReelLiveTVPresentation.featuredAutoAdvanceEnabled(
+                cardCount: 2, reduceMotion: false, isInteracting: true))
+        precondition(
+            HayReelLiveTVPresentation.featuredShelfSubtitle(count: 0)
+                == HayReelLiveTVPresentation.featuredWelcomeDetail)
+        precondition(
+            HayReelLiveTVPresentation.featuredShelfSubtitle(count: 1)
+                == "1 featured channel")
+        precondition(
+            HayReelLiveTVPresentation.featuredShelfSubtitle(count: 3)
+                == "3 featured channels")
+
         print("HayReelLiveTVPresentationTests passed")
     }
 }

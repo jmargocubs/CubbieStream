@@ -10,9 +10,19 @@ struct HayReelLiveTVHomeView: View {
 
     var body: some View {
         let sections = session.liveTVHomeSections(now: now)
+        let featured = session.liveTVFeaturedHeroCards(now: now)
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 32) {
                 header
+                HayReelLiveTVHeroCarousel(
+                    cards: featured,
+                    onBrowseChannels: {
+                        session.openLiveTV(mode: .channels, jumpToNow: false)
+                    },
+                    onOpenGuide: {
+                        session.openLiveTV(mode: .guide, jumpToNow: true)
+                    }
+                )
                 quickDestinations
                 myRemindersRail
                 if !sections.continueWatching.isEmpty {

@@ -1015,6 +1015,41 @@ struct SportsHubTests {
             gameID: eveningGame.id))
         precondition(feedCard.badge != "LIVE")
 
+        // In-player score bug.
+        precondition(SportsHubPresentation.scoreBugEyebrow == "SCORE")
+        precondition(
+            SportsHubPresentation.shortTeamLabel("Boston Celtics", maxLength: 8)
+                == "Boston …")
+        precondition(
+            SportsHubPresentation.shortTeamLabel("Heat", maxLength: 14) == "Heat")
+        precondition(SportsHubPresentation.scoreBug(for: nil) == nil)
+        precondition(SportsHubPresentation.scoreBug(for: eveningGame) == nil)
+        let liveBug = SportsHubPresentation.scoreBug(for: liveScored)
+        precondition(liveBug != nil)
+        precondition(liveBug?.id == liveScored.id)
+        precondition(liveBug?.isLive == true)
+        precondition(liveBug?.awayScore == "98")
+        precondition(liveBug?.homeScore == "101")
+        precondition(liveBug?.scoreLine == "98–101")
+        precondition(liveBug?.statusLine == "Q4 2:14")
+        precondition(liveBug?.accessibilityLabel.contains("Heat") == true)
+        let finalBug = SportsHubPresentation.scoreBug(for: finalGame)
+        precondition(finalBug?.isLive == false)
+        precondition(finalBug?.statusLine == "Final" || finalBug?.statusLine == "Final")
+        precondition(finalBug?.hasScores == true)
+        precondition(
+            SportsHubPresentation.showsPersistentScoreBug(
+                hasSportsWatchChrome: true, bug: liveBug))
+        precondition(
+            !SportsHubPresentation.showsPersistentScoreBug(
+                hasSportsWatchChrome: true, bug: nil))
+        precondition(
+            !SportsHubPresentation.showsPersistentScoreBug(
+                hasSportsWatchChrome: false, bug: liveBug))
+        let tennisBug = SportsHubPresentation.scoreBug(for: tennisLive)
+        precondition(tennisBug?.statusLine.contains("Set") == true
+            || tennisBug?.statusLine.contains("6") == true)
+
         print("SportsHubTests passed")
     }
 }

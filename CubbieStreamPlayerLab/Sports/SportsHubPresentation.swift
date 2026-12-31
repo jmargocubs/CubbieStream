@@ -1371,4 +1371,99 @@ enum SportsHubPresentation {
         }
         return cards
     }
+
+    // MARK: - In-player score bug
+
+    /// Compact living-room score overlay while a sports stream is on the Player tab.
+    struct ScoreBug: Equatable, Sendable, Identifiable {
+        let id: String
+        let leagueLabel: String
+        let awayShort: String
+        let homeShort: String
+        let awayScore: String?
+        let homeScore: String?
+        let statusLine: String
+        let isLive: Bool
+        let accessibilityLabel: String
+
+        var hasScores: Bool {
+            let away = awayScore?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let home = homeScore?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return !away.isEmpty || !home.isEmpty
+        }
+
+        var scoreLine: String? {
+            guard hasScores else { return nil }
+            return "\(awayScore ?? "—")–\(homeScore ?? "—")"
+        }
+    }
+
+    static var scoreBugEyebrow: String { "SCORE" }
+
+    static var scoreBugShortNameLimit: Int { 14 }
+
+    /// Truncate long team names for the bug without inventing abbreviations.
+    static func shortTeamLabel(_ name: String, maxLength: Int = scoreBugShortNameLimit) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard maxLength > 0, !trimmed.isEmpty else { return trimmed }
+        guard trimmed.count > maxLength else { return trimmed }
+        let end = trimmed.index(trimmed.startIndex, offsetBy: max(1, maxLength - 1))
+        return String(trimmed[..<end]) + "…"
+    }
+
+    /// Whether the Player-tab score bug should stay up even when chrome auto-hides.
+    static func showsPersistentScoreBug(hasSportsWatchChrome: Bool, bug: ScoreBug?) -> Bool {
+        hasSportsWatchChrome && bug != nil
+    }
+
+    /// Project a score bug from the active feed game. Nil when there is nothing useful to show.
+    static func scoreBug(for game: SportsFeedGame?) -> ScoreBug? {
+        guard let game else { return nil }
+        let hasScores = !(game.awayScore ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !(game.homeScore ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasStatus = !(game.status ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard game.isLive || game.state == .final || hasScores || hasStatus else { return nil }
+
+        let awayShort = shortTeamLabel(game.away)
+        let homeShort = shortTeamLabel(game.home)
+        let statusLine: String = {
+            if let tennis = tennisSetLine(for: game), !tennis.isEmpty {
+                if let status = game.status?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !status.isEmpty {
+                    return "\(status) · \(tennis)"
+                }
+                return tennis
+            }
+            if let status = game.status?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !status.isEmpty {
+                return status
+            }
+            switch game.state {
+            case .live: return "LIVE"
+            case .final: return "Final"
+            case .postponed: return "Postponed"
+            case .scheduled: return "Scheduled"
+            }
+        }()
+
+        var accessibilityParts = [game.league.rawValue, "\(game.away) versus \(game.home)"]
+        if hasScores {
+            accessibilityParts.append(
+                "\(game.awayScore ?? "no score") to \(game.homeScore ?? "no score")"
+            )
+        }
+        accessibilityParts.append(statusLine)
+
+        return ScoreBug(
+            id: game.id,
+            leagueLabel: game.league.rawValue,
+            awayShort: awayShort,
+            homeShort: homeShort,
+            awayScore: game.awayScore,
+            homeScore: game.homeScore,
+            statusLine: statusLine,
+            isLive: game.isLive,
+            accessibilityLabel: accessibilityParts.joined(separator: ". ")
+        )
+    }
 }

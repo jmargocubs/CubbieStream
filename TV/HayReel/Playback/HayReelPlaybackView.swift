@@ -48,7 +48,12 @@ struct HayReelPlaybackView: View {
                         HStack(alignment: .top) {
                             HayReelLiveWatchHUD(hud: hud)
                             Spacer(minLength: 16)
-                            engineBadge
+                            VStack(alignment: .trailing, spacing: 12) {
+                                if let bug = session.sportsScoreBug, showsGameChrome {
+                                    HayReelSportsScoreBug(bug: bug)
+                                }
+                                engineBadge
+                            }
                         }
                     } else {
                         topBar
@@ -86,6 +91,28 @@ struct HayReelPlaybackView: View {
                 }
                 .padding(48)
                 .transition(.opacity)
+            }
+
+            // Persistent Sports score bug while chrome is hidden on the Player tab.
+            if !chromeVisible,
+               watchTab == .player,
+               showsGameChrome,
+               let bug = session.sportsScoreBug,
+               SportsHubPresentation.showsPersistentScoreBug(
+                   hasSportsWatchChrome: true,
+                   bug: bug
+               ) {
+                VStack {
+                    HStack {
+                        Spacer(minLength: 0)
+                        HayReelSportsScoreBug(bug: bug, compact: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(48)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+                .zIndex(5)
             }
 
             if let channelZapPeek {
@@ -351,7 +378,12 @@ struct HayReelPlaybackView: View {
                     .lineLimit(2)
             }
             Spacer()
-            engineBadge
+            VStack(alignment: .trailing, spacing: 12) {
+                if let bug = session.sportsScoreBug, showsGameChrome {
+                    HayReelSportsScoreBug(bug: bug, compact: true)
+                }
+                engineBadge
+            }
         }
     }
 

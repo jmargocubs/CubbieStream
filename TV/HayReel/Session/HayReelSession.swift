@@ -458,6 +458,22 @@ final class HayReelSession {
     }
 
     /// Bounded Live TV Home rails (continue / recents / favorites / Up Next) over shared EPG helpers.
+    /// Featured hero cards for Live TV Home (recents first, then favorites).
+    func liveTVFeaturedHeroCards(now: Date = .now) -> [HayReelLiveTVPresentation.FeaturedHeroCard] {
+        HayReelLiveTVPresentation.featuredHeroCards(
+            recents: recentChannels,
+            favorites: favoriteChannels,
+            programs: { programs(for: $0) },
+            now: now,
+            isPlayable: { $0.streamURL != nil }
+        )
+    }
+
+    /// In-player Sports score bug for the active watch context, when resolvable.
+    var sportsScoreBug: SportsHubPresentation.ScoreBug? {
+        SportsHubPresentation.scoreBug(for: activeSportsWatchGame)
+    }
+
     func liveTVHomeSections(now: Date = .now) -> IPTVHomeSections {
         IPTVHomeSections.build(
             providerID: channels.first?.providerID,

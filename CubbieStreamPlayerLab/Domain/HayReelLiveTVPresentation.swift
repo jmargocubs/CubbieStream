@@ -1342,4 +1342,158 @@ enum HayReelLiveTVPresentation {
         }
         return "\(lastChannelButtonTitle). Return to \(partnerName)"
     }
+
+    // MARK: - Featured hero (Live TV Home)
+
+    /// Living-room Featured rail size (recents first, then favorites, deduped).
+    static var featuredLimit: Int { 6 }
+
+    /// Auto-advance interval while Featured stays focused and Reduce Motion is off.
+    static var featuredAdvanceSeconds: TimeInterval { 7 }
+
+    static var featuredShelfTitle: String { "Featured" }
+
+    static var featuredShelfSubtitle: String {
+        "Continue, recents, and favorites — tune from the hero"
+    }
+
+    static var featuredWelcomeTitle: String { "Your lineup starts here" }
+
+    static var featuredWelcomeDetail: String {
+        "Watch a channel or star favorites to fill Featured."
+    }
+
+    static var featuredWelcomeBrowseTitle: String { "Browse Channels" }
+
+    static var featuredTuneButtonTitle: String { "Watch" }
+
+    static var featuredOpenGuideButtonTitle: String { "Open Guide" }
+
+    /// One Featured hero page projected from a channel + current EPG.
+    struct FeaturedHeroCard: Identifiable, Equatable, Sendable {
+        let channel: IPTVChannel
+        let currentTitle: String?
+        let remaining: String?
+        let nextTitle: String?
+        let progress: Double?
+
+        var id: String { channel.id }
+
+        var channelLabel: String {
+            if let number = channel.number?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !number.isEmpty {
+                return "#\(number) · \(channel.name)"
+            }
+            return channel.name
+        }
+
+        var nowCaption: String? {
+            guard let currentTitle, !currentTitle.isEmpty else { return nil }
+            return HayReelLiveTVPresentation.nowCaption(
+                title: currentTitle,
+                remaining: remaining
+            )
+        }
+
+        var nextCaption: String? {
+            guard let nextTitle, !nextTitle.isEmpty else { return nil }
+            return "Up next · \(nextTitle)"
+        }
+
+        var accessibilityLabel: String {
+            var parts = ["Featured", channelLabel]
+            if let nowCaption { parts.append(nowCaption) }
+            else if let nextCaption { parts.append(nextCaption) }
+            else if !channel.category.isEmpty { parts.append(channel.category) }
+            return parts.joined(separator: ". ")
+        }
+    }
+
+    /// Recents (newest first) then favorites, playable only, capped — Build 111 selection contract.
+    static func featuredChannels(
+        recents: [IPTVChannel],
+        favorites: [IPTVChannel],
+        isPlayable: (IPTVChannel) -> Bool = { $0.streamURL != nil },
+        limit: Int = featuredLimit
+    ) -> [IPTVChannel] {
+        let capped = max(0, limit)
+        guard capped > 0 else { return [] }
+        var seen = Set<String>()
+        var rows: [IPTVChannel] = []
+        for channel in Build111LiveTVHomeSelection.recents(from: recents) + favorites {
+            guard rows.count < capped else { break }
+            guard isPlayable(channel), seen.insert(channel.id).inserted else { continue }
+            rows.append(channel)
+        }
+        return rows
+    }
+
+    /// Project Featured hero cards with ON NOW / Up next captions from the guide.
+    static func featuredHeroCards(
+        recents: [IPTVChannel],
+        favorites: [IPTVChannel],
+        programs: (IPTVChannel) -> [EPGProgram],
+        now: Date = .now,
+        isPlayable: (IPTVChannel) -> Bool = { $0.streamURL != nil },
+        limit: Int = featuredLimit
+    ) -> [FeaturedHeroCard] {
+        featuredChannels(
+            recents: recents,
+            favorites: favorites,
+            isPlayable: isPlayable,
+            limit: limit
+        ).map { channel in
+            let schedule = programs(channel)
+            let current = schedule.first {
+                $0.isCurrent(at: now)
+                    && !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            let next = schedule
+                .filter {
+                    $0.startDate > now
+                        && $0.endDate > $0.startDate
+                        && !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }
+                .min { $0.startDate < $1.startDate }
+            return FeaturedHeroCard(
+                channel: channel,
+                currentTitle: current?.title,
+                remaining: current.map { IPTVGuideProgramText.remaining($0, at: now) },
+                nextTitle: next?.title,
+                progress: current.map { IPTVGuideProgramText.progress($0, at: now) }
+            )
+        }
+    }
+
+    /// Keep the focused Featured page when its channel remains in the rail; otherwise page 0.
+    static func retainedFeaturedIndex(
+        currentID: String?,
+        cards: [FeaturedHeroCard]
+    ) -> Int {
+        guard !cards.isEmpty else { return 0 }
+        guard let currentID,
+              let index = cards.firstIndex(where: { $0.id == currentID })
+        else { return 0 }
+        return index
+    }
+
+    static func featuredNextIndex(current: Int, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        return (current + 1) % count
+    }
+
+    /// Auto-advance only with 2+ pages, Reduce Motion off, and no focused interaction pause.
+    static func featuredAutoAdvanceEnabled(
+        cardCount: Int,
+        reduceMotion: Bool,
+        isInteracting: Bool
+    ) -> Bool {
+        cardCount > 1 && !reduceMotion && !isInteracting
+    }
+
+    static func featuredShelfSubtitle(count: Int) -> String? {
+        guard count > 0 else { return featuredWelcomeDetail }
+        if count == 1 { return "1 featured channel" }
+        return "\(count) featured channels"
+    }
 }

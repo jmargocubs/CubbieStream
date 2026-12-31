@@ -372,10 +372,10 @@
 /* Begin XCRemoteSwiftPackageReference section */
 		A00000000000000000000022 /* XCRemoteSwiftPackageReference "AetherEngine" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/superuser404notfound/AetherEngine";
+			repositoryURL = "https://github.com/jmargocubs/AetherEngine";
 			requirement = {
-				kind = exactVersion;
-				version = 7.38.1;
+				kind = revision;
+				revision = 420ceccb877aea0b8f01a62d814c5afa9af989bf;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

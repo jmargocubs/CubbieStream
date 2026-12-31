@@ -1,7 +1,7 @@
 import Foundation
 
-// host-test-extra: CubbieStreamPlayerLab/App/SeriesDetailPresentation.swift
-// host-test-extra: CubbieStreamPlayerLab/App/HomeCardPresentation.swift
+// host-test-extra: CubbieStreamPlayerLab/App/HayReelSeriesPresentation.swift
+// host-test-extra: CubbieStreamPlayerLab/App/HayReelHomeCardPresentation.swift
 // Series details: season ordering/labels, episode rail captions, progress, tags, latest-season guard.
 @main
 struct SeriesDetailPresentationTests {

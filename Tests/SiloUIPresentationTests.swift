@@ -1,9 +1,8 @@
 import Foundation
 
-// host-test-extra: CubbieStreamPlayerLab/App/SeriesDetailPresentation.swift
-// host-test-extra: CubbieStreamPlayerLab/App/HomeCardPresentation.swift
-// Build 4 Silo UI: provider-neutral presentation rules behind the Silo-adapted Home, Browse and
-// Detail screens (artwork fallback order, facts/labels, episode selection, tabs, shelves, chips).
+// host-test-extra: CubbieStreamPlayerLab/App/HayReelSeriesPresentation.swift
+// host-test-extra: CubbieStreamPlayerLab/App/HayReelHomeCardPresentation.swift
+// HayReel presentation rules: artwork fallback, facts/labels, episode selection, tabs, shelves, chips.
 @main
 struct SiloUIPresentationTests {
     static let u = { (s: String) in URL(string: "https://example.test/\(s)")! }

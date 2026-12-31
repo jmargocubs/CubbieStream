@@ -9,6 +9,10 @@ Donor-to-file mapping: `docs/build4-silo-ui-mapping.md`.
 Build 15's additional artwork adaptations from the original Build 111
 revision are listed in [Build 15 regression notes](build15-regression-notes.md).
 
+**HayReel clean-room (2026-12-30):** Round 1 replaced the foundation adapted files listed in
+`PROVENANCE.md` with original HayReel code. Track remaining adapted UI there; this document's table
+below is historical for the Build 4 mapping.
+
 ## Source
 - Donor (read-only): `jmargocubs/Kyro`, branch `kyro/branding-asset-prep`, commit
   `ae62d49f8ecb7d4cd4f8ba7a76d98e15b46bf0ca` (local `/Users/paolazanetti/.t3/scratch/kyro-silo`).

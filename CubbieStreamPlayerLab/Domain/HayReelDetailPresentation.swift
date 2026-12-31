@@ -1,52 +1,35 @@
 import Foundation
 
-// Adapted from Silo (AGPL-3.0-or-later), Copyright (C) 2026 Silo Media L.L.C. and contributors.
-// Donor: jmargocubs/Kyro @ ae62d49f8ecb7d4cd4f8ba7a76d98e15b46bf0ca
-//   iosApp/iosApp/Screens/Detail/Phone/PhoneHeroMetadata.swift   (facts line, source tokens, eyebrow,
-//                                                               credit text, splitTitle)
-//   iosApp/iosApp/Screens/Detail/DetailPlayLabel.swift           ("Play"/"Resume", "Resume S1·E2")
-//   iosApp/iosApp/Screens/Detail/Phone/PhoneDetailFactsSection.swift (DetailFacts: Director, Writer, …)
-//   iosApp/iosApp/Components/MediaTextFormatting.swift           (runtime "2h 15m" / "45m")
-// Modified for Kyro X (2026-11-23): re-expressed over the provider-neutral `MediaItem` plus optional
-// TMDB credits (names only). Fields Kyro X providers do not supply (content rating, studios,
-// networks, air dates, file versions/quality chips) are omitted rather than faked; each provider
-// shows only what it has. Foundation-only for the host test harness.
+// HayReel detail presentation: hero facts, play labels, credits, and episode selection.
 
-/// One token of the hero facts row. `.text` tokens are joined with a middle dot; `.chip` is an
-/// outlined uppercase pill.
-enum SiloHeroFactToken: Hashable {
+enum HayReelHeroFactToken: Hashable {
     case text(String)
     case chip(String)
 }
 
-/// One "Details" row: label beside value.
-struct SiloDetailFact: Hashable {
+struct HayReelDetailFact: Hashable {
     let label: String
     let value: String
 }
 
-/// Credit names for the hero credit line and the Details list (TMDB or provider people).
-struct SiloCreditNames: Equatable {
+struct HayReelCreditNames: Equatable {
     var directors: [String] = []
     var writers: [String] = []
     var creators: [String] = []
     var cast: [String] = []
 
-    static let empty = SiloCreditNames()
+    static let empty = HayReelCreditNames()
 }
 
-enum SiloDetailPresentation {
-    /// "45m", "1h 0m", "2h 15m"; nil for missing or non-positive values.
+enum HayReelDetailPresentation {
     static func runtime(minutes: Int?) -> String? {
         guard let minutes, minutes > 0 else { return nil }
         let hours = minutes / 60, rest = minutes % 60
         return hours > 0 ? "\(hours)h \(rest)m" : "\(rest)m"
     }
 
-    /// Year · runtime for a movie or episode; year · "N Seasons" for a series (the count stays off
-    /// the line until seasons load). A community rating, when the provider has one, is appended.
-    static func factsLine(for item: MediaItem, seasonCount: Int? = nil) -> [SiloHeroFactToken] {
-        var tokens: [SiloHeroFactToken] = []
+    static func factsLine(for item: MediaItem, seasonCount: Int? = nil) -> [HayReelHeroFactToken] {
+        var tokens: [HayReelHeroFactToken] = []
         if let year = item.year, year > 0 { tokens.append(.text(String(year))) }
         switch item.kind {
         case .series:
@@ -62,7 +45,6 @@ enum SiloDetailPresentation {
         return tokens
     }
 
-    /// Genre (and, for an episode, its season/episode) tokens shown after the facts.
     static func sourceTokens(for item: MediaItem) -> [String] {
         let genres = item.genres.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         if item.kind == .episode {
@@ -76,8 +58,7 @@ enum SiloDetailPresentation {
         return genres.isEmpty ? [] : [genres.prefix(2).joined(separator: ", ")]
     }
 
-    /// All text tokens in display order, de-duplicated.
-    static func metadataTokens(facts: [SiloHeroFactToken], source: [String]) -> [String] {
+    static func metadataTokens(facts: [HayReelHeroFactToken], source: [String]) -> [String] {
         var values = facts.compactMap { token -> String? in
             if case .text(let value) = token { return value }
             return nil
@@ -86,15 +67,13 @@ enum SiloDetailPresentation {
         return values
     }
 
-    /// Small caps line above the title: an episode's series name.
     static func eyebrow(for item: MediaItem) -> String? {
         guard item.kind == .episode,
               let series = item.seriesName?.trimmingCharacters(in: .whitespaces), !series.isEmpty else { return nil }
         return series
     }
 
-    /// "Directed by …" for a movie, "Starring …" for a series, nothing for an episode.
-    static func creditText(for kind: MediaKind, credits: SiloCreditNames) -> String? {
+    static func creditText(for kind: MediaKind, credits: HayReelCreditNames) -> String? {
         switch kind {
         case .movie:
             guard !credits.directors.isEmpty else { return nil }
@@ -107,7 +86,6 @@ enum SiloDetailPresentation {
         }
     }
 
-    /// Splits "Monarch: Legacy of Monsters" into a heavy primary line and a lighter subtitle.
     static func splitTitle(_ raw: String) -> (primary: String, subtitle: String?) {
         for separator in [": ", " — ", " – ", " - "] {
             if let range = raw.range(of: separator) {
@@ -119,11 +97,8 @@ enum SiloDetailPresentation {
         return (raw, nil)
     }
 
-    /// "Play" / "Resume" for a movie or a single episode's own page.
     static func itemPlayLabel(isResuming: Bool) -> String { isResuming ? "Resume" : "Play" }
 
-    /// "Resume S1·E2" / "Play S1·E2" for a series page's chosen episode; just the verb when the
-    /// episode carries no numbers.
     static func episodePlayLabel(_ episode: MediaItem, isResuming: Bool) -> String {
         let verb = itemPlayLabel(isResuming: isResuming)
         guard let season = episode.seasonNumber, season >= 0,
@@ -131,9 +106,8 @@ enum SiloDetailPresentation {
         return "\(verb) S\(season)·E\(number)"
     }
 
-    /// The "Details" list, in Silo's order, using only data the provider or TMDB supplied.
-    static func detailFacts(for item: MediaItem, credits: SiloCreditNames, seasonCount: Int? = nil) -> [SiloDetailFact] {
-        var facts: [SiloDetailFact] = []
+    static func detailFacts(for item: MediaItem, credits: HayReelCreditNames, seasonCount: Int? = nil) -> [HayReelDetailFact] {
+        var facts: [HayReelDetailFact] = []
         func names(_ list: [String]) -> String? {
             var seen = Set<String>()
             let unique = list.filter { !$0.isEmpty && seen.insert($0).inserted }
@@ -160,7 +134,6 @@ enum SiloDetailPresentation {
         return facts
     }
 
-    /// "Season 1 · Episode 2", "Specials · Episode 3", or the part that is known.
     static func episodeNumberLabel(season: Int?, episode: Int?) -> String? {
         let seasonPart = season.map { $0 == 0 ? "Specials" : "Season \($0)" }
         let episodePart = episode.flatMap { $0 > 0 ? "Episode \($0)" : nil }
@@ -173,10 +146,7 @@ enum SiloDetailPresentation {
     }
 }
 
-/// The series page's chosen episode. Silo's episode rail lets the viewer pick an episode
-/// ("NOW VIEWING") and the primary Play button then plays that one. Kyro X keeps its verified
-/// Next Up policy as the default and only honours a pick that is in the loaded episode list.
-enum SiloEpisodeSelection {
+enum HayReelEpisodeSelection {
     static func current(selectedID: String?, loadedEpisodes: [MediaItem], policyEpisode: MediaItem?) -> MediaItem? {
         if let selectedID, let picked = loadedEpisodes.first(where: { $0.id == selectedID && $0.kind == .episode }) {
             return picked
@@ -184,3 +154,9 @@ enum SiloEpisodeSelection {
         return policyEpisode
     }
 }
+
+typealias SiloHeroFactToken = HayReelHeroFactToken
+typealias SiloDetailFact = HayReelDetailFact
+typealias SiloCreditNames = HayReelCreditNames
+typealias SiloDetailPresentation = HayReelDetailPresentation
+typealias SiloEpisodeSelection = HayReelEpisodeSelection

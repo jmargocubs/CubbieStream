@@ -4,10 +4,9 @@
     {
       "identity" : "aetherengine",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/superuser404notfound/AetherEngine",
+      "location" : "https://github.com/jmargocubs/AetherEngine",
       "state" : {
-        "revision" : "ce1670f8c6c4b8b11a8020e9c40a10c0d6da9823",
-        "version" : "7.38.1"
+        "revision" : "420ceccb877aea0b8f01a62d814c5afa9af989bf"
       }
     },
     {

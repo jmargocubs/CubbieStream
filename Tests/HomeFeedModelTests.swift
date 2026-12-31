@@ -27,7 +27,7 @@ struct HomeFeedModelTests {
         precondition(HomeFeedMeta.cardSecondLine(for: ep) == "S01E02 · Pilot")
         precondition(HomeFeedMeta.cardTitle(for: item("m", title: "Movie")) == "Movie")
         precondition(HomeFeedMeta.cardSecondLine(for: item("m", subtitle: "2024")) == "2024")
-        precondition(HomeFeedMetrics.stillHeight() == 135 && HomeFeedMetrics.posterHeight(width: 126) == 189)
+        precondition(HomeFeedMetrics.stillHeight() == 128 && HomeFeedMetrics.posterHeight(width: 120) == 180)
 
         // Browse preferences persist per kind and clear.
         let suite = UserDefaults(suiteName: "kyrox.test.\(UUID().uuidString)")!

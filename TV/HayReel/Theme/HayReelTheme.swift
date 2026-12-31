@@ -13,8 +13,8 @@ enum HayReelTheme {
     static let live = Color(red: 0.92, green: 0.28, blue: 0.32)
     static let border = Color(red: 0.78, green: 0.63, blue: 0.91).opacity(0.35)
 
-    static let guideRowHeight: CGFloat = 72
-    static let guideChannelWidth: CGFloat = 220
+    static let guideRowHeight: CGFloat = 88
+    static let guideChannelWidth: CGFloat = 240
     static let guidePointsPerMinute: CGFloat = 6
     static let shelfCardWidth: CGFloat = 360
     static let shelfCardHeight: CGFloat = 200

@@ -4,7 +4,10 @@ import SwiftUI
 /// mapping from `SportsFeedMapping` / `SportsHubPresentation` — fresh tvOS chrome.
 struct HayReelSportsStandingsSection: View {
     @Environment(HayReelSession.self) private var session
+    /// Groups the user has collapsed. Empty until standings arrive, then seeded
+    /// so favorite groups (or the first two) start expanded.
     @State private var collapsedGroups: Set<String> = []
+    @State private var seededStandingsID: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -40,6 +43,18 @@ struct HayReelSportsStandingsSection: View {
             }
         }
         .focusSection()
+        .onChange(of: session.standings?.league) { _, _ in
+            seedCollapsedGroupsIfNeeded(force: true)
+        }
+        .onChange(of: session.standings?.groups.map(\.id) ?? []) { _, _ in
+            seedCollapsedGroupsIfNeeded(force: false)
+        }
+        .onChange(of: session.favoriteTeams) { _, _ in
+            seedCollapsedGroupsIfNeeded(force: true)
+        }
+        .onAppear {
+            seedCollapsedGroupsIfNeeded(force: false)
+        }
     }
 
     private var standingsSubtitle: String? {
@@ -81,6 +96,12 @@ struct HayReelSportsStandingsSection: View {
 
     private func standingGroup(_ group: SportsStandingGroup, league: SportsLeague) -> some View {
         let collapsed = collapsedGroups.contains(group.id)
+        let preview = SportsHubPresentation.collapsedStandingPreview(
+            group: group,
+            league: league,
+            favoriteTeamKeys: session.favoriteTeams,
+            teamKey: SportsHubStore.teamKey
+        )
         return VStack(alignment: .leading, spacing: 12) {
             Button {
                 if collapsed {
@@ -94,7 +115,7 @@ struct HayReelSportsStandingsSection: View {
                         .font(.headline)
                         .foregroundStyle(HayReelTheme.textPrimary)
                     Spacer()
-                    Text(collapsed ? "Show" : "Hide")
+                    Text(collapsed ? "Show all" : "Hide")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(HayReelTheme.accent)
                     Text("\(group.teams.count)")
@@ -108,7 +129,19 @@ struct HayReelSportsStandingsSection: View {
             }
             .buttonStyle(.card)
 
-            if !collapsed {
+            if collapsed {
+                VStack(spacing: 8) {
+                    ForEach(preview, id: \.team.id) { row in
+                        standingRow(row.team, rank: row.rank, league: league)
+                    }
+                    if group.teams.count > preview.count {
+                        Text("+\(group.teams.count - preview.count) more — Show all to expand")
+                            .font(.caption)
+                            .foregroundStyle(HayReelTheme.textSecondary)
+                            .padding(.horizontal, 8)
+                    }
+                }
+            } else {
                 VStack(spacing: 8) {
                     ForEach(Array(group.teams.enumerated()), id: \.element.id) { index, team in
                         standingRow(team, rank: index + 1, league: league)
@@ -170,5 +203,22 @@ struct HayReelSportsStandingsSection: View {
                 )
             }
         }
+    }
+
+    private func seedCollapsedGroupsIfNeeded(force: Bool) {
+        guard let standings = session.standings else {
+            collapsedGroups = []
+            seededStandingsID = nil
+            return
+        }
+        let seedID = "\(standings.league.rawValue)|\(standings.groups.map(\.id).joined(separator: ","))"
+        guard force || seededStandingsID != seedID else { return }
+        let expanded = SportsHubPresentation.initiallyExpandedStandingGroupIDs(
+            in: standings,
+            favoriteTeamKeys: session.favoriteTeams,
+            teamKey: SportsHubStore.teamKey
+        )
+        collapsedGroups = Set(standings.groups.map(\.id)).subtracting(expanded)
+        seededStandingsID = seedID
     }
 }

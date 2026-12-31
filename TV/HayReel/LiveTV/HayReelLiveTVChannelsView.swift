@@ -170,10 +170,8 @@ struct HayReelLiveTVChannelsView: View {
 
     private func channelRow(_ channel: IPTVChannel) -> some View {
         let focused = focusedChannelID == channel.id
-        let current = session.currentProgram(for: channel, at: now)
-        let next = session.programs(for: channel)
-            .filter { $0.startDate > now }
-            .min(by: { $0.startDate < $1.startDate })
+        let cue = HayReelLiveTVPresentation.guideNowCue(
+            programs: session.programs(for: channel), at: now)
         return Button {
             focusedChannelID = channel.id
             session.tune(to: channel)
@@ -201,24 +199,25 @@ struct HayReelLiveTVChannelsView: View {
                 .frame(minWidth: 280, maxWidth: 360, alignment: .leading)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    if let current {
-                        let remaining = IPTVGuideProgramText.remaining(current, at: now)
+                    if let current = cue.current {
                         Text(
-                            "NOW · \(HayReelLiveTVPresentation.nowCaption(title: current.title, remaining: remaining))"
+                            "NOW · \(HayReelLiveTVPresentation.nowCaption(title: current.title, remaining: cue.remaining(at: now)))"
                         )
                         .font(.body.weight(.semibold))
                         .foregroundStyle(HayReelTheme.textPrimary)
                         .lineLimit(1)
-                        ProgressView(value: IPTVGuideProgramText.progress(current, at: now))
-                            .tint(HayReelTheme.live)
-                            .frame(maxWidth: 420)
+                        if let progress = cue.progress(at: now) {
+                            ProgressView(value: progress)
+                                .tint(HayReelTheme.live)
+                                .frame(maxWidth: 420)
+                        }
                     } else {
                         Text("No current listing")
                             .font(.body)
                             .foregroundStyle(HayReelTheme.textSecondary)
                     }
-                    if let next {
-                        Text("Next · \(next.startDate.formatted(date: .omitted, time: .shortened)) · \(next.title)")
+                    if let upNext = cue.upNextCaption {
+                        Text(upNext)
                             .font(.callout)
                             .foregroundStyle(HayReelTheme.textSecondary)
                             .lineLimit(1)
@@ -236,6 +235,7 @@ struct HayReelLiveTVChannelsView: View {
             )
         }
         .buttonStyle(.card)
+        .accessibilityLabel(channelRowAccessibility(channel: channel, cue: cue))
         .contextMenu {
             Button {
                 session.tune(to: channel)
@@ -259,5 +259,25 @@ struct HayReelLiveTVChannelsView: View {
         .onChange(of: focused) { _, isFocused in
             if isFocused { focusedChannelID = channel.id }
         }
+    }
+
+    private func channelRowAccessibility(
+        channel: IPTVChannel,
+        cue: HayReelLiveTVPresentation.GuideNowCue
+    ) -> String {
+        var parts = [channel.name, channel.category]
+        if session.isFavorite(channel) {
+            parts.append("Favorite")
+        }
+        if let current = cue.current {
+            let remaining = cue.remaining(at: now).map { " · \($0)" } ?? ""
+            parts.append("On now \(current.title)\(remaining)")
+        } else {
+            parts.append("No current listing")
+        }
+        if let upNext = cue.upNextCaption {
+            parts.append(upNext)
+        }
+        return parts.joined(separator: ". ")
     }
 }

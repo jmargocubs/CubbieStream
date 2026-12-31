@@ -13,13 +13,21 @@ struct HayReelLiveNowPlayingStrip: View {
     }
 
     private func strip(for channel: IPTVChannel) -> some View {
-        let program = session.liveSurfaceCurrentProgram(for: channel, at: now)
+        let programs = session.liveProgramSurface?.programs(for: channel)
+            ?? session.programs(for: channel)
+        let cue = HayReelLiveTVPresentation.guideNowCue(programs: programs, at: now)
+        let program = cue.current
+            ?? session.liveSurfaceCurrentProgram(for: channel, at: now)
             ?? session.currentProgram(for: channel, at: now)
         let remaining = program.map { HayReelLiveTVPresentation.remainingText(for: $0, at: now) }
         let subtitle = HayReelLiveTVPresentation.nowPlayingStripSubtitle(
             programTitle: program?.title,
             remaining: remaining
         )
+        let upNext = cue.upNextCaption
+            ?? HayReelLiveTVPresentation.upNextCaption(
+                for: HayReelLiveTVPresentation.upNextProgram(
+                    after: program, in: programs, at: now))
         return HStack(spacing: 20) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(HayReelLiveTVPresentation.nowPlayingStripEyebrow)
@@ -33,6 +41,12 @@ struct HayReelLiveNowPlayingStrip: View {
                     .font(.callout)
                     .foregroundStyle(HayReelTheme.textSecondary)
                     .lineLimit(1)
+                if let upNext {
+                    Text(upNext)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(HayReelTheme.accent)
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -91,6 +105,7 @@ struct HayReelLiveNowPlayingStrip: View {
                 channelName: channel.name,
                 programTitle: program?.title,
                 remaining: remaining,
+                upNextCaption: upNext,
                 isPlaying: session.player.isPlaying
             )
         )

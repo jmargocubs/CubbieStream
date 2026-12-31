@@ -298,15 +298,27 @@ struct HayReelSportsGameDetailsView: View {
                     .lineLimit(4)
             }
             if article.url != nil {
-                Text("Open on a phone or Mac — Apple TV cannot follow this link.")
-                    .font(.caption)
-                    .foregroundStyle(HayReelTheme.textSecondary)
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.caption.weight(.bold))
+                    Text("Article link ready — open on iPhone or Mac")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(HayReelTheme.highlight)
             }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(article.title)
+        .overlay {
+            if article.url != nil {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(HayReelTheme.accent.opacity(0.45), lineWidth: 1)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(SportsHubPresentation.newsAccessibilityLabel(for: article))
+        .accessibilityHint(article.url == nil ? "" : "Link available on a companion device")
+        .accessibilityIdentifier("hayreel.sports.newsCard")
     }
 }

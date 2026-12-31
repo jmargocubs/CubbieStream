@@ -162,6 +162,8 @@ struct HayReelHomeView: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 24) {
                     ForEach(channels.prefix(12)) { channel in
+                        let cue = HayReelLiveTVPresentation.guideNowCue(
+                            programs: session.programs(for: channel), at: .now)
                         Button {
                             session.tune(to: channel)
                         } label: {
@@ -173,10 +175,21 @@ struct HayReelHomeView: View {
                                     .font(.headline)
                                     .foregroundStyle(HayReelTheme.textPrimary)
                                     .lineLimit(2)
-                                if let program = session.currentProgram(for: channel) {
-                                    Text(program.title)
-                                        .font(.subheadline)
-                                        .foregroundStyle(HayReelTheme.textSecondary)
+                                if let current = cue.current {
+                                    Text(
+                                        HayReelLiveTVPresentation.nowCaption(
+                                            title: current.title,
+                                            remaining: cue.remaining(at: .now)
+                                        )
+                                    )
+                                    .font(.subheadline)
+                                    .foregroundStyle(HayReelTheme.textSecondary)
+                                    .lineLimit(2)
+                                }
+                                if let upNext = cue.upNextCaption {
+                                    Text(upNext)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(HayReelTheme.accent)
                                         .lineLimit(2)
                                 }
                             }

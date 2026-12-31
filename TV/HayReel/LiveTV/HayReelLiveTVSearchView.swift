@@ -140,7 +140,8 @@ struct HayReelLiveTVSearchView: View {
 
     private func channelResultRow(_ result: IPTVChannelSearchResult) -> some View {
         let channel = result.channel
-        let current = session.currentProgram(for: channel, at: now)
+        let cue = HayReelLiveTVPresentation.guideNowCue(
+            programs: session.programs(for: channel), at: now)
         return Button {
             session.tune(to: channel)
         } label: {
@@ -160,10 +161,28 @@ struct HayReelLiveTVSearchView: View {
                                 .foregroundStyle(HayReelTheme.highlight)
                         }
                     }
-                    Text(current?.title ?? channel.category)
+                    if let current = cue.current {
+                        Text(
+                            HayReelLiveTVPresentation.nowCaption(
+                                title: current.title,
+                                remaining: cue.remaining(at: now)
+                            )
+                        )
                         .font(.callout)
                         .foregroundStyle(HayReelTheme.textSecondary)
                         .lineLimit(1)
+                    } else {
+                        Text(channel.category)
+                            .font(.callout)
+                            .foregroundStyle(HayReelTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    if let upNext = cue.upNextCaption {
+                        Text(upNext)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(HayReelTheme.accent)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer()
                 if session.isFavorite(channel) {

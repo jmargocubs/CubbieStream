@@ -94,6 +94,8 @@ struct HayReelLiveTVGuideView: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 16) {
                         ForEach(session.favoriteChannels.prefix(20)) { channel in
+                            let cue = HayReelLiveTVPresentation.guideNowCue(
+                                programs: session.programs(for: channel), at: now)
                             Button {
                                 focusedChannelID = channel.id
                                 session.tune(to: channel)
@@ -111,27 +113,35 @@ struct HayReelLiveTVGuideView: View {
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(HayReelTheme.textPrimary)
                                         .lineLimit(1)
-                                    if let program = session.currentProgram(for: channel, at: now) {
-                                        let remaining = IPTVGuideProgramText.remaining(program, at: now)
+                                    if let current = cue.current {
                                         Text(
                                             HayReelLiveTVPresentation.nowCaption(
-                                                title: program.title,
-                                                remaining: remaining
+                                                title: current.title,
+                                                remaining: cue.remaining(at: now)
                                             )
                                         )
                                         .font(.caption)
                                         .foregroundStyle(HayReelTheme.textSecondary)
                                         .lineLimit(1)
-                                        ProgressView(value: IPTVGuideProgramText.progress(program, at: now))
-                                            .tint(HayReelTheme.live)
+                                        if let progress = cue.progress(at: now) {
+                                            ProgressView(value: progress)
+                                                .tint(HayReelTheme.live)
+                                        }
+                                    }
+                                    if let upNext = cue.upNextCaption {
+                                        Text(upNext)
+                                            .font(.caption2)
+                                            .foregroundStyle(HayReelTheme.accent)
+                                            .lineLimit(1)
                                     }
                                 }
                                 .padding(.horizontal, 18)
                                 .padding(.vertical, 12)
-                                .frame(width: 220, alignment: .leading)
+                                .frame(width: 240, alignment: .leading)
                                 .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             }
                             .buttonStyle(.card)
+                            .accessibilityLabel(favoriteRailAccessibility(channel: channel, cue: cue))
                         }
                     }
                     .padding(.horizontal, 60)
@@ -278,17 +288,19 @@ struct HayReelLiveTVGuideView: View {
 
     private func channelLabel(_ channel: IPTVChannel) -> some View {
         let focused = focusedChannelID == channel.id
-        let current = session.currentProgram(for: channel, at: now)
-        let remaining = current.map { IPTVGuideProgramText.remaining($0, at: now) }
-        let caption = current.map {
-            HayReelLiveTVPresentation.nowCaption(title: $0.title, remaining: remaining)
+        let cue = HayReelLiveTVPresentation.guideNowCue(
+            programs: session.programs(for: channel), at: now)
+        let caption = cue.current.map {
+            HayReelLiveTVPresentation.nowCaption(
+                title: $0.title,
+                remaining: cue.remaining(at: now)
+            )
         }
-        let progress = current.map { IPTVGuideProgramText.progress($0, at: now) } ?? 0
         return Button {
             session.tune(to: channel)
         } label: {
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text(channel.number ?? "—")
                             .font(.caption.monospacedDigit().weight(.bold))
@@ -308,9 +320,17 @@ struct HayReelLiveTVGuideView: View {
                             .font(.caption2)
                             .foregroundStyle(HayReelTheme.live)
                             .lineLimit(1)
-                        ProgressView(value: progress)
-                            .tint(HayReelTheme.live)
-                            .frame(maxWidth: 140)
+                        if let progress = cue.progress(at: now) {
+                            ProgressView(value: progress)
+                                .tint(HayReelTheme.live)
+                                .frame(maxWidth: 140)
+                        }
+                    }
+                    if let upNext = cue.upNextCaption {
+                        Text(upNext)
+                            .font(.caption2)
+                            .foregroundStyle(HayReelTheme.textSecondary)
+                            .lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
@@ -331,6 +351,44 @@ struct HayReelLiveTVGuideView: View {
         .focusedValue(\.hayReelFocusedChannelID, channel.id)
         .preference(key: HayReelFocusedChannelKey.self, value: focused ? channel.id : nil)
         .scaleEffect(focused ? 1.02 : 1)
+        .accessibilityLabel(channelColumnAccessibility(channel: channel, cue: cue))
+    }
+
+    private func favoriteRailAccessibility(
+        channel: IPTVChannel,
+        cue: HayReelLiveTVPresentation.GuideNowCue
+    ) -> String {
+        var parts = [channel.name]
+        if let current = cue.current {
+            let remaining = cue.remaining(at: now).map { " · \($0)" } ?? ""
+            parts.append("On now \(current.title)\(remaining)")
+        }
+        if let upNext = cue.upNextCaption {
+            parts.append(upNext)
+        }
+        return parts.joined(separator: ". ")
+    }
+
+    private func channelColumnAccessibility(
+        channel: IPTVChannel,
+        cue: HayReelLiveTVPresentation.GuideNowCue
+    ) -> String {
+        var parts: [String] = []
+        if let number = channel.number {
+            parts.append("Channel \(number)")
+        }
+        parts.append(channel.name)
+        if session.isFavorite(channel) {
+            parts.append("Favorite")
+        }
+        if let current = cue.current {
+            let remaining = cue.remaining(at: now).map { " · \($0)" } ?? ""
+            parts.append("On now \(current.title)\(remaining)")
+        }
+        if let upNext = cue.upNextCaption {
+            parts.append(upNext)
+        }
+        return parts.joined(separator: ". ")
     }
 
     private func programGrid(viewportWidth: CGFloat) -> some View {

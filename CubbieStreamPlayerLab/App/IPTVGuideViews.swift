@@ -220,11 +220,11 @@ struct IPTVGuideNowButton: View {
         Button(action: action) {
             Label("Now", systemImage: "clock.arrow.circlepath")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(HayReelColor.onSurface)
+                .foregroundStyle(IPTVPalette.textPrimary)
                 .padding(.horizontal, 14)
                 .frame(height: 40)
                 .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().stroke(HayReelColor.chromeRestingBorder, lineWidth: 1))
+                .overlay(Capsule().stroke(IPTVPalette.textSecondary.opacity(0.28), lineWidth: 1))
         }
         .accessibilityHint("Scrolls the guide to the current time")
     }
@@ -344,7 +344,9 @@ private struct IPTVGuideRow: View, Equatable {
 
     private var channelCell: some View {
         let nowTitle = airingNow?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        Button(action: onTuneChannel) {
+        let remaining = airingNow.map { IPTVGuideProgramText.remaining($0, at: now) }
+        let progress = airingNow.map { IPTVGuideProgramText.progress($0, at: now) }
+        return Button(action: onTuneChannel) {
             HStack(spacing: 8) {
                 Build111LiveTVLogoMark(channel: channel, size: metrics.logoSize)
                 VStack(alignment: .leading, spacing: 2) {
@@ -367,9 +369,31 @@ private struct IPTVGuideRow: View, Equatable {
                     .accessibilityHidden(true)
                     if !nowTitle.isEmpty {
                         Text(nowTitle)
-                            .font(.caption2)
-                            .foregroundStyle(IPTVPalette.textSecondary)
-                            .lineLimit(2)
+                            .font(.caption2.weight(isPlaying ? .semibold : .regular))
+                            .foregroundStyle(isPlaying ? IPTVPalette.textPrimary : IPTVPalette.textSecondary)
+                            .lineLimit(1)
+                        if let remaining {
+                            Text(remaining)
+                                .font(.caption2)
+                                .foregroundStyle(IPTVPalette.textSecondary)
+                                .lineLimit(1)
+                                .monospacedDigit()
+                        }
+                        if let progress {
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(IPTVPalette.textSecondary.opacity(0.25))
+                                    Capsule()
+                                        .fill(isPlaying
+                                              ? Build111LiveTVAccent.primaryText
+                                              : Build111LiveTVAccent.primary.opacity(0.85))
+                                        .frame(width: max(3, geo.size.width * progress))
+                                }
+                            }
+                            .frame(height: 3)
+                            .padding(.top, 1)
+                            .accessibilityHidden(true)
+                        }
                     }
                 }
                 Spacer(minLength: 0)
@@ -400,14 +424,16 @@ private struct IPTVGuideRow: View, Equatable {
                 Label(isFavorite ? "Remove from Favorites" : "Add to Favorites", systemImage: isFavorite ? "star.slash" : "star")
             }
         }
-        .accessibilityLabel(channelAccessibilityLabel(nowTitle: nowTitle))
+        .accessibilityLabel(channelAccessibilityLabel(nowTitle: nowTitle, remaining: remaining))
         .accessibilityHint(isFavorite ? "Favorite channel" : "")
         .accessibilityAddTraits(isPlaying ? .isSelected : [])
     }
 
-    private func channelAccessibilityLabel(nowTitle: String) -> String {
+    private func channelAccessibilityLabel(nowTitle: String, remaining: String?) -> String {
         var parts = [isPlaying ? "\(channel.name), playing now" : "Watch \(channel.name)"]
-        if !nowTitle.isEmpty { parts.append("now \(nowTitle)") }
+        if !nowTitle.isEmpty {
+            parts.append("now \(HayReelLiveTVPresentation.nowCaption(title: nowTitle, remaining: remaining))")
+        }
         if isFavorite { parts.append("favorite") }
         return parts.joined(separator: ", ")
     }

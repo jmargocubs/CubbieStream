@@ -1,0 +1,61 @@
+import Foundation
+
+@main
+struct HayReelLiveTVPresentationTests {
+    @MainActor static func main() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let provider = UUID(uuidString: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")!
+        func channel(_ id: String, stream: Bool = true) -> IPTVChannel {
+            IPTVChannel(
+                id: id, providerID: provider, guideID: id, name: id.uppercased(),
+                streamURL: stream ? URL(string: "https://stream.example.test/\(id).m3u8") : nil,
+                logoURL: nil, category: "News", number: nil)
+        }
+        let program = EPGProgram(
+            id: "p1", channelID: "espn", title: "SportsCenter",
+            startDate: now.addingTimeInterval(-1_800),
+            endDate: now.addingTimeInterval(1_200),
+            synopsis: nil)
+
+        precondition(IPTVGuideProgramText.progress(program, at: now) > 0.5)
+        precondition(IPTVGuideProgramText.remaining(program, at: now) == "20 min left")
+        precondition(
+            IPTVGuideProgramText.status(.current, program: program, now: now) == "On now · 20 min left")
+        precondition(
+            HayReelLiveTVPresentation.nowCaption(title: "SportsCenter", remaining: "20 min left")
+                == "SportsCenter · 20 min left")
+        precondition(
+            HayReelLiveTVPresentation.remainingText(end: now.addingTimeInterval(3_600), at: now)
+                == "1 hr left")
+        precondition(
+            HayReelLiveTVPresentation.remainingText(end: now.addingTimeInterval(3_900), at: now)
+                == "1 hr 5 min left")
+
+        precondition(HayReelLiveTVPresentation.TuneNotice.classify(nil) == nil)
+        precondition(HayReelLiveTVPresentation.TuneNotice.classify("  ") == nil)
+        precondition(
+            HayReelLiveTVPresentation.TuneNotice.classify("Trying next stream…")
+                == .failoverInProgress("Trying next stream…"))
+        precondition(
+            HayReelLiveTVPresentation.TuneNotice.classify("Playback failed")
+                == .failed("Playback failed"))
+        precondition(HayReelLiveTVPresentation.TuneNotice.classify("Playback failed")?.isFailure == true)
+
+        let a = channel("a")
+        let b = channel("b")
+        let dead = channel("dead", stream: false)
+        let c = channel("c")
+        precondition(
+            HayReelLiveTVPresentation.nextPlayableChannel(after: a, in: [a, dead, b, c])?.id == "b")
+        precondition(
+            HayReelLiveTVPresentation.nextPlayableChannel(after: c, in: [a, b, c]) == nil)
+        precondition(
+            HayReelLiveTVPresentation.failedTuneBannerTitle(channelName: "ESPN")
+                == "Couldn't play ESPN")
+        precondition(
+            HayReelLiveTVPresentation.failedTuneBannerTitle(channelName: "  ")
+                == "Couldn't play this channel")
+
+        print("HayReelLiveTVPresentationTests passed")
+    }
+}

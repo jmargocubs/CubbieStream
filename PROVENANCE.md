@@ -84,6 +84,10 @@ Sports Live Now match confidence (high/medium/low evidence ranking, Watch captio
 
 Sports Live Now diagnostics panel (active stream rank/confidence/evidence, failover note, score age) under Watch; pinned-score header shows refresh age; live-watch feed/detail poll every 30s (idle 120s) with soft detail refresh. Feature parity moved: Sports watching score freshness + stream diagnostics chrome.
 
+### Round 21 — 2026-12-30
+
+Live TV guide Now-row polish (channel-column + quick-tune remaining time + progress) and failed-tune banner (Retry / Try next / Dismiss) after failover exhaustion; watch-player Try another stream + failover note. `HayReelLiveTVPresentation` helpers; coordinator keeps final live error for banners. Feature parity moved: Live TV tune recovery chrome + Now-row progress.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files. 0 temporary `Silo*` UI typealiases.
@@ -92,4 +96,4 @@ Sports Live Now diagnostics panel (active stream rank/confidence/evidence, failo
 
 ## Next
 
-Live TV guide Now-row polish / failed-tune banner; provider-backed Listen catalogs; remote AI Understory provider.
+Live TV NOW PLAYING sticky strip while browsing guide; provider-backed Listen catalogs; remote AI Understory provider.

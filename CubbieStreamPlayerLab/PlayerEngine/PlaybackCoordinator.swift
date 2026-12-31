@@ -118,6 +118,8 @@ final class PlaybackCoordinator {
                         return
                     }
                 }
+                // Final failure stays visible for Live TV / Sports banners after the player closes.
+                self.pictureInPictureMessage = err
                 onStartupFailed?(err)
             })
     }

@@ -365,6 +365,7 @@ struct LiveTVView: View {
                         ForEach(channels) { channel in
                             let program = service.currentProgram(for: channel, at: now)
                             let nowTitle = program?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                            let remaining = program.map { IPTVGuideProgramText.remaining($0, at: now) }
                             let progress = program.map { IPTVGuideProgramText.progress($0, at: now) }
                             let isPlaying = playback.currentLiveChannel?.id == channel.id
                             Button {
@@ -385,10 +386,10 @@ struct LiveTVView: View {
                                         }
                                     }
                                     if !nowTitle.isEmpty {
-                                        Text(nowTitle)
+                                        Text(HayReelLiveTVPresentation.nowCaption(title: nowTitle, remaining: remaining))
                                             .font(.caption2)
                                             .foregroundStyle(IPTVPalette.textSecondary)
-                                            .lineLimit(1)
+                                            .lineLimit(2)
                                     }
                                     if let progress {
                                         GeometryReader { geo in
@@ -419,7 +420,7 @@ struct LiveTVView: View {
                             .accessibilityLabel(
                                 nowTitle.isEmpty
                                     ? "\(accessibilityName) \(channel.name)"
-                                    : "\(accessibilityName) \(channel.name), now \(nowTitle)"
+                                    : "\(accessibilityName) \(channel.name), now \(HayReelLiveTVPresentation.nowCaption(title: nowTitle, remaining: remaining))"
                             )
                         }
                     }
@@ -509,7 +510,56 @@ struct LiveTVView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20).padding(.bottom, 6)
+        } else if case .failed(let text)? = HayReelLiveTVPresentation.TuneNotice.classify(playback.pictureInPictureMessage) {
+            failedTuneBanner(text: text)
         }
+    }
+
+    /// Shown after a live tune exhausts failover (or has no stream) while browsing Guide / Channels.
+    private func failedTuneBanner(text: String) -> some View {
+        let channel = playback.currentLiveChannel
+        return VStack(alignment: .leading, spacing: 6) {
+            Label(
+                HayReelLiveTVPresentation.failedTuneBannerTitle(channelName: channel?.name),
+                systemImage: "exclamationmark.triangle.fill"
+            )
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.orange)
+            Text(text)
+                .font(.caption2)
+                .foregroundStyle(IPTVPalette.textSecondary)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                if let channel {
+                    Button("Retry") {
+                        open(channel, from: mode == .favorites ? .favorites : .guide)
+                    }
+                    .accessibilityIdentifier("iptv.live.tuneRetry")
+                }
+                if let channel,
+                   let next = HayReelLiveTVPresentation.nextPlayableChannel(
+                    after: channel, in: playback.liveChannels.isEmpty ? model.rows : playback.liveChannels
+                   ) {
+                    Button("Try next") {
+                        open(next, from: mode == .favorites ? .favorites : .guide)
+                    }
+                    .accessibilityIdentifier("iptv.live.tuneTryNext")
+                }
+                Button("Dismiss") {
+                    playback.pictureInPictureMessage = nil
+                }
+                .accessibilityIdentifier("iptv.live.tuneDismiss")
+            }
+            .font(.caption.weight(.bold))
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .tint(IPTVPalette.highlight)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 6)
+        .accessibilityIdentifier("iptv.live.tuneFailedBanner")
     }
 
     private func progressRow(_ text: String) -> some View {
@@ -1023,8 +1073,30 @@ struct IPTVChannelDetailView: View {
             if let error = playback.session?.errorMessage {
                 VStack(spacing: 12) {
                     Text(error).font(.caption).multilineTextAlignment(.center)
-                    Button("Retry") { play(activeChannel) }.buttonStyle(.borderedProminent)
-                }.padding(24)
+                    if let next = HayReelLiveTVPresentation.nextPlayableChannel(
+                        after: activeChannel,
+                        in: playback.liveChannels.isEmpty ? channelList : playback.liveChannels
+                    ) {
+                        Button("Try another stream") { play(next) }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("iptv.live.tryAnother")
+                        Button("Retry this channel") { play(activeChannel) }
+                            .buttonStyle(.bordered)
+                    } else {
+                        Button("Retry") { play(activeChannel) }.buttonStyle(.borderedProminent)
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(24)
+                .background(.black.opacity(0.78))
+            } else if case .failoverInProgress(let note)? =
+                        HayReelLiveTVPresentation.TuneNotice.classify(playback.pictureInPictureMessage) {
+                Text(note)
+                    .font(.caption2)
+                    .foregroundStyle(.white)
+                    .padding(8)
+                    .background(.black.opacity(0.65))
+                    .accessibilityIdentifier("iptv.live.failoverNote")
             }
             if controlsVisible {
                 VStack {

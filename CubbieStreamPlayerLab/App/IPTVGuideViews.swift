@@ -219,10 +219,13 @@ struct IPTVGuideNowButton: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Label("Now", systemImage: "clock").font(.caption.weight(.semibold))
-                .padding(.horizontal, 12).frame(height: 36)
-                .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().stroke(IPTVPalette.highlight.opacity(0.3), lineWidth: 1))
+            Label("Now", systemImage: "clock.arrow.circlepath")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(HayReelColor.onSurface)
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(HayReelColor.chromeRestingBorder, lineWidth: 1))
         }
         .accessibilityHint("Scrolls the guide to the current time")
     }

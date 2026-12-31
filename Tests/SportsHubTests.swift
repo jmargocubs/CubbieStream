@@ -757,6 +757,30 @@ struct SportsHubTests {
         precondition(SportsHubPresentation.scheduleTipOffBadge(for: liveScored, now: now) == nil)
         precondition(SportsHubPresentation.scheduleTipOffBadge(for: heatGame, now: now) == nil)
 
+        let factsLine = SportsHubPresentation.scheduleCardFactsLine(for: tipOffSoon, now: now)
+        precondition(factsLine?.contains("MSG") == true, factsLine ?? "nil")
+        precondition(factsLine?.contains("Listed: ESPN") == true, factsLine ?? "nil")
+        precondition(factsLine?.hasPrefix("Starts") != true, "facts omit countdown")
+        let competitionGame = SportsFeedGame(
+            id: "comp", league: .soccer, away: "Arsenal", home: "Chelsea",
+            start: now.addingTimeInterval(2 * 3_600), state: .scheduled,
+            awayScore: nil, homeScore: nil, status: nil, venue: "Emirates",
+            broadcast: "Peacock", source: "fixture", competition: "Premier League",
+            competitionKey: "eng.1", round: "Matchweek 18", playerIDs: [], sets: [],
+            channels: [])
+        let competitionFacts = SportsHubPresentation.scheduleCardFactsLine(
+            for: competitionGame, now: now)
+        precondition(competitionFacts?.contains("Premier League") == true, competitionFacts ?? "nil")
+        precondition(competitionFacts?.contains("Matchweek 18") == true, competitionFacts ?? "nil")
+        precondition(
+            SportsHubPresentation.scheduleCardMatchLine(for: tipOffSoon, now: now)
+                == factsLine)
+        precondition(
+            SportsHubPresentation.scheduleCardMatchLine(for: liveScored, now: now)
+                == SportsHubPresentation.liveNowMatchLine(for: liveScored))
+        precondition(
+            SportsHubPresentation.scheduleCardFactsLine(for: liveScored, now: now) == nil)
+
         print("SportsHubTests passed")
     }
 }

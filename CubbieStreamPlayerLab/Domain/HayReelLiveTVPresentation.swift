@@ -694,4 +694,158 @@ enum HayReelLiveTVPresentation {
             upNextCaption: cue.upNextCaption,
             thenCaption: cue.thenCaption)
     }
+
+    // MARK: - Channel number keypad
+
+    /// Max digits kept in the living-room channel-number buffer.
+    static var channelNumberEntryMaxDigits: Int { 5 }
+
+    /// Auto-tune delay after the last digit when the buffer resolves uniquely.
+    static var channelNumberSettleSeconds: Double { 1.4 }
+
+    /// Result of matching a digit buffer against numbered channels.
+    enum ChannelNumberMatch: Equatable, Sendable {
+        case none
+        case exact(IPTVChannel)
+        case prefix(IPTVChannel)
+        case ambiguous(Int)
+
+        var channel: IPTVChannel? {
+            switch self {
+            case .exact(let channel), .prefix(let channel): return channel
+            case .none, .ambiguous: return nil
+            }
+        }
+
+        var isUnique: Bool {
+            switch self {
+            case .exact, .prefix: return true
+            case .none, .ambiguous: return false
+            }
+        }
+
+        var shouldAutoTune: Bool {
+            if case .exact = self { return true }
+            return false
+        }
+    }
+
+    /// HUD model for the on-screen channel-number pad / settle preview.
+    struct ChannelNumberEntry: Equatable, Sendable {
+        let digits: String
+        let match: ChannelNumberMatch
+
+        var displayDigits: String {
+            channelNumberDisplay(digits)
+        }
+
+        var matchedChannelName: String? {
+            match.channel?.name
+        }
+
+        var statusLine: String {
+            switch match {
+            case .none:
+                return digits.isEmpty ? "Enter a channel number" : "No channel \(displayDigits)"
+            case .exact(let channel):
+                let number = channel.number.map { "#\($0)" } ?? displayDigits
+                return "Tune \(number) · \(channel.name)"
+            case .prefix(let channel):
+                let number = channel.number.map { "#\($0)" } ?? displayDigits
+                return "Matching \(number) · \(channel.name)"
+            case .ambiguous(let count):
+                return "\(count) channels start with \(displayDigits)"
+            }
+        }
+
+        var accessibilityLabel: String {
+            if digits.isEmpty {
+                return "Channel number entry. \(statusLine)"
+            }
+            return "Channel \(displayDigits). \(statusLine)"
+        }
+    }
+
+    /// Keep only digits and clamp to `channelNumberEntryMaxDigits`.
+    static func normalizeChannelNumberDigits(_ raw: String) -> String {
+        let digits = raw.filter(\.isNumber)
+        return String(digits.prefix(channelNumberEntryMaxDigits))
+    }
+
+    /// Append one digit (0–9). Ignores non-digits and overflow past the max length.
+    static func appendChannelNumberDigit(buffer: String, digit: String) -> String {
+        let next = normalizeChannelNumberDigits(digit)
+        guard next.count == 1 else { return normalizeChannelNumberDigits(buffer) }
+        return normalizeChannelNumberDigits(buffer + next)
+    }
+
+    /// Delete the trailing digit from the buffer.
+    static func deleteChannelNumberDigit(buffer: String) -> String {
+        let normalized = normalizeChannelNumberDigits(buffer)
+        guard !normalized.isEmpty else { return "" }
+        return String(normalized.dropLast())
+    }
+
+    /// Large HUD digits; placeholder when the buffer is empty.
+    static func channelNumberDisplay(_ buffer: String) -> String {
+        let normalized = normalizeChannelNumberDigits(buffer)
+        return normalized.isEmpty ? "—" : normalized
+    }
+
+    /// Exact number match preferred; otherwise a unique digit-prefix among numbered channels.
+    /// Unplayable channels (no stream) are skipped when a playable alternative matches equally.
+    static func matchChannelNumber(
+        _ raw: String,
+        in channels: [IPTVChannel],
+        preferPlayable: Bool = true
+    ) -> ChannelNumberMatch {
+        let digits = normalizeChannelNumberDigits(raw)
+        guard !digits.isEmpty else { return .none }
+
+        let numbered = channels.compactMap { channel -> (IPTVChannel, String)? in
+            guard let number = channel.number else { return nil }
+            let normalized = normalizeChannelNumberDigits(number)
+            guard !normalized.isEmpty else { return nil }
+            return (channel, normalized)
+        }
+
+        func prefer(_ candidates: [IPTVChannel]) -> [IPTVChannel] {
+            guard preferPlayable else { return candidates }
+            let playable = candidates.filter { $0.streamURL != nil }
+            return playable.isEmpty ? candidates : playable
+        }
+
+        let exact = prefer(numbered.filter { $0.1 == digits }.map(\.0))
+        if let channel = exact.first {
+            return exact.count == 1 ? .exact(channel) : .ambiguous(exact.count)
+        }
+
+        let prefixes = prefer(numbered.filter { $0.1.hasPrefix(digits) }.map(\.0))
+        if prefixes.isEmpty { return .none }
+        if prefixes.count == 1, let channel = prefixes.first {
+            return .prefix(channel)
+        }
+        return .ambiguous(prefixes.count)
+    }
+
+    static func channelNumberEntry(
+        digits: String,
+        in channels: [IPTVChannel],
+        preferPlayable: Bool = true
+    ) -> ChannelNumberEntry {
+        ChannelNumberEntry(
+            digits: normalizeChannelNumberDigits(digits),
+            match: matchChannelNumber(digits, in: channels, preferPlayable: preferPlayable)
+        )
+    }
+
+    /// Channel to tune when the entry settles (exact unique only).
+    static func settledChannel(
+        for digits: String,
+        in channels: [IPTVChannel],
+        preferPlayable: Bool = true
+    ) -> IPTVChannel? {
+        let match = matchChannelNumber(digits, in: channels, preferPlayable: preferPlayable)
+        return match.shouldAutoTune ? match.channel : nil
+    }
 }

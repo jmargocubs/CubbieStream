@@ -516,7 +516,7 @@ struct HayReelSportsHubView: View {
                                 title: game.title,
                                 detail: scoreLine(for: game),
                                 badge: scheduleBadge(for: game),
-                                matchLine: SportsHubPresentation.liveNowMatchLine(for: game),
+                                matchLine: SportsHubPresentation.scheduleCardMatchLine(for: game),
                                 matchEmphasis: game.bestStreamConfidence == .high
                                     || SportsHubPresentation.gameInvolvesFavorite(
                                         game,
@@ -527,6 +527,8 @@ struct HayReelSportsHubView: View {
                                         game,
                                         favoriteLeagueIDs: session.favoriteLeagues
                                     )
+                                    || (!(game.isLive || game.state == .final)
+                                        && SportsHubPresentation.scheduleCardFactsLine(for: game) != nil)
                             ) {
                                 session.openSportsDetail(game: game)
                             }

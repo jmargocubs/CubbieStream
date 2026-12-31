@@ -17,6 +17,7 @@ struct HayReelLiveTVGuideView: View {
     @State private var channelZapPeek: HayReelLiveTVPresentation.ChannelZapPeek?
     @State private var channelZapPeekProgress: Double = 0
     @State private var channelZapSettleTask: Task<Void, Never>?
+    @State private var showsChannelNumberPad = false
     @FocusState private var searchFocused: Bool
     @FocusState private var focusedListChannelID: String?
 
@@ -45,8 +46,22 @@ struct HayReelLiveTVGuideView: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
                 .allowsHitTesting(false)
             }
+
+            if showsChannelNumberPad {
+                HayReelChannelNumberPadOverlay(
+                    channels: session.channels,
+                    onTune: { channel in
+                        focusedChannelID = channel.id
+                        session.tune(to: channel)
+                    },
+                    onClose: { showsChannelNumberPad = false }
+                )
+                .transition(.opacity)
+                .zIndex(20)
+            }
         }
         .animation(.easeOut(duration: 0.16), value: channelZapPeek?.channelName)
+        .animation(.easeOut(duration: 0.18), value: showsChannelNumberPad)
         .background(HayReelBackdrop())
         .navigationTitle("Live TV")
         .onReceive(clock) { date in
@@ -101,6 +116,15 @@ struct HayReelLiveTVGuideView: View {
             }
             Spacer()
             guideModePicker
+            Button {
+                showsChannelNumberPad = true
+            } label: {
+                Label("Ch #", systemImage: "number")
+                    .font(.headline)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityLabel("Enter channel number")
+            .accessibilityIdentifier("hayreel.live.guide.channelPad")
             Button {
                 session.requestGuideJumpToNow(channelID: focusedChannelID ?? session.recentChannelIDs.first)
             } label: {

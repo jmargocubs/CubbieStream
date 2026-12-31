@@ -379,6 +379,71 @@ struct HayReelLiveTVPresentationTests {
         precondition(emptyBrowse.nowLine == nil)
         precondition(!emptyBrowse.hasListing)
 
+        precondition(HayReelLiveTVPresentation.channelNumberEntryMaxDigits == 5)
+        precondition(HayReelLiveTVPresentation.channelNumberSettleSeconds > 0)
+        precondition(HayReelLiveTVPresentation.normalizeChannelNumberDigits(" 12a3 ") == "123")
+        precondition(HayReelLiveTVPresentation.normalizeChannelNumberDigits("123456") == "12345")
+        precondition(
+            HayReelLiveTVPresentation.appendChannelNumberDigit(buffer: "12", digit: "3") == "123")
+        precondition(
+            HayReelLiveTVPresentation.appendChannelNumberDigit(buffer: "12345", digit: "6")
+                == "12345")
+        precondition(
+            HayReelLiveTVPresentation.deleteChannelNumberDigit(buffer: "206") == "20")
+        precondition(HayReelLiveTVPresentation.channelNumberDisplay("") == "—")
+        precondition(HayReelLiveTVPresentation.channelNumberDisplay("206") == "206")
+
+        let numberedESPN = IPTVChannel(
+            id: "espn", providerID: provider, guideID: "espn", name: "ESPN",
+            streamURL: URL(string: "https://stream.example.test/espn.m3u8"),
+            logoURL: nil, category: "Sports", number: "206")
+        let numberedESPN2 = IPTVChannel(
+            id: "espn2", providerID: provider, guideID: "espn2", name: "ESPN2",
+            streamURL: URL(string: "https://stream.example.test/espn2.m3u8"),
+            logoURL: nil, category: "Sports", number: "207")
+        let deadNumbered = IPTVChannel(
+            id: "dead206", providerID: provider, guideID: "dead206", name: "Dead 206",
+            streamURL: nil, logoURL: nil, category: "Sports", number: "206")
+        let catalog = [numberedESPN, numberedESPN2, deadNumbered, fox, cnn]
+
+        precondition(
+            HayReelLiveTVPresentation.matchChannelNumber("206", in: catalog) == .exact(numberedESPN),
+            "exact prefers the playable twin")
+        if case .ambiguous(let count) =
+            HayReelLiveTVPresentation.matchChannelNumber("20", in: catalog)
+        {
+            precondition(count == 2, "shared prefix stays ambiguous")
+        } else {
+            precondition(false, "expected ambiguous match for prefix 20")
+        }
+        precondition(
+            HayReelLiveTVPresentation.matchChannelNumber("207", in: catalog) == .exact(numberedESPN2))
+        precondition(
+            HayReelLiveTVPresentation.matchChannelNumber("999", in: catalog) == .none)
+        let uniquePrefix = HayReelLiveTVPresentation.matchChannelNumber(
+            "10", in: [cnn]) // CNN is 100
+        if case .prefix(let channel) = uniquePrefix {
+            precondition(channel.id == "cnn")
+        } else {
+            precondition(false, "unique digit prefix should resolve to CNN")
+        }
+        precondition(
+            HayReelLiveTVPresentation.settledChannel(for: "10", in: [cnn]) == nil,
+            "prefix-only matches wait for Tune / more digits")
+        let entry = HayReelLiveTVPresentation.channelNumberEntry(digits: "206", in: catalog)
+        precondition(entry.displayDigits == "206")
+        precondition(entry.matchedChannelName == "ESPN")
+        precondition(entry.statusLine.contains("Tune"))
+        precondition(entry.accessibilityLabel.contains("Channel 206"))
+        precondition(
+            HayReelLiveTVPresentation.settledChannel(for: "206", in: catalog)?.id == "espn")
+        precondition(
+            HayReelLiveTVPresentation.settledChannel(for: "20", in: catalog) == nil,
+            "ambiguous buffers do not auto-tune")
+        let emptyEntry = HayReelLiveTVPresentation.channelNumberEntry(digits: "", in: catalog)
+        precondition(emptyEntry.displayDigits == "—")
+        precondition(emptyEntry.statusLine.contains("Enter"))
+
         print("HayReelLiveTVPresentationTests passed")
     }
 }

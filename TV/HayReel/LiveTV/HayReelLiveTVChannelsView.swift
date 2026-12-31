@@ -11,6 +11,7 @@ struct HayReelLiveTVChannelsView: View {
     @State private var focusedChannelID: String?
     /// Skim the list to Recently Watched order (intersects Favorites / category when active).
     @State private var recentsOnly = false
+    @State private var showsChannelNumberPad = false
 
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
@@ -44,12 +45,28 @@ struct HayReelLiveTVChannelsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            recentsRail
-            categoryStrip
-            channelBody
+        ZStack {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                recentsRail
+                categoryStrip
+                channelBody
+            }
+
+            if showsChannelNumberPad {
+                HayReelChannelNumberPadOverlay(
+                    channels: session.channels,
+                    onTune: { channel in
+                        focusedChannelID = channel.id
+                        session.tune(to: channel)
+                    },
+                    onClose: { showsChannelNumberPad = false }
+                )
+                .transition(.opacity)
+                .zIndex(20)
+            }
         }
+        .animation(.easeOut(duration: 0.18), value: showsChannelNumberPad)
         .onReceive(clock) { now = $0 }
         .onChange(of: session.guideCategory) { _, _ in
             pager.reset()
@@ -85,6 +102,15 @@ struct HayReelLiveTVChannelsView: View {
                     .foregroundStyle(HayReelTheme.textSecondary)
             }
             Spacer()
+            Button {
+                showsChannelNumberPad = true
+            } label: {
+                Label("Ch #", systemImage: "number")
+                    .font(.headline)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityLabel("Enter channel number")
+            .accessibilityIdentifier("hayreel.live.channels.channelPad")
             if session.guideCategory != nil || recentsOnly {
                 Button("Clear Filters") {
                     recentsOnly = false

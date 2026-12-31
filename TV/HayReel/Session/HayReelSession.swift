@@ -1017,6 +1017,19 @@ final class HayReelSession {
         presentWatch(.live(channelID: channel.id))
     }
 
+    /// Resolve a channel-number buffer against the full catalog (exact, then unique prefix).
+    func channel(matchingNumber digits: String) -> IPTVChannel? {
+        HayReelLiveTVPresentation.matchChannelNumber(digits, in: channels).channel
+    }
+
+    /// Tune by channel number when the buffer resolves to a unique channel.
+    @discardableResult
+    func tuneByChannelNumber(_ digits: String, autoFailover: Bool = true) -> Bool {
+        guard let channel = channel(matchingNumber: digits) else { return false }
+        tune(to: channel, autoFailover: autoFailover)
+        return true
+    }
+
     func zap(offset: Int) {
         guard playback?.supportsChannelZap != false else { return }
         let channelID: String?

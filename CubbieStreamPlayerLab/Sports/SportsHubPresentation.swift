@@ -332,6 +332,25 @@ enum SportsHubPresentation {
         return nil
     }
 
+    /// Secondary schedule-card facts under the tip-off detail (venue / listing / competition).
+    /// Omits countdown — that already lives in `scheduleCardDetail`.
+    static func scheduleCardFactsLine(for game: SportsFeedGame, now: Date = .now) -> String? {
+        guard !game.isLive, game.state != .final else { return nil }
+        let facts = pregameFacts(for: game, now: now).filter { line in
+            !line.hasPrefix("Starts in") && line != "Starts tomorrow"
+        }
+        guard !facts.isEmpty else { return nil }
+        return facts.joined(separator: " · ")
+    }
+
+    /// Living-room schedule shelf evidence line: live match confidence, else pregame facts.
+    static func scheduleCardMatchLine(for game: SportsFeedGame, now: Date = .now) -> String? {
+        if game.isLive || game.state == .final || game.awayScore != nil || game.homeScore != nil {
+            return liveNowMatchLine(for: game)
+        }
+        return scheduleCardFactsLine(for: game, now: now)
+    }
+
     static func filteredPlayers(
         _ players: [SportsFeedDetail.Player],
         filter: BoxScoreTeam,

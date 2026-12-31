@@ -69,4 +69,41 @@ enum HayReelLiveTVPresentation {
         if name.isEmpty { return "Couldn't play this channel" }
         return "Couldn't play \(name)"
     }
+
+    /// Sticky NOW PLAYING chrome while browsing Live TV away from the watch cover.
+    /// Shown for mini / PiP live sessions; hidden while the watch cover owns the session.
+    static func showsNowPlayingStrip(
+        presentation: PlaybackPresentation,
+        hasLiveChannel: Bool,
+        watchCoverPresented: Bool
+    ) -> Bool {
+        guard hasLiveChannel, !watchCoverPresented else { return false }
+        switch presentation {
+        case .mini, .pictureInPicture: return true
+        case .inactive, .inline, .fullscreen: return false
+        }
+    }
+
+    /// Eyebrow label above the channel name on the sticky strip.
+    static var nowPlayingStripEyebrow: String { "NOW PLAYING" }
+
+    /// Second line under the channel name (program + remaining, or a fallback).
+    static func nowPlayingStripSubtitle(programTitle: String?, remaining: String?) -> String {
+        let title = programTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !title.isEmpty {
+            return nowCaption(title: title, remaining: remaining)
+        }
+        return remaining ?? "Live"
+    }
+
+    static func nowPlayingStripAccessibilityLabel(
+        channelName: String,
+        programTitle: String?,
+        remaining: String?,
+        isPlaying: Bool
+    ) -> String {
+        let subtitle = nowPlayingStripSubtitle(programTitle: programTitle, remaining: remaining)
+        let state = isPlaying ? "Playing" : "Paused"
+        return "\(nowPlayingStripEyebrow). \(channelName). \(subtitle). \(state)"
+    }
 }

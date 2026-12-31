@@ -88,6 +88,10 @@ Sports Live Now diagnostics panel (active stream rank/confidence/evidence, failo
 
 Live TV guide Now-row polish (channel-column + quick-tune remaining time + progress) and failed-tune banner (Retry / Try next / Dismiss) after failover exhaustion; watch-player Try another stream + failover note. `HayReelLiveTVPresentation` helpers; coordinator keeps final live error for banners. Feature parity moved: Live TV tune recovery chrome + Now-row progress.
 
+### Round 22 — 2026-12-30
+
+Live TV NOW PLAYING sticky strip while browsing Home/Guide/Channels with mini or PiP live playback (hidden under the watch cover). Return opens watch; Guide jumps to the playing channel row; play/pause + stop. Presentation helpers + host tests. Feature parity moved: Live TV continue-watching chrome while browsing the guide.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files. 0 temporary `Silo*` UI typealiases.
@@ -96,4 +100,4 @@ Live TV guide Now-row polish (channel-column + quick-tune remaining time + progr
 
 ## Next
 
-Live TV NOW PLAYING sticky strip while browsing guide; provider-backed Listen catalogs; remote AI Understory provider.
+Provider-backed Listen catalogs; remote AI Understory provider; Sports Hub polish as needed.

@@ -56,6 +56,43 @@ struct HayReelLiveTVPresentationTests {
             HayReelLiveTVPresentation.failedTuneBannerTitle(channelName: "  ")
                 == "Couldn't play this channel")
 
+        precondition(
+            HayReelLiveTVPresentation.showsNowPlayingStrip(
+                presentation: .mini, hasLiveChannel: true, watchCoverPresented: false))
+        precondition(
+            HayReelLiveTVPresentation.showsNowPlayingStrip(
+                presentation: .pictureInPicture, hasLiveChannel: true, watchCoverPresented: false))
+        precondition(
+            !HayReelLiveTVPresentation.showsNowPlayingStrip(
+                presentation: .mini, hasLiveChannel: true, watchCoverPresented: true))
+        precondition(
+            !HayReelLiveTVPresentation.showsNowPlayingStrip(
+                presentation: .fullscreen, hasLiveChannel: true, watchCoverPresented: false))
+        precondition(
+            !HayReelLiveTVPresentation.showsNowPlayingStrip(
+                presentation: .inline, hasLiveChannel: true, watchCoverPresented: false))
+        precondition(
+            !HayReelLiveTVPresentation.showsNowPlayingStrip(
+                presentation: .mini, hasLiveChannel: false, watchCoverPresented: false))
+
+        precondition(HayReelLiveTVPresentation.nowPlayingStripEyebrow == "NOW PLAYING")
+        precondition(
+            HayReelLiveTVPresentation.nowPlayingStripSubtitle(
+                programTitle: "SportsCenter", remaining: "20 min left")
+                == "SportsCenter · 20 min left")
+        precondition(
+            HayReelLiveTVPresentation.nowPlayingStripSubtitle(programTitle: nil, remaining: nil)
+                == "Live")
+        precondition(
+            HayReelLiveTVPresentation.nowPlayingStripAccessibilityLabel(
+                channelName: "ESPN", programTitle: "SportsCenter",
+                remaining: "20 min left", isPlaying: true)
+                == "NOW PLAYING. ESPN. SportsCenter · 20 min left. Playing")
+        precondition(
+            HayReelLiveTVPresentation.nowPlayingStripAccessibilityLabel(
+                channelName: "ESPN", programTitle: nil, remaining: nil, isPlaying: false)
+                == "NOW PLAYING. ESPN. Live. Paused")
+
         print("HayReelLiveTVPresentationTests passed")
     }
 }

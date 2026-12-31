@@ -59,6 +59,7 @@ struct LiveTVView: View {
             }
             home
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { nowPlayingStrip }
         .kyroBottomClearance(base: 4)
         .background(IPTVPalette.background)
         .toolbar(.hidden, for: .navigationBar)
@@ -68,6 +69,7 @@ struct LiveTVView: View {
             get: { mode != .home }, set: { if !$0 { mode = .home } }
         )) {
             content
+                .safeAreaInset(edge: .bottom, spacing: 0) { nowPlayingStrip }
                 .background(IPTVPalette.background)
                 .navigationTitle(mode == .channels ? (model.category ?? "Channels") : mode.rawValue)
                 .navigationBarTitleDisplayMode(.inline)
@@ -560,6 +562,146 @@ struct LiveTVView: View {
         .padding(.horizontal, 20)
         .padding(.bottom, 6)
         .accessibilityIdentifier("iptv.live.tuneFailedBanner")
+    }
+
+    // MARK: NOW PLAYING sticky strip
+
+    /// Full-width sticky chrome while Live TV continues in mini/PiP and the watch cover is closed.
+    @ViewBuilder private var nowPlayingStrip: some View {
+        let channel = playback.currentLiveChannel
+        let visible = HayReelLiveTVPresentation.showsNowPlayingStrip(
+            presentation: playback.presentation,
+            hasLiveChannel: channel != nil,
+            watchCoverPresented: route != nil)
+        if visible, let channel {
+            TimelineView(.everyMinute) { context in
+                let now = context.date
+                let program = service.currentProgram(for: channel, at: now)
+                let title = program?.title
+                let remaining = program.map { IPTVGuideProgramText.remaining($0, at: now) }
+                let progress = program.map { IPTVGuideProgramText.progress($0, at: now) }
+                let isPlaying = playback.session?.isPlaying == true
+                nowPlayingStripContent(
+                    channel: channel,
+                    programTitle: title,
+                    remaining: remaining,
+                    progress: progress,
+                    isPlaying: isPlaying)
+            }
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    private func nowPlayingStripContent(
+        channel: IPTVChannel,
+        programTitle: String?,
+        remaining: String?,
+        progress: Double?,
+        isPlaying: Bool
+    ) -> some View {
+        let subtitle = HayReelLiveTVPresentation.nowPlayingStripSubtitle(
+            programTitle: programTitle, remaining: remaining)
+        return HStack(alignment: .center, spacing: 12) {
+            Button {
+                open(channel, from: mode == .favorites ? .favorites : (mode == .home ? .home : .guide))
+            } label: {
+                HStack(alignment: .center, spacing: 10) {
+                    ZStack {
+                        IPTVChannelArtwork(channel: channel)
+                            .frame(width: 44, height: 36)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        Circle()
+                            .fill(Build111LiveTVAccent.live)
+                            .frame(width: 8, height: 8)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .offset(x: -2, y: -2)
+                    }
+                    .frame(width: 44, height: 36)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(HayReelLiveTVPresentation.nowPlayingStripEyebrow)
+                            .font(.caption2.bold())
+                            .tracking(1.0)
+                            .foregroundStyle(Build111LiveTVAccent.live)
+                        Text(channel.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(IPTVPalette.textPrimary)
+                            .lineLimit(1)
+                        Text(subtitle)
+                            .font(.caption2)
+                            .foregroundStyle(IPTVPalette.textSecondary)
+                            .lineLimit(1)
+                        if let progress {
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(IPTVPalette.textSecondary.opacity(0.25))
+                                    Capsule().fill(Build111LiveTVAccent.primaryText)
+                                        .frame(width: geo.size.width * progress)
+                                }
+                            }
+                            .frame(height: 3)
+                            .padding(.top, 2)
+                            .accessibilityHidden(true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(
+                HayReelLiveTVPresentation.nowPlayingStripAccessibilityLabel(
+                    channelName: channel.name,
+                    programTitle: programTitle,
+                    remaining: remaining,
+                    isPlaying: isPlaying)
+            )
+            .accessibilityHint("Opens the watch screen for this channel")
+            .accessibilityIdentifier("iptv.live.nowPlayingStrip.return")
+
+            HStack(spacing: 4) {
+                Button {
+                    guideMode = .grid
+                    model.requestJumpToNow(channelID: channel.id)
+                    mode = .guide
+                } label: {
+                    Image(systemName: "calendar.day.timeline.left")
+                        .frame(width: 40, height: 40)
+                }
+                .accessibilityLabel("Jump to channel in guide")
+                .accessibilityIdentifier("iptv.live.nowPlayingStrip.guide")
+
+                Button {
+                    playback.session?.togglePlayPause()
+                } label: {
+                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                        .frame(width: 40, height: 40)
+                }
+                .accessibilityLabel(isPlaying ? "Pause" : "Play")
+                .accessibilityIdentifier("iptv.live.nowPlayingStrip.playPause")
+
+                Button {
+                    playback.close()
+                } label: {
+                    Image(systemName: "xmark")
+                        .frame(width: 40, height: 40)
+                }
+                .accessibilityLabel("Stop playback")
+                .accessibilityIdentifier("iptv.live.nowPlayingStrip.stop")
+            }
+            .font(.body.weight(.semibold))
+            .foregroundStyle(IPTVPalette.textPrimary)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(IPTVPalette.surface.opacity(0.96))
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(IPTVPalette.textSecondary.opacity(0.22))
+                .frame(height: 1)
+        }
+        .accessibilityIdentifier("iptv.live.nowPlayingStrip")
     }
 
     private func progressRow(_ text: String) -> some View {

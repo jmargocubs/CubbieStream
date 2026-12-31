@@ -2,11 +2,35 @@ import SwiftUI
 
 /// Compact in-player Sports score bug for Apple TV.
 /// Fresh overlay over `SportsHubPresentation.ScoreBug` — stays readable while chrome hides.
+/// When `onOpenGame` is set, focus/select opens the in-player Game tab.
 struct HayReelSportsScoreBug: View {
     let bug: SportsHubPresentation.ScoreBug
     var compact: Bool = false
+    var onOpenGame: (() -> Void)? = nil
 
     var body: some View {
+        Group {
+            if let onOpenGame {
+                Button(action: onOpenGame) {
+                    bugChrome
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(SportsHubPresentation.scoreBugOpenGameHint)
+            } else {
+                bugChrome
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            onOpenGame == nil
+                ? bug.accessibilityLabel
+                : SportsHubPresentation.scoreBugInteractiveAccessibilityLabel(for: bug)
+        )
+        .accessibilityAddTraits(onOpenGame == nil ? [] : .isButton)
+        .accessibilityIdentifier("hayreel.sports.scoreBug")
+    }
+
+    private var bugChrome: some View {
         VStack(alignment: .trailing, spacing: compact ? 6 : 8) {
             HStack(spacing: 8) {
                 Text(bug.leagueLabel)
@@ -50,9 +74,6 @@ struct HayReelSportsScoreBug: View {
                     lineWidth: 1
                 )
         )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(bug.accessibilityLabel)
-        .accessibilityIdentifier("hayreel.sports.scoreBug")
     }
 
     private func teamColumn(name: String, score: String?) -> some View {

@@ -49,8 +49,15 @@ struct HayReelPlaybackView: View {
                             HayReelLiveWatchHUD(hud: hud)
                             Spacer(minLength: 16)
                             VStack(alignment: .trailing, spacing: 12) {
-                                if let bug = session.sportsScoreBug, showsGameChrome {
-                                    HayReelSportsScoreBug(bug: bug)
+                                if let bug = session.sportsScoreBug,
+                                   SportsHubPresentation.scoreBugOpensGameTab(
+                                       hasSportsWatchChrome: showsGameChrome,
+                                       bug: bug
+                                   ) {
+                                    HayReelSportsScoreBug(
+                                        bug: bug,
+                                        onOpenGame: openSportsGameFromScoreBug
+                                    )
                                 }
                                 engineBadge
                             }
@@ -94,6 +101,7 @@ struct HayReelPlaybackView: View {
             }
 
             // Persistent Sports score bug while chrome is hidden on the Player tab.
+            // Focus/select still opens Game so the living-room bug is a real control.
             if !chromeVisible,
                watchTab == .player,
                showsGameChrome,
@@ -105,13 +113,16 @@ struct HayReelPlaybackView: View {
                 VStack {
                     HStack {
                         Spacer(minLength: 0)
-                        HayReelSportsScoreBug(bug: bug, compact: true)
+                        HayReelSportsScoreBug(
+                            bug: bug,
+                            compact: true,
+                            onOpenGame: openSportsGameFromScoreBug
+                        )
                     }
                     Spacer(minLength: 0)
                 }
                 .padding(48)
                 .transition(.opacity)
-                .allowsHitTesting(false)
                 .zIndex(5)
             }
 
@@ -379,12 +390,29 @@ struct HayReelPlaybackView: View {
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 12) {
-                if let bug = session.sportsScoreBug, showsGameChrome {
-                    HayReelSportsScoreBug(bug: bug, compact: true)
+                if let bug = session.sportsScoreBug,
+                   SportsHubPresentation.scoreBugOpensGameTab(
+                       hasSportsWatchChrome: showsGameChrome,
+                       bug: bug
+                   ) {
+                    HayReelSportsScoreBug(
+                        bug: bug,
+                        compact: true,
+                        onOpenGame: openSportsGameFromScoreBug
+                    )
                 }
                 engineBadge
             }
         }
+    }
+
+    /// Score bug → Game tab: reveal chrome, switch tab, refresh detail payload.
+    private func openSportsGameFromScoreBug() {
+        guard showsGameChrome,
+              availableWatchTabs.contains(.game) else { return }
+        session.setLiveWatchChromeTab(.game)
+        revealChrome()
+        refreshSportsGameDetailIfNeeded(force: true)
     }
 
     private var engineBadge: some View {

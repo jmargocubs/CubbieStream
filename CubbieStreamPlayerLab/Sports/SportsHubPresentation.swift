@@ -1416,6 +1416,24 @@ enum SportsHubPresentation {
         hasSportsWatchChrome && bug != nil
     }
 
+    /// Focus / select on the score bug opens the in-player Game chrome tab.
+    static var scoreBugOpenGameHint: String {
+        "Shows the Game panel with scores, box score, and news"
+    }
+
+    /// True when the living-room score bug should accept focus and open Game.
+    static func scoreBugOpensGameTab(
+        hasSportsWatchChrome: Bool,
+        bug: ScoreBug?
+    ) -> Bool {
+        hasSportsWatchChrome && bug != nil
+    }
+
+    /// VoiceOver label when the bug is a control that jumps to Game.
+    static func scoreBugInteractiveAccessibilityLabel(for bug: ScoreBug) -> String {
+        [bug.accessibilityLabel, scoreBugOpenGameHint].joined(separator: ". ")
+    }
+
     /// Project a score bug from the active feed game. Nil when there is nothing useful to show.
     static func scoreBug(for game: SportsFeedGame?) -> ScoreBug? {
         guard let game else { return nil }

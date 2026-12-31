@@ -120,87 +120,122 @@ struct HayReelLiveTVHeroCarousel: View {
     }
 
     private func heroPage(_ card: HayReelLiveTVPresentation.FeaturedHeroCard) -> some View {
-        Button {
-            session.tune(to: card.channel)
-        } label: {
-            ZStack(alignment: .bottomLeading) {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                HayReelTheme.surfaceElevated,
-                                HayReelTheme.secondary.opacity(0.55),
-                                HayReelTheme.surface
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+        let isFavorite = session.isFavorite(card.channel)
+        return ZStack(alignment: .bottomLeading) {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            HayReelTheme.surfaceElevated,
+                            HayReelTheme.secondary.opacity(0.55),
+                            HayReelTheme.surface
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    Text("FEATURED")
+                        .font(.caption.weight(.heavy))
+                        .tracking(1.0)
+                        .foregroundStyle(HayReelTheme.textPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(HayReelTheme.accent.opacity(0.85), in: Capsule())
+                    if isFavorite {
+                        Image(systemName: "star.fill")
+                            .font(.caption)
+                            .foregroundStyle(HayReelTheme.highlight)
+                            .accessibilityHidden(true)
+                    }
+                    Spacer(minLength: 8)
+                    if let number = card.channel.number {
+                        Text("#\(number)")
+                            .font(.title3.monospacedDigit().weight(.bold))
+                            .foregroundStyle(HayReelTheme.live)
+                    }
+                }
+
+                Text(card.channel.name)
+                    .font(.largeTitle.weight(.bold))
+                    .foregroundStyle(HayReelTheme.textPrimary)
+                    .lineLimit(2)
+
+                if let nowCaption = card.nowCaption {
+                    Text(nowCaption)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(HayReelTheme.textSecondary)
+                        .lineLimit(2)
+                } else if let nextCaption = card.nextCaption {
+                    Text(nextCaption)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(HayReelTheme.textSecondary)
+                        .lineLimit(2)
+                } else {
+                    Text(card.channel.category)
+                        .font(.title3)
+                        .foregroundStyle(HayReelTheme.textSecondary)
+                        .lineLimit(1)
+                }
+
+                if let progress = card.progress {
+                    ProgressView(value: progress)
+                        .tint(HayReelTheme.live)
+                        .frame(maxWidth: 420)
+                }
+
+                HStack(spacing: 18) {
+                    Button {
+                        pauseInteractionBriefly()
+                        session.tune(to: card.channel)
+                    } label: {
+                        Label(
+                            HayReelLiveTVPresentation.featuredTuneButtonTitle,
+                            systemImage: "play.fill"
+                        )
+                        .font(.headline.weight(.bold))
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 14)
+                    }
+                    .buttonStyle(.card)
+                    .accessibilityLabel(card.featuredCardAccessibilityLabel(isFavorite: isFavorite))
+                    .accessibilityIdentifier("hayreel.live.home.featured.watch.\(card.channel.id)")
+
+                    Button {
+                        pauseInteractionBriefly()
+                        session.toggleFavorite(card.channel)
+                    } label: {
+                        Label(
+                            HayReelLiveTVPresentation.featuredFavoriteButtonTitle(
+                                isFavorite: isFavorite
+                            ),
+                            systemImage: HayReelLiveTVPresentation.featuredFavoriteSystemImage(
+                                isFavorite: isFavorite
+                            )
+                        )
+                        .font(.headline.weight(.bold))
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 14)
+                    }
+                    .buttonStyle(.card)
+                    .accessibilityLabel(
+                        HayReelLiveTVPresentation.featuredFavoriteAccessibilityLabel(
+                            channelName: card.channel.name,
+                            isFavorite: isFavorite
                         )
                     )
-
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 12) {
-                        Text("FEATURED")
-                            .font(.caption.weight(.heavy))
-                            .tracking(1.0)
-                            .foregroundStyle(HayReelTheme.textPrimary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(HayReelTheme.accent.opacity(0.85), in: Capsule())
-                        if session.isFavorite(card.channel) {
-                            Image(systemName: "star.fill")
-                                .font(.caption)
-                                .foregroundStyle(HayReelTheme.highlight)
-                        }
-                        Spacer(minLength: 8)
-                        if let number = card.channel.number {
-                            Text("#\(number)")
-                                .font(.title3.monospacedDigit().weight(.bold))
-                                .foregroundStyle(HayReelTheme.live)
-                        }
-                    }
-
-                    Text(card.channel.name)
-                        .font(.largeTitle.weight(.bold))
-                        .foregroundStyle(HayReelTheme.textPrimary)
-                        .lineLimit(2)
-
-                    if let nowCaption = card.nowCaption {
-                        Text(nowCaption)
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(HayReelTheme.textSecondary)
-                            .lineLimit(2)
-                    } else if let nextCaption = card.nextCaption {
-                        Text(nextCaption)
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(HayReelTheme.textSecondary)
-                            .lineLimit(2)
-                    } else {
-                        Text(card.channel.category)
-                            .font(.title3)
-                            .foregroundStyle(HayReelTheme.textSecondary)
-                            .lineLimit(1)
-                    }
-
-                    if let progress = card.progress {
-                        ProgressView(value: progress)
-                            .tint(HayReelTheme.live)
-                            .frame(maxWidth: 420)
-                    }
-
-                    Label(
-                        HayReelLiveTVPresentation.featuredTuneButtonTitle,
-                        systemImage: "play.fill"
+                    .accessibilityIdentifier(
+                        "hayreel.live.home.featured.favorite.\(card.channel.id)"
                     )
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(HayReelTheme.textPrimary)
-                    .padding(.top, 4)
                 }
-                .padding(36)
+                .padding(.top, 4)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .padding(36)
         }
-        .buttonStyle(.card)
-        .accessibilityLabel(card.accessibilityLabel)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("hayreel.live.home.featured.\(card.channel.id)")
         .onAppear {
             focusedChannelID = card.id

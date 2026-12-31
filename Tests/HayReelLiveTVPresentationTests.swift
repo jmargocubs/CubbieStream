@@ -796,6 +796,35 @@ struct HayReelLiveTVPresentationTests {
             HayReelLiveTVPresentation.featuredShelfSubtitle(count: 3)
                 == "3 featured channels")
 
+        // Featured Favorite control (hero Watch + Favorite pair).
+        precondition(HayReelLiveTVPresentation.featuredFavoriteButtonTitle == "Favorite")
+        precondition(HayReelLiveTVPresentation.featuredUnfavoriteButtonTitle == "Unfavorite")
+        precondition(
+            HayReelLiveTVPresentation.featuredFavoriteButtonTitle(isFavorite: false)
+                == "Favorite")
+        precondition(
+            HayReelLiveTVPresentation.featuredFavoriteButtonTitle(isFavorite: true)
+                == "Unfavorite")
+        precondition(
+            HayReelLiveTVPresentation.featuredFavoriteSystemImage(isFavorite: false) == "star")
+        precondition(
+            HayReelLiveTVPresentation.featuredFavoriteSystemImage(isFavorite: true)
+                == "star.slash")
+        precondition(
+            HayReelLiveTVPresentation.featuredFavoriteAccessibilityLabel(
+                channelName: "ESPN", isFavorite: false)
+                == "Favorite ESPN")
+        precondition(
+            HayReelLiveTVPresentation.featuredFavoriteAccessibilityLabel(
+                channelName: "ESPN", isFavorite: true)
+                == "Unfavorite ESPN")
+        precondition(
+            featuredCards[0].featuredCardAccessibilityLabel(isFavorite: true)
+                .contains("Favorite"))
+        precondition(
+            !featuredCards[0].featuredCardAccessibilityLabel(isFavorite: false)
+                .contains("Favorite"))
+
         print("HayReelLiveTVPresentationTests passed")
     }
 }

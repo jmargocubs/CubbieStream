@@ -1050,6 +1050,27 @@ struct SportsHubTests {
         precondition(tennisBug?.statusLine.contains("Set") == true
             || tennisBug?.statusLine.contains("6") == true)
 
+        // Score bug → Game tab (living-room focus control).
+        precondition(
+            SportsHubPresentation.scoreBugOpenGameHint
+                .localizedCaseInsensitiveContains("game"))
+        precondition(
+            SportsHubPresentation.scoreBugOpensGameTab(
+                hasSportsWatchChrome: true, bug: liveBug))
+        precondition(
+            !SportsHubPresentation.scoreBugOpensGameTab(
+                hasSportsWatchChrome: false, bug: liveBug))
+        precondition(
+            !SportsHubPresentation.scoreBugOpensGameTab(
+                hasSportsWatchChrome: true, bug: nil))
+        if let liveBug {
+            let interactive = SportsHubPresentation
+                .scoreBugInteractiveAccessibilityLabel(for: liveBug)
+            precondition(interactive.contains(liveBug.accessibilityLabel))
+            precondition(
+                interactive.contains(SportsHubPresentation.scoreBugOpenGameHint))
+        }
+
         print("SportsHubTests passed")
     }
 }

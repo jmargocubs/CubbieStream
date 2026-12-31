@@ -1369,6 +1369,29 @@ enum HayReelLiveTVPresentation {
 
     static var featuredOpenGuideButtonTitle: String { "Open Guide" }
 
+    static var featuredFavoriteButtonTitle: String { "Favorite" }
+
+    static var featuredUnfavoriteButtonTitle: String { "Unfavorite" }
+
+    static func featuredFavoriteButtonTitle(isFavorite: Bool) -> String {
+        isFavorite ? featuredUnfavoriteButtonTitle : featuredFavoriteButtonTitle
+    }
+
+    static func featuredFavoriteSystemImage(isFavorite: Bool) -> String {
+        isFavorite ? "star.slash" : "star"
+    }
+
+    /// Living-room accessibility for the Featured Favorite control.
+    static func featuredFavoriteAccessibilityLabel(
+        channelName: String,
+        isFavorite: Bool
+    ) -> String {
+        let name = channelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let action = featuredFavoriteButtonTitle(isFavorite: isFavorite)
+        if name.isEmpty { return action }
+        return "\(action) \(name)"
+    }
+
     /// One Featured hero page projected from a channel + current EPG.
     struct FeaturedHeroCard: Identifiable, Equatable, Sendable {
         let channel: IPTVChannel
@@ -1401,7 +1424,13 @@ enum HayReelLiveTVPresentation {
         }
 
         var accessibilityLabel: String {
+            featuredCardAccessibilityLabel(isFavorite: false)
+        }
+
+        /// Include favorite state so VoiceOver matches the star chrome on the hero.
+        func featuredCardAccessibilityLabel(isFavorite: Bool) -> String {
             var parts = ["Featured", channelLabel]
+            if isFavorite { parts.append("Favorite") }
             if let nowCaption { parts.append(nowCaption) }
             else if let nextCaption { parts.append(nextCaption) }
             else if !channel.category.isEmpty { parts.append(channel.category) }

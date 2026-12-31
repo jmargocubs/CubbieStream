@@ -16,6 +16,7 @@ struct HayReelSportsHubView: View {
             VStack(alignment: .leading, spacing: 32) {
                 header
                 nowWatchingStrip
+                startingSoonShelf
                 liveNowEntry
                 scheduleDayStrip
                 leagueFilters
@@ -211,6 +212,112 @@ struct HayReelSportsHubView: View {
             }
         }
         .focusSection()
+    }
+
+    private var startingSoonShelf: some View {
+        let cards = session.sportsTipOffReminderCards()
+        return VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: SportsHubPresentation.startingSoonShelfTitle,
+                subtitle: cards.isEmpty
+                    ? SportsHubPresentation.startingSoonEmptySubtitle
+                    : SportsHubPresentation.startingSoonShelfSubtitle(count: cards.count)
+            )
+            if cards.isEmpty {
+                Text("Pin tip-offs from Scores & Schedule or matchup detail.")
+                    .font(.callout)
+                    .foregroundStyle(HayReelTheme.textSecondary)
+                    .accessibilityIdentifier("hayreel.sports.startingSoon.empty")
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 24) {
+                        ForEach(cards.prefix(12)) { card in
+                            Button {
+                                session.openTipOffReminderCard(card)
+                            } label: {
+                                tipOffReminderCard(card)
+                            }
+                            .buttonStyle(.card)
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    _ = session.clearTipOffReminder(gameID: card.gameID)
+                                } label: {
+                                    Label(
+                                        SportsHubPresentation.tipOffClearReminderButtonTitle,
+                                        systemImage: "bell.slash"
+                                    )
+                                }
+                            }
+                            .accessibilityLabel(card.accessibilityLabel)
+                            .accessibilityIdentifier(
+                                "hayreel.sports.startingSoon.\(card.gameID)"
+                            )
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+            }
+        }
+        .focusSection()
+        .accessibilityIdentifier("hayreel.sports.startingSoon")
+    }
+
+    private func tipOffReminderCard(
+        _ card: SportsHubPresentation.TipOffReminderCard
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                if let badge = card.badge {
+                    Text(badge)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(
+                            card.dueState == .due ? HayReelTheme.live : HayReelTheme.accent
+                        )
+                } else {
+                    Image(systemName: "bell.fill")
+                        .font(.caption)
+                        .foregroundStyle(HayReelTheme.accent)
+                }
+                Spacer()
+                Text(card.league.rawValue)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(HayReelTheme.textSecondary)
+            }
+            Text(card.title)
+                .font(.headline)
+                .foregroundStyle(HayReelTheme.textPrimary)
+                .lineLimit(2)
+            Text(card.statusLine)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(
+                    card.dueState == .due || card.dueState == .startingSoon
+                        ? HayReelTheme.live
+                        : HayReelTheme.textSecondary
+                )
+                .lineLimit(2)
+            Text(card.start.formatted(date: .omitted, time: .shortened))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(HayReelTheme.textSecondary)
+        }
+        .padding(24)
+        .frame(
+            width: HayReelTheme.shelfCardWidth,
+            height: HayReelTheme.shelfCardHeight,
+            alignment: .topLeading
+        )
+        .background(
+            HayReelTheme.surfaceElevated,
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(
+                    card.dueState == .due
+                        ? HayReelTheme.live.opacity(0.55)
+                        : HayReelTheme.accent.opacity(0.35),
+                    lineWidth: 1
+                )
+        )
     }
 
     @ViewBuilder

@@ -12,6 +12,9 @@ struct HayReelLiveWatchPanel: View {
     let onPrevious: () -> Void
     let onNext: () -> Void
     var onChannelNumber: (() -> Void)? = nil
+    /// First Up Next listing can pin Remind Me into Alerts (channel + program id).
+    var remindedUpcomingIDs: Set<String> = []
+    var onToggleUpcomingReminder: ((Build111LiveTVWatchDetails.Airing) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -101,7 +104,7 @@ struct HayReelLiveWatchPanel: View {
             Text("Up Next")
                 .font(.headline)
                 .foregroundStyle(HayReelTheme.accent)
-            ForEach(details.upcoming.prefix(4)) { airing in
+            ForEach(Array(details.upcoming.prefix(4).enumerated()), id: \.element.id) { index, airing in
                 HStack(alignment: .top, spacing: 16) {
                     Text(airing.start.formatted(date: .omitted, time: .shortened))
                         .font(.callout.monospacedDigit().weight(.semibold))
@@ -122,6 +125,26 @@ struct HayReelLiveWatchPanel: View {
                         .foregroundStyle(HayReelTheme.textSecondary)
                     }
                     Spacer(minLength: 0)
+                    if index == 0, let onToggleUpcomingReminder {
+                        let canRemind = airing.start.timeIntervalSince(now) > 0
+                        let isReminded = remindedUpcomingIDs.contains(airing.id)
+                        if canRemind || isReminded {
+                            Button {
+                                onToggleUpcomingReminder(airing)
+                            } label: {
+                                Label(
+                                    isReminded
+                                        ? HayReelLiveTVPresentation.programmeClearReminderButtonTitle
+                                        : HayReelLiveTVPresentation.programmeRemindButtonTitle,
+                                    systemImage: isReminded ? "bell.slash" : "bell"
+                                )
+                                .font(.caption.weight(.semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(isReminded ? HayReelTheme.accent : HayReelTheme.live)
+                            .accessibilityIdentifier("hayreel.live.watch.upNext.remind")
+                        }
+                    }
                 }
                 .padding(.vertical, 4)
             }

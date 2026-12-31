@@ -412,6 +412,27 @@ struct HayReelPlaybackView: View {
                 },
                 onChannelNumber: {
                     openChannelNumberPad()
+                },
+                remindedUpcomingIDs: Set(
+                    details.upcoming.compactMap { airing in
+                        session.hasProgrammeReminder(channelID: channel.id, programID: airing.id)
+                            ? airing.id
+                            : nil
+                    }
+                ),
+                onToggleUpcomingReminder: { airing in
+                    let program = session.programs(for: channel).first(where: { $0.id == airing.id })
+                        ?? EPGProgram(
+                            id: airing.id,
+                            channelID: channel.id,
+                            title: airing.title,
+                            startDate: airing.start,
+                            endDate: airing.end,
+                            synopsis: airing.summary
+                        )
+                    _ = session.toggleProgrammeReminder(
+                        channel: channel, program: program, now: now)
+                    revealChrome()
                 }
             )
         }

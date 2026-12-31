@@ -2696,6 +2696,81 @@ final class HayReelSession {
         return remindProgramme(channel: channel, program: program, now: now)
     }
 
+    /// Resolved Live TV programme reminders for the Home "My Reminders" rail.
+    func liveTVProgrammeReminderCards(
+        now: Date = .now
+    ) -> [HayReelLiveTVPresentation.ProgrammeReminderCard] {
+        var cards: [HayReelLiveTVPresentation.ProgrammeReminderCard] = []
+        var seen = Set<String>()
+        for note in notifications {
+            guard let parsed = HayReelLiveTVPresentation.parseProgrammeReminderSourceKey(
+                note.sourceKey
+            ) else { continue }
+            guard seen.insert(note.sourceKey).inserted else { continue }
+            guard let channel = channel(id: parsed.channelID),
+                  let program = programs(for: channel).first(where: { $0.id == parsed.programID })
+            else { continue }
+            cards.append(
+                HayReelLiveTVPresentation.programmeReminderCard(
+                    sourceKey: note.sourceKey,
+                    channel: channel,
+                    program: program,
+                    now: now
+                )
+            )
+        }
+        return HayReelLiveTVPresentation.sortedProgrammeReminderCards(cards)
+    }
+
+    /// Resolved Sports tip-off reminders for the Hub "Starting Soon" shelf.
+    func sportsTipOffReminderCards(
+        now: Date = .now
+    ) -> [SportsHubPresentation.TipOffReminderCard] {
+        var cards: [SportsHubPresentation.TipOffReminderCard] = []
+        var seen = Set<String>()
+        for note in notifications {
+            guard let gameID = SportsHubPresentation.parseTipOffReminderSourceKey(note.sourceKey)
+            else { continue }
+            guard seen.insert(note.sourceKey).inserted else { continue }
+            if let game = feedGame(id: gameID) {
+                cards.append(
+                    SportsHubPresentation.tipOffReminderCard(
+                        sourceKey: note.sourceKey, game: game, now: now)
+                )
+            } else if let event = sportsEvent(id: gameID) {
+                cards.append(
+                    SportsHubPresentation.tipOffReminderCard(
+                        sourceKey: note.sourceKey, event: event, now: now)
+                )
+            }
+        }
+        return SportsHubPresentation.sortedTipOffReminderCards(cards)
+    }
+
+    /// Open a My Reminders card: tune when ON NOW, otherwise jump Guide to that channel.
+    func openProgrammeReminderCard(
+        _ card: HayReelLiveTVPresentation.ProgrammeReminderCard,
+        now: Date = .now
+    ) {
+        openProgrammeReminder(
+            actionValue: HayReelLiveTVPresentation.programmeReminderActionValue(
+                channelID: card.channelID, programID: card.programID),
+            now: now
+        )
+    }
+
+    /// Open a Starting Soon tip-off card into Sports detail.
+    func openTipOffReminderCard(_ card: SportsHubPresentation.TipOffReminderCard) {
+        if let game = feedGame(id: card.gameID) {
+            openSportsDetail(game: game)
+        } else if let event = sportsEvent(id: card.gameID) {
+            openSportsDetail(event: event)
+        } else {
+            selectedTab = .sports
+            sportsDetail = nil
+        }
+    }
+
     /// Open a programme-reminder deep link: tune when that listing is ON NOW, else Guide jump.
     private func openProgrammeReminder(actionValue: String?, now: Date = .now) {
         guard let actionValue else {

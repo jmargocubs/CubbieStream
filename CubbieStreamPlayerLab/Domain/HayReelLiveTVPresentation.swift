@@ -1001,4 +1001,143 @@ enum HayReelLiveTVPresentation {
         }
         return parts.joined(separator: " · ")
     }
+
+    // MARK: - My Reminders (Live TV Home rail)
+
+    /// Living-room due buckets for pinned programme reminders.
+    enum ReminderDueState: String, Equatable, Sendable {
+        case upcoming
+        case startingSoon
+        case due
+        case expired
+    }
+
+    /// Threshold matching Sports tip-off "SOON" (< 1 hour).
+    static var programmeReminderSoonSeconds: TimeInterval { 3_600 }
+
+    static var myRemindersShelfTitle: String { "My Reminders" }
+
+    static var myRemindersEmptySubtitle: String {
+        "Remind Me on an upcoming Guide listing to pin it here."
+    }
+
+    static func myRemindersShelfSubtitle(count: Int) -> String? {
+        guard count > 0 else { return nil }
+        return count == 1 ? "1 pinned listing" : "\(count) pinned listings"
+    }
+
+    static func programmeReminderDueState(
+        start: Date,
+        end: Date,
+        now: Date = .now,
+        soonSeconds: TimeInterval = programmeReminderSoonSeconds
+    ) -> ReminderDueState {
+        if end <= now { return .expired }
+        if start <= now { return .due }
+        if start.timeIntervalSince(now) <= soonSeconds { return .startingSoon }
+        return .upcoming
+    }
+
+    static func programmeReminderBadge(for state: ReminderDueState) -> String? {
+        switch state {
+        case .upcoming: return nil
+        case .startingSoon: return "SOON"
+        case .due: return "ON NOW"
+        case .expired: return "ENDED"
+        }
+    }
+
+    /// Primary card action tunes when the listing is currently airing.
+    static func programmeReminderTunesOnOpen(_ state: ReminderDueState) -> Bool {
+        state == .due
+    }
+
+    static func programmeReminderStatusLine(
+        start: Date,
+        end: Date,
+        state: ReminderDueState,
+        now: Date = .now
+    ) -> String {
+        switch state {
+        case .due:
+            return remainingText(end: end, at: now)
+        case .expired:
+            return "Ended · \(guideFocusTimeRange(start: start, end: end))"
+        case .startingSoon, .upcoming:
+            return Build111LiveTVWatchDetails.startsInText(start: start, now: now)
+        }
+    }
+
+    /// Parse `live-remind|channelID|programID` source keys from Alerts.
+    static func parseProgrammeReminderSourceKey(
+        _ sourceKey: String
+    ) -> (channelID: String, programID: String)? {
+        let prefix = "live-remind|"
+        guard sourceKey.hasPrefix(prefix) else { return nil }
+        return parseProgrammeReminderActionValue(String(sourceKey.dropFirst(prefix.count)))
+    }
+
+    /// Focus card for a resolved Live TV programme reminder.
+    struct ProgrammeReminderCard: Equatable, Identifiable, Sendable {
+        let id: String
+        let channelID: String
+        let programID: String
+        let channelName: String
+        let channelNumber: String?
+        let programTitle: String
+        let statusLine: String
+        let badge: String?
+        let dueState: ReminderDueState
+        let start: Date
+        let end: Date
+
+        var tunesOnOpen: Bool { programmeReminderTunesOnOpen(dueState) }
+
+        var accessibilityLabel: String {
+            var parts = [programTitle, channelName, statusLine]
+            if let badge { parts.insert(badge, at: 0) }
+            if let channelNumber { parts.append("Channel \(channelNumber)") }
+            return parts.joined(separator: ", ")
+        }
+    }
+
+    static func programmeReminderCard(
+        sourceKey: String,
+        channel: IPTVChannel,
+        program: EPGProgram,
+        now: Date = .now
+    ) -> ProgrammeReminderCard {
+        let state = programmeReminderDueState(
+            start: program.startDate, end: program.endDate, now: now)
+        let number = channel.number?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ProgrammeReminderCard(
+            id: sourceKey,
+            channelID: channel.id,
+            programID: program.id,
+            channelName: channel.name,
+            channelNumber: (number?.isEmpty == false) ? number : nil,
+            programTitle: program.title,
+            statusLine: programmeReminderStatusLine(
+                start: program.startDate, end: program.endDate, state: state, now: now),
+            badge: programmeReminderBadge(for: state),
+            dueState: state,
+            start: program.startDate,
+            end: program.endDate
+        )
+    }
+
+    /// Sort: due → starting soon → upcoming → expired, then by start time.
+    static func sortedProgrammeReminderCards(
+        _ cards: [ProgrammeReminderCard]
+    ) -> [ProgrammeReminderCard] {
+        let rank: [ReminderDueState: Int] = [
+            .due: 0, .startingSoon: 1, .upcoming: 2, .expired: 3
+        ]
+        return cards.sorted { lhs, rhs in
+            let l = rank[lhs.dueState] ?? 9
+            let r = rank[rhs.dueState] ?? 9
+            if l != r { return l < r }
+            return lhs.start < rhs.start
+        }
+    }
 }

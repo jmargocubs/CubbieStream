@@ -14,6 +14,7 @@ struct HayReelLiveTVHomeView: View {
             VStack(alignment: .leading, spacing: 32) {
                 header
                 quickDestinations
+                myRemindersRail
                 if !sections.continueWatching.isEmpty {
                     cardRail(
                         title: "Continue Watching",
@@ -170,6 +171,121 @@ struct HayReelLiveTVHomeView: View {
         .padding(24)
         .frame(width: HayReelTheme.shelfCardWidth, height: HayReelTheme.shelfCardHeight, alignment: .topLeading)
         .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private var myRemindersRail: some View {
+        let cards = session.liveTVProgrammeReminderCards(now: now)
+        return VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: HayReelLiveTVPresentation.myRemindersShelfTitle,
+                subtitle: cards.isEmpty
+                    ? HayReelLiveTVPresentation.myRemindersEmptySubtitle
+                    : HayReelLiveTVPresentation.myRemindersShelfSubtitle(count: cards.count)
+            )
+            if cards.isEmpty {
+                Button {
+                    session.openLiveTV(mode: .guide, jumpToNow: true)
+                } label: {
+                    Text("Open Guide")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 72)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("hayreel.live.home.reminders.empty")
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 24) {
+                        ForEach(cards.prefix(12)) { card in
+                            Button {
+                                session.openProgrammeReminderCard(card, now: now)
+                            } label: {
+                                reminderCard(card)
+                            }
+                            .buttonStyle(.card)
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    _ = session.clearProgrammeReminder(
+                                        channelID: card.channelID,
+                                        programID: card.programID
+                                    )
+                                } label: {
+                                    Label(
+                                        HayReelLiveTVPresentation.programmeClearReminderButtonTitle,
+                                        systemImage: "bell.slash"
+                                    )
+                                }
+                            }
+                            .accessibilityLabel(card.accessibilityLabel)
+                            .accessibilityIdentifier("hayreel.live.home.reminder.\(card.programID)")
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+            }
+        }
+        .focusSection()
+        .accessibilityIdentifier("hayreel.live.home.reminders")
+    }
+
+    private func reminderCard(
+        _ card: HayReelLiveTVPresentation.ProgrammeReminderCard
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                if let badge = card.badge {
+                    Text(badge)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(
+                            card.dueState == .due ? HayReelTheme.live : HayReelTheme.accent
+                        )
+                } else {
+                    Image(systemName: "bell.fill")
+                        .font(.caption)
+                        .foregroundStyle(HayReelTheme.accent)
+                }
+                Spacer()
+                if let number = card.channelNumber {
+                    Text("#\(number)")
+                        .font(.caption.monospacedDigit().weight(.bold))
+                        .foregroundStyle(HayReelTheme.live)
+                }
+            }
+            Text(card.programTitle)
+                .font(.headline)
+                .foregroundStyle(HayReelTheme.textPrimary)
+                .lineLimit(2)
+            Text(card.channelName)
+                .font(.caption)
+                .foregroundStyle(HayReelTheme.textSecondary)
+                .lineLimit(1)
+            Text(card.statusLine)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(
+                    card.dueState == .due || card.dueState == .startingSoon
+                        ? HayReelTheme.live
+                        : HayReelTheme.textSecondary
+                )
+                .lineLimit(2)
+        }
+        .padding(24)
+        .frame(
+            width: HayReelTheme.shelfCardWidth,
+            height: HayReelTheme.shelfCardHeight,
+            alignment: .topLeading
+        )
+        .background(
+            HayReelTheme.surfaceElevated,
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(
+                    card.dueState == .due
+                        ? HayReelTheme.live.opacity(0.55)
+                        : HayReelTheme.accent.opacity(0.35),
+                    lineWidth: 1
+                )
+        )
     }
 
     private func upNextRail(_ items: [IPTVHomeUpNext]) -> some View {

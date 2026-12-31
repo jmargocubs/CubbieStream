@@ -976,4 +976,186 @@ enum SportsHubPresentation {
             now: now
         )
     }
+
+    // MARK: - Starting Soon (Sports Hub reminder shelf)
+
+    /// Living-room due buckets for pinned tip-off reminders.
+    enum TipOffReminderDueState: String, Equatable, Sendable {
+        case upcoming
+        case startingSoon
+        case due
+        case expired
+    }
+
+    static var tipOffReminderSoonSeconds: TimeInterval { 3_600 }
+
+    static var startingSoonShelfTitle: String { "Starting Soon" }
+
+    static var startingSoonEmptySubtitle: String {
+        "Remind Me on a tip-off to pin it here."
+    }
+
+    static func startingSoonShelfSubtitle(count: Int) -> String? {
+        guard count > 0 else { return nil }
+        return count == 1 ? "1 tip-off reminder" : "\(count) tip-off reminders"
+    }
+
+    static func tipOffReminderDueState(
+        start: Date,
+        isLive: Bool,
+        isFinal: Bool,
+        now: Date = .now,
+        soonSeconds: TimeInterval = tipOffReminderSoonSeconds
+    ) -> TipOffReminderDueState {
+        if isFinal { return .expired }
+        if isLive || start <= now { return .due }
+        if start.timeIntervalSince(now) <= soonSeconds { return .startingSoon }
+        return .upcoming
+    }
+
+    static func tipOffReminderBadge(for state: TipOffReminderDueState) -> String? {
+        switch state {
+        case .upcoming: return nil
+        case .startingSoon: return "SOON"
+        case .due: return "LIVE"
+        case .expired: return "FINAL"
+        }
+    }
+
+    static func tipOffReminderStatusLine(
+        start: Date,
+        broadcast: String?,
+        state: TipOffReminderDueState,
+        scoreLine: String?,
+        now: Date = .now
+    ) -> String {
+        switch state {
+        case .due:
+            if let scoreLine, !scoreLine.isEmpty { return scoreLine }
+            return "Tip-off · watch now"
+        case .expired:
+            if let scoreLine, !scoreLine.isEmpty { return scoreLine }
+            return "Final"
+        case .startingSoon, .upcoming:
+            var parts: [String] = []
+            if let countdown = countdown(until: start, now: now) {
+                parts.append(countdown)
+            } else {
+                parts.append(start.formatted(date: .omitted, time: .shortened))
+            }
+            if let broadcast = broadcast?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !broadcast.isEmpty {
+                parts.append(broadcast)
+            }
+            return parts.joined(separator: " · ")
+        }
+    }
+
+    /// Parse `sports-remind|gameID` source keys from Alerts.
+    static func parseTipOffReminderSourceKey(_ sourceKey: String) -> String? {
+        let prefix = "sports-remind|"
+        guard sourceKey.hasPrefix(prefix) else { return nil }
+        let gameID = String(sourceKey.dropFirst(prefix.count))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return gameID.isEmpty ? nil : gameID
+    }
+
+    /// Focus card for a resolved Sports tip-off reminder.
+    struct TipOffReminderCard: Equatable, Identifiable, Sendable {
+        let id: String
+        let gameID: String
+        let league: SportsLeague
+        let title: String
+        let statusLine: String
+        let badge: String?
+        let dueState: TipOffReminderDueState
+        let start: Date
+        let broadcast: String?
+
+        var accessibilityLabel: String {
+            var parts = [league.rawValue, title, statusLine]
+            if let badge { parts.insert(badge, at: 0) }
+            return parts.joined(separator: ", ")
+        }
+    }
+
+    static func tipOffReminderCard(
+        sourceKey: String,
+        game: SportsFeedGame,
+        now: Date = .now
+    ) -> TipOffReminderCard {
+        let state = tipOffReminderDueState(
+            start: game.start,
+            isLive: game.isLive,
+            isFinal: game.state == .final,
+            now: now
+        )
+        let score: String? = {
+            if game.isLive || game.state == .final || game.awayScore != nil || game.homeScore != nil {
+                return liveNowScoreLine(for: game)
+            }
+            return nil
+        }()
+        return TipOffReminderCard(
+            id: sourceKey,
+            gameID: game.id,
+            league: game.league,
+            title: game.title,
+            statusLine: tipOffReminderStatusLine(
+                start: game.start,
+                broadcast: game.broadcast,
+                state: state,
+                scoreLine: score,
+                now: now
+            ),
+            badge: tipOffReminderBadge(for: state),
+            dueState: state,
+            start: game.start,
+            broadcast: game.broadcast
+        )
+    }
+
+    /// Guide-backed Sports event tip-off card (no live score line).
+    static func tipOffReminderCard(
+        sourceKey: String,
+        event: SportsEvent,
+        now: Date = .now
+    ) -> TipOffReminderCard {
+        let isLive = event.isLive(at: now)
+        let isFinal = event.end <= now && !isLive
+        let state = tipOffReminderDueState(
+            start: event.start, isLive: isLive, isFinal: isFinal, now: now)
+        return TipOffReminderCard(
+            id: sourceKey,
+            gameID: event.id,
+            league: event.league,
+            title: event.title,
+            statusLine: tipOffReminderStatusLine(
+                start: event.start,
+                broadcast: nil,
+                state: state,
+                scoreLine: isLive ? "Live now" : (isFinal ? "Final" : nil),
+                now: now
+            ),
+            badge: tipOffReminderBadge(for: state),
+            dueState: state,
+            start: event.start,
+            broadcast: nil
+        )
+    }
+
+    /// Sort: due → starting soon → upcoming → expired, then by tip-off time.
+    static func sortedTipOffReminderCards(
+        _ cards: [TipOffReminderCard]
+    ) -> [TipOffReminderCard] {
+        let rank: [TipOffReminderDueState: Int] = [
+            .due: 0, .startingSoon: 1, .upcoming: 2, .expired: 3
+        ]
+        return cards.sorted { lhs, rhs in
+            let l = rank[lhs.dueState] ?? 9
+            let r = rank[rhs.dueState] ?? 9
+            if l != r { return l < r }
+            return lhs.start < rhs.start
+        }
+    }
 }

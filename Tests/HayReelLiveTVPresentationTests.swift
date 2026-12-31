@@ -541,6 +541,64 @@ struct HayReelLiveTVPresentationTests {
         precondition(remindBody.contains("NBA Tonight"))
         precondition(remindBody.contains("Starts in") || remindBody.contains("Ch"))
 
+        let parsedSource = HayReelLiveTVPresentation.parseProgrammeReminderSourceKey(
+            "live-remind|espn|next")
+        precondition(parsedSource?.channelID == "espn")
+        precondition(parsedSource?.programID == "next")
+        precondition(
+            HayReelLiveTVPresentation.parseProgrammeReminderSourceKey("other|espn|next") == nil)
+        precondition(HayReelLiveTVPresentation.myRemindersShelfTitle == "My Reminders")
+        precondition(
+            HayReelLiveTVPresentation.programmeReminderDueState(
+                start: now.addingTimeInterval(7_200),
+                end: now.addingTimeInterval(10_800),
+                now: now) == .upcoming)
+        precondition(
+            HayReelLiveTVPresentation.programmeReminderDueState(
+                start: now.addingTimeInterval(1_200),
+                end: now.addingTimeInterval(4_800),
+                now: now) == .startingSoon)
+        precondition(
+            HayReelLiveTVPresentation.programmeReminderDueState(
+                start: now.addingTimeInterval(-600),
+                end: now.addingTimeInterval(1_200),
+                now: now) == .due)
+        precondition(
+            HayReelLiveTVPresentation.programmeReminderDueState(
+                start: now.addingTimeInterval(-3_600),
+                end: now.addingTimeInterval(-600),
+                now: now) == .expired)
+        precondition(
+            HayReelLiveTVPresentation.programmeReminderBadge(for: .startingSoon) == "SOON")
+        precondition(
+            HayReelLiveTVPresentation.programmeReminderBadge(for: .due) == "ON NOW")
+        precondition(
+            HayReelLiveTVPresentation.programmeReminderTunesOnOpen(.due))
+        precondition(
+            !HayReelLiveTVPresentation.programmeReminderTunesOnOpen(.startingSoon))
+        let reminderCard = HayReelLiveTVPresentation.programmeReminderCard(
+            sourceKey: "live-remind|espn|next",
+            channel: focusChannel,
+            program: nextProgram,
+            now: now)
+        precondition(reminderCard.programTitle == "NBA Tonight")
+        precondition(reminderCard.channelNumber == "206")
+        precondition(reminderCard.dueState == .startingSoon)
+        precondition(reminderCard.badge == "SOON")
+        precondition(!reminderCard.tunesOnOpen)
+        let dueCard = HayReelLiveTVPresentation.programmeReminderCard(
+            sourceKey: "live-remind|espn|p1",
+            channel: focusChannel,
+            program: focusProgram,
+            now: now)
+        precondition(dueCard.dueState == .due)
+        precondition(dueCard.tunesOnOpen)
+        let sortedReminders = HayReelLiveTVPresentation.sortedProgrammeReminderCards(
+            [reminderCard, dueCard])
+        precondition(sortedReminders.map(\.programID) == ["p1", "next"])
+        precondition(
+            HayReelLiveTVPresentation.myRemindersShelfSubtitle(count: 2) == "2 pinned listings")
+
         print("HayReelLiveTVPresentationTests passed")
     }
 }

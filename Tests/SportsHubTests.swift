@@ -852,6 +852,57 @@ struct SportsHubTests {
         precondition(remindBody.contains(tipOffSoon.title))
         precondition(remindBody.contains("Starts in") || remindBody.contains("ESPN"))
 
+        precondition(
+            SportsHubPresentation.parseTipOffReminderSourceKey("sports-remind|tip-soon")
+                == "tip-soon")
+        precondition(
+            SportsHubPresentation.parseTipOffReminderSourceKey("other|tip-soon") == nil)
+        precondition(SportsHubPresentation.startingSoonShelfTitle == "Starting Soon")
+        precondition(
+            SportsHubPresentation.tipOffReminderDueState(
+                start: now.addingTimeInterval(7_200),
+                isLive: false,
+                isFinal: false,
+                now: now) == .upcoming)
+        precondition(
+            SportsHubPresentation.tipOffReminderDueState(
+                start: now.addingTimeInterval(1_800),
+                isLive: false,
+                isFinal: false,
+                now: now) == .startingSoon)
+        precondition(
+            SportsHubPresentation.tipOffReminderDueState(
+                start: now.addingTimeInterval(-60),
+                isLive: true,
+                isFinal: false,
+                now: now) == .due)
+        precondition(
+            SportsHubPresentation.tipOffReminderDueState(
+                start: now.addingTimeInterval(-3_600),
+                isLive: false,
+                isFinal: true,
+                now: now) == .expired)
+        precondition(SportsHubPresentation.tipOffReminderBadge(for: .startingSoon) == "SOON")
+        precondition(SportsHubPresentation.tipOffReminderBadge(for: .due) == "LIVE")
+        let tipCard = SportsHubPresentation.tipOffReminderCard(
+            sourceKey: "sports-remind|tip-soon",
+            game: tipOffSoon,
+            now: now)
+        precondition(tipCard.gameID == tipOffSoon.id)
+        precondition(tipCard.dueState == .startingSoon)
+        precondition(tipCard.badge == "SOON")
+        precondition(tipCard.statusLine.contains("Starts in") || tipCard.statusLine.contains("ESPN"))
+        let liveTipCard = SportsHubPresentation.tipOffReminderCard(
+            sourceKey: "sports-remind|live-scored",
+            game: liveScored,
+            now: now)
+        precondition(liveTipCard.dueState == .due)
+        precondition(liveTipCard.badge == "LIVE")
+        let sortedTips = SportsHubPresentation.sortedTipOffReminderCards([tipCard, liveTipCard])
+        precondition(sortedTips.map(\.gameID) == [liveScored.id, tipOffSoon.id])
+        precondition(
+            SportsHubPresentation.startingSoonShelfSubtitle(count: 1) == "1 tip-off reminder")
+
         print("SportsHubTests passed")
     }
 }

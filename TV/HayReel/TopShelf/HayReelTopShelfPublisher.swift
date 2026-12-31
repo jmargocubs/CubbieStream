@@ -170,6 +170,37 @@ enum HayReelTopShelfPublisher {
             )
         }
 
+        let availableRequests = session.availableMediaRequests.prefix(6).map { item in
+            HayReelTopShelfSnapshot.Item(
+                id: "req-\(item.id)",
+                title: item.title,
+                subtitle: item.year.map(String.init) ?? item.subtitle,
+                badge: "AVAILABLE",
+                imageShape: .poster,
+                deepLink: HayReelDeepLink.openRequest(requestID: item.id).absoluteString
+            )
+        }
+        if !availableRequests.isEmpty {
+            sections.append(.init(id: "requests-available", title: "Requests Available", items: Array(availableRequests)))
+        } else if !session.openMediaRequests.isEmpty {
+            sections.append(
+                .init(
+                    id: "requests",
+                    title: "Requests",
+                    items: [
+                        HayReelTopShelfSnapshot.Item(
+                            id: "requests-hub",
+                            title: "Requests",
+                            subtitle: "\(session.openMediaRequests.count) in progress",
+                            badge: nil,
+                            imageShape: .landscape,
+                            deepLink: HayReelDeepLink.tab(.requests).absoluteString
+                        )
+                    ]
+                )
+            )
+        }
+
         if sections.isEmpty {
             return .previewFallback(now: now)
         }

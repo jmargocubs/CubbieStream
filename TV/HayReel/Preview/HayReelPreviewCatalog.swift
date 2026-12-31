@@ -215,6 +215,22 @@ enum HayReelPreviewCatalog {
         return nil
     }
 
+    /// Titles absent from the preview library so Requests can demonstrate discover → available.
+    static func requestDiscoverTitles() -> [HayReelRequestableTitle] {
+        requestDiscoverSpecs.enumerated().map { index, spec in
+            HayReelRequestableTitle(
+                id: "preview|discover|\(spec.id)",
+                title: spec.title,
+                subtitle: spec.subtitle,
+                kind: spec.kind,
+                year: spec.year,
+                overview: spec.overview,
+                accent: accent(at: index + 5),
+                genres: spec.genres
+            )
+        }
+    }
+
     // MARK: - Private library specs
 
     private struct MovieSpec {
@@ -349,6 +365,73 @@ enum HayReelPreviewCatalog {
             seasons: 4,
             rating: 8.0,
             unplayed: 2
+        ),
+    ]
+
+    private struct RequestDiscoverSpec {
+        let id: String
+        let title: String
+        let subtitle: String
+        let kind: HayReelRequestMediaKind
+        let year: Int
+        let overview: String
+        let genres: [String]
+    }
+
+    private static let requestDiscoverSpecs: [RequestDiscoverSpec] = [
+        .init(
+            id: "aurora",
+            title: "Aurora Protocol",
+            subtitle: "Sci-Fi · Thriller",
+            kind: .movie,
+            year: 2025,
+            overview: "A polar research station intercepts a signal that rewrites every instrument overnight.",
+            genres: ["Sci-Fi", "Thriller"]
+        ),
+        .init(
+            id: "midnight-ferry",
+            title: "Midnight Ferry",
+            subtitle: "Drama",
+            kind: .movie,
+            year: 2024,
+            overview: "Night crews on a city ferry ferry secrets between two neighborhoods that never meet by day.",
+            genres: ["Drama"]
+        ),
+        .init(
+            id: "iron-garden",
+            title: "Iron Garden",
+            subtitle: "Action",
+            kind: .movie,
+            year: 2023,
+            overview: "A botanist and a smuggler race to protect a seed vault hidden under a contested border.",
+            genres: ["Action", "Adventure"]
+        ),
+        .init(
+            id: "cable-house",
+            title: "Cable House",
+            subtitle: "Mystery · Drama",
+            kind: .series,
+            year: 2024,
+            overview: "Operators of an aging undersea cable station decode messages meant for someone else.",
+            genres: ["Mystery", "Drama"]
+        ),
+        .init(
+            id: "second-shift",
+            title: "Second Shift",
+            subtitle: "Comedy",
+            kind: .series,
+            year: 2025,
+            overview: "Hospital night staff improvise their way through every crisis the day shift left behind.",
+            genres: ["Comedy"]
+        ),
+        .init(
+            id: "red-basin",
+            title: "Red Basin",
+            subtitle: "Western · Crime",
+            kind: .series,
+            year: 2022,
+            overview: "A desert county sheriff maps a crime wave that follows the same dry riverbed each season.",
+            genres: ["Western", "Crime"]
         ),
     ]
 

@@ -18,6 +18,7 @@ struct HayReelHomeView: View {
                 myLeagues
                 upcomingSports
                 continueWatching
+                requestsShelf
                 watchTogetherShelf
                 downloadsReady
                 favoriteMoviesShelf
@@ -43,8 +44,8 @@ struct HayReelHomeView: View {
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(HayReelTheme.textPrimary)
             Text(session.usingPreviewCatalog
-                 ? "Preview catalog — Live TV, Sports, Library, Watch Together, Downloads, and AetherEngine playback are ready."
-                 : "Your movies, shows, live TV, sports, Watch Together, and downloads.")
+                 ? "Preview catalog — Live TV, Sports, Library, Requests, Watch Together, Downloads, and AetherEngine playback are ready."
+                 : "Your movies, shows, live TV, sports, requests, Watch Together, and downloads.")
                 .font(.title3)
                 .foregroundStyle(HayReelTheme.textSecondary)
         }
@@ -277,6 +278,71 @@ struct HayReelHomeView: View {
             items: Array(session.continueWatching.prefix(10)),
             emptyActionTitle: "Browse Library"
         )
+    }
+
+    private var requestsShelf: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: "Requests",
+                subtitle: session.availableMediaRequests.isEmpty
+                    ? (session.openMediaRequests.isEmpty
+                        ? "Request missing movies and shows from the Requests tab."
+                        : "\(session.openMediaRequests.count) in progress")
+                    : "\(session.availableMediaRequests.count) available · \(session.openMediaRequests.count) in progress"
+            )
+            if !session.availableMediaRequests.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 24) {
+                        ForEach(session.availableMediaRequests.prefix(10)) { item in
+                            HayReelPosterCard(
+                                title: item.title,
+                                subtitle: item.year.map(String.init) ?? item.subtitle,
+                                badge: "AVAILABLE",
+                                accentHex: item.accent
+                            ) {
+                                session.openFulfilledRequest(item)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+                .focusSection()
+            } else if let open = session.openMediaRequests.first {
+                Button {
+                    session.selectedTab = .requests
+                } label: {
+                    HStack(spacing: 24) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(open.title)
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(HayReelTheme.textPrimary)
+                            Text(open.statusDetail)
+                                .font(.body)
+                                .foregroundStyle(HayReelTheme.textSecondary)
+                        }
+                        Spacer()
+                        Text(open.status.title.uppercased())
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(HayReelTheme.highlight)
+                    }
+                    .padding(24)
+                    .frame(maxWidth: .infinity, minHeight: 100, alignment: .leading)
+                    .background(HayReelTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+                .buttonStyle(.card)
+                .focusSection()
+            } else {
+                Button {
+                    session.selectedTab = .requests
+                } label: {
+                    Text("Open Requests")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 72)
+                }
+                .buttonStyle(.bordered)
+                .focusSection()
+            }
+        }
     }
 
     private var watchTogetherShelf: some View {

@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 enum HayReelTab: String, CaseIterable, Identifiable {
-    case home, liveTV, sports, library, together, downloads, settings
+    case home, liveTV, sports, library, requests, together, downloads, settings
 
     var id: Self { self }
 
@@ -12,6 +12,7 @@ enum HayReelTab: String, CaseIterable, Identifiable {
         case .liveTV: "Live TV"
         case .sports: "Sports"
         case .library: "Library"
+        case .requests: "Requests"
         case .together: "Together"
         case .downloads: "Downloads"
         case .settings: "Settings"
@@ -24,6 +25,7 @@ enum HayReelTab: String, CaseIterable, Identifiable {
         case .liveTV: "tv"
         case .sports: "sportscourt.fill"
         case .library: "square.stack.fill"
+        case .requests: "plus.bubble.fill"
         case .together: "person.3.fill"
         case .downloads: "arrow.down.circle.fill"
         case .settings: "gearshape.fill"
@@ -84,7 +86,7 @@ struct HayReelWatchPartyRoute: Equatable, Identifiable {
 }
 
 /// tvOS shell session. Owns presentation state and currently drives Live TV / Sports /
-/// Library / Downloads / Watch Together from the shared Domain and Sports catalog types.
+/// Library / Requests / Downloads / Watch Together from the shared Domain and Sports catalog types.
 /// Full provider wiring lands in a later round once the adapter stack is compiled into this target.
 @MainActor
 @Observable
@@ -120,6 +122,8 @@ final class HayReelSession {
     private(set) var collectionMembersByID: [String: [String]] = [:]
 
     private(set) var downloads: [HayReelDownloadItem] = []
+    private(set) var mediaRequests: [HayReelMediaRequest] = []
+    private(set) var requestDiscoverCatalog: [HayReelRequestableTitle] = []
     private(set) var watchParties: [HayReelWatchParty] = []
     private(set) var activeWatchPartyID: String?
 
@@ -132,6 +136,7 @@ final class HayReelSession {
     @ObservationIgnored private let feed = SportsFeedClient()
     @ObservationIgnored private var feedGeneration = 0
     @ObservationIgnored private var downloadPumpTask: Task<Void, Never>?
+    @ObservationIgnored private var requestPumpTask: Task<Void, Never>?
 
     private static let favoritesKey = "hayreel.tv.favorites"
     private static let recentsKey = "hayreel.tv.recents"
@@ -140,6 +145,7 @@ final class HayReelSession {
     private static let libraryFavoritesKey = "hayreel.tv.library.favorites"
     private static let maxConcurrentDownloads = 2
     private static let maxRecentWatchParties = 12
+    private static let maxMediaRequests = 40
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -149,13 +155,16 @@ final class HayReelSession {
         favoriteTeams = Set(defaults.stringArray(forKey: Self.teamsKey) ?? [])
         favoriteLibraryIDs = Set(defaults.stringArray(forKey: Self.libraryFavoritesKey) ?? [])
         downloads = HayReelDownloadStore.load(from: defaults)
+        mediaRequests = HayReelRequestStore.load(from: defaults)
         watchParties = HayReelWatchTogetherStore.loadParties(from: defaults)
         activeWatchPartyID = HayReelWatchTogetherStore.loadActivePartyID(from: defaults)
         loadPreviewCatalog()
         seedPreviewDownloadsIfNeeded()
+        seedPreviewRequestsIfNeeded()
         seedPreviewWatchPartyIfNeeded()
         publishTopShelf()
         ensureDownloadPumpRunning()
+        ensureRequestPumpRunning()
     }
 
     var categories: [IPTVCategory] {
@@ -278,6 +287,28 @@ final class HayReelSession {
         watchParties.filter(\.isActive).sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    var openMediaRequests: [HayReelMediaRequest] {
+        mediaRequests.filter(\.status.isOpen).sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    var availableMediaRequests: [HayReelMediaRequest] {
+        mediaRequests.filter { $0.status == .available }.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// Discover titles not already requested (open or available) and not already in the library.
+    var requestDiscoverTitles: [HayReelRequestableTitle] {
+        let requestedIDs = Set(mediaRequests.compactMap { request -> String? in
+            switch request.status {
+            case .cancelled: return nil
+            default: return request.catalogID
+            }
+        })
+        let libraryTitles = Set(libraryItems.map { $0.title.lowercased() })
+        return requestDiscoverCatalog.filter { title in
+            !requestedIDs.contains(title.id) && !libraryTitles.contains(title.title.lowercased())
+        }
+    }
+
     private var libraryItems: [MediaItem] {
         movies + series + episodes
     }
@@ -339,6 +370,7 @@ final class HayReelSession {
                 }
             )
         )
+        requestDiscoverCatalog = HayReelPreviewCatalog.requestDiscoverTitles()
     }
 
     func apply(channels: [IPTVChannel], programs: [EPGProgram], preview: Bool, now: Date = .now) {
@@ -760,6 +792,99 @@ final class HayReelSession {
         publishTopShelf()
     }
 
+    func mediaRequest(id: String) -> HayReelMediaRequest? {
+        mediaRequests.first { $0.id == id }
+    }
+
+    func mediaRequest(catalogID: String) -> HayReelMediaRequest? {
+        mediaRequests.first { $0.catalogID == catalogID && $0.status != .cancelled }
+    }
+
+    @discardableResult
+    func submitMediaRequest(_ title: HayReelRequestableTitle) -> HayReelMediaRequest? {
+        if let existing = mediaRequest(catalogID: title.id) {
+            switch existing.status {
+            case .denied, .cancelled:
+                return retryMediaRequest(id: existing.id)
+            case .pending, .approved, .processing, .available:
+                selectedTab = .requests
+                return existing
+            }
+        }
+        let next = HayReelMediaRequest.make(from: title)
+        mediaRequests.insert(next, at: 0)
+        trimMediaRequests()
+        persistMediaRequests()
+        selectedTab = .requests
+        ensureRequestPumpRunning()
+        publishTopShelf()
+        return mediaRequest(id: next.id)
+    }
+
+    @discardableResult
+    func retryMediaRequest(id: String) -> HayReelMediaRequest? {
+        guard let index = mediaRequests.firstIndex(where: { $0.id == id }) else { return nil }
+        guard mediaRequests[index].status == .denied || mediaRequests[index].status == .cancelled else {
+            return mediaRequests[index]
+        }
+        mediaRequests[index].status = .pending
+        mediaRequests[index].progress = 0.05
+        mediaRequests[index].statusMessage = "Resubmitted · awaiting approval"
+        mediaRequests[index].libraryItemID = nil
+        mediaRequests[index].updatedAt = .now
+        persistMediaRequests()
+        selectedTab = .requests
+        ensureRequestPumpRunning()
+        publishTopShelf()
+        return mediaRequests[index]
+    }
+
+    func cancelMediaRequest(id: String) {
+        guard let index = mediaRequests.firstIndex(where: { $0.id == id }) else { return }
+        guard mediaRequests[index].status.isOpen else { return }
+        mediaRequests[index].status = .cancelled
+        mediaRequests[index].statusMessage = "Cancelled"
+        mediaRequests[index].updatedAt = .now
+        persistMediaRequests()
+        publishTopShelf()
+    }
+
+    func removeMediaRequest(id: String) {
+        mediaRequests.removeAll { $0.id == id }
+        persistMediaRequests()
+        publishTopShelf()
+        ensureRequestPumpRunning()
+    }
+
+    func openFulfilledRequest(_ request: HayReelMediaRequest) {
+        selectedTab = .library
+        if let libraryID = request.libraryItemID, libraryItem(id: libraryID) != nil {
+            openLibraryDetail(itemID: libraryID)
+            return
+        }
+        if let match = libraryItems.first(where: { $0.title.caseInsensitiveCompare(request.title) == .orderedSame }) {
+            openLibraryDetail(itemID: match.id)
+            return
+        }
+        selectedTab = .requests
+    }
+
+    func ensureRequestPumpRunning() {
+        guard requestPumpTask == nil else { return }
+        guard mediaRequests.contains(where: { $0.status.isOpen }) else { return }
+        requestPumpTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let advanced = self.tickMediaRequests()
+                if !advanced {
+                    self.requestPumpTask = nil
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
     func ensureDownloadPumpRunning() {
         promoteQueuedDownloads()
         guard downloadPumpTask == nil else { return }
@@ -915,6 +1040,11 @@ final class HayReelSession {
                 persistWatchParties()
                 openWatchPartyDetail(id: partyID)
             }
+        case .openRequest(let requestID):
+            selectedTab = .requests
+            if let request = mediaRequest(id: requestID), request.status == .available {
+                openFulfilledRequest(request)
+            }
         }
     }
 
@@ -924,6 +1054,7 @@ final class HayReelSession {
         case .liveTV: .liveTV
         case .sports: .sports
         case .library: .library
+        case .requests: .requests
         case .together: .together
         case .downloads: .downloads
         case .settings: .settings
@@ -1014,5 +1145,132 @@ final class HayReelSession {
         watchParties = [party]
         activeWatchPartyID = party.id
         persistWatchParties()
+    }
+
+    private func persistMediaRequests() {
+        HayReelRequestStore.save(mediaRequests, to: defaults)
+    }
+
+    private func trimMediaRequests() {
+        if mediaRequests.count > Self.maxMediaRequests {
+            mediaRequests = Array(mediaRequests.prefix(Self.maxMediaRequests))
+        }
+    }
+
+    @discardableResult
+    private func tickMediaRequests(now: Date = .now) -> Bool {
+        var changed = false
+        var becameAvailable = false
+        for index in mediaRequests.indices where mediaRequests[index].status.isOpen {
+            let nextProgress = min(1, mediaRequests[index].progress + 0.08)
+            mediaRequests[index].progress = nextProgress
+            mediaRequests[index].updatedAt = now
+            switch mediaRequests[index].status {
+            case .pending where nextProgress >= 0.28:
+                mediaRequests[index].status = .approved
+                mediaRequests[index].statusMessage = "Approved · waiting for grab"
+            case .approved where nextProgress >= 0.55:
+                mediaRequests[index].status = .processing
+                mediaRequests[index].statusMessage = "Downloading to your library"
+            case .processing where nextProgress >= 1:
+                fulfillMediaRequest(at: index, now: now)
+                becameAvailable = true
+            default:
+                break
+            }
+            changed = true
+        }
+        if changed {
+            persistMediaRequests()
+            if becameAvailable {
+                publishTopShelf(now: now)
+            }
+        }
+        return mediaRequests.contains(where: { $0.status.isOpen })
+    }
+
+    private func fulfillMediaRequest(at index: Int, now: Date) {
+        let request = mediaRequests[index]
+        let libraryID = "preview|requested|\(request.catalogID)"
+        if libraryItem(id: libraryID) == nil {
+            switch request.kind {
+            case .movie:
+                let item = MediaItem(
+                    id: libraryID,
+                    title: request.title,
+                    subtitle: request.subtitle,
+                    kind: .movie,
+                    imageURL: nil,
+                    backdropURL: nil,
+                    accent: request.accent,
+                    overview: request.overview,
+                    year: request.year,
+                    genres: [],
+                    runtimeMinutes: 110,
+                    rating: 7.5
+                )
+                movies.insert(item, at: 0)
+            case .series:
+                let item = MediaItem(
+                    id: libraryID,
+                    title: request.title,
+                    subtitle: "1 season",
+                    kind: .series,
+                    imageURL: nil,
+                    backdropURL: nil,
+                    accent: request.accent,
+                    overview: request.overview,
+                    year: request.year,
+                    genres: [],
+                    rating: 7.5,
+                    unplayedItemCount: 8
+                )
+                series.insert(item, at: 0)
+                episodes.insert(
+                    MediaItem(
+                        id: "\(libraryID)|s1e1",
+                        title: "\(request.title) S1E1",
+                        subtitle: "Season 1 · Episode 1",
+                        kind: .episode,
+                        imageURL: nil,
+                        backdropURL: nil,
+                        accent: request.accent,
+                        overview: request.overview ?? "Episode 1 of \(request.title).",
+                        year: request.year,
+                        genres: [],
+                        runtimeMinutes: 48,
+                        rating: 7.5,
+                        seriesName: request.title,
+                        seriesID: libraryID,
+                        seasonNumber: 1,
+                        episodeNumber: 1
+                    ),
+                    at: 0
+                )
+            }
+        }
+        mediaRequests[index].status = .available
+        mediaRequests[index].progress = 1
+        mediaRequests[index].libraryItemID = libraryID
+        mediaRequests[index].statusMessage = "Available in your library"
+        mediaRequests[index].updatedAt = now
+    }
+
+    private func seedPreviewRequestsIfNeeded() {
+        guard usingPreviewCatalog, mediaRequests.isEmpty else { return }
+        guard let first = requestDiscoverCatalog.first else { return }
+        var pending = HayReelMediaRequest.make(from: first)
+        pending.status = .processing
+        pending.progress = 0.72
+        pending.statusMessage = "Downloading to your library"
+        mediaRequests = [pending]
+        if let second = requestDiscoverCatalog.dropFirst().first {
+            var approved = HayReelMediaRequest.make(from: second)
+            approved.status = .approved
+            approved.progress = 0.4
+            approved.statusMessage = "Approved · waiting for grab"
+            mediaRequests.append(approved)
+        }
+        persistMediaRequests()
     }
 }

@@ -39,6 +39,11 @@ struct HayReelSettingsView: View {
                 )
 
                 infoCard(
+                    title: "Requests",
+                    detail: "\(session.openMediaRequests.count) in progress · \(session.availableMediaRequests.count) available · \(session.mediaRequests.count) total · \(session.requestDiscoverTitles.count) discover"
+                )
+
+                infoCard(
                     title: "Watch Together",
                     detail: session.activeWatchParty.map {
                         "Active \($0.phase.title.lowercased()) · code \($0.code) · \($0.participantCount) people · \(session.watchParties.count) recent"

@@ -38,6 +38,8 @@ struct HayReelRootView: View {
             NavigationStack { HayReelSportsHubView() }
         case .library:
             NavigationStack { HayReelLibraryView() }
+        case .requests:
+            NavigationStack { HayReelRequestsView() }
         case .together:
             NavigationStack { HayReelWatchTogetherView() }
         case .downloads:

@@ -83,7 +83,7 @@ struct HayReelTopShelfSnapshot: Codable, Equatable, Sendable {
 }
 
 enum HayReelDeepLinkTab: String, Codable, Sendable {
-    case home, liveTV, sports, library, together, downloads, settings
+    case home, liveTV, sports, library, requests, together, downloads, settings
 }
 
 /// `hayreel://` URLs for Top Shelf and future remote deep links.
@@ -131,6 +131,11 @@ enum HayReelDeepLink {
         return URL(string: "\(scheme)://together/party/\(id)")!
     }
 
+    static func openRequest(requestID: String) -> URL {
+        let id = requestID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? requestID
+        return URL(string: "\(scheme)://open/request/\(id)")!
+    }
+
     enum Destination: Equatable, Sendable {
         case tab(HayReelDeepLinkTab)
         case playLibrary(itemID: String)
@@ -140,6 +145,7 @@ enum HayReelDeepLink {
         case openLibrary(itemID: String)
         case joinWatchParty(code: String)
         case openWatchParty(partyID: String)
+        case openRequest(requestID: String)
     }
 
     static func parse(_ url: URL) -> Destination? {
@@ -175,6 +181,7 @@ enum HayReelDeepLink {
             switch kind {
             case "sports": return .openSports(eventID: value)
             case "library": return .openLibrary(itemID: value)
+            case "request": return .openRequest(requestID: value)
             default: return nil
             }
         case "together":

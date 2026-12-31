@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 enum HayReelTab: String, CaseIterable, Identifiable {
-    case home, liveTV, sports, library, listen, requests, together, downloads, settings
+    case home, liveTV, sports, library, listen, requests, together, downloads, notifications, settings
 
     var id: Self { self }
 
@@ -16,6 +16,7 @@ enum HayReelTab: String, CaseIterable, Identifiable {
         case .requests: "Requests"
         case .together: "Together"
         case .downloads: "Downloads"
+        case .notifications: "Alerts"
         case .settings: "Settings"
         }
     }
@@ -30,6 +31,7 @@ enum HayReelTab: String, CaseIterable, Identifiable {
         case .requests: "plus.bubble.fill"
         case .together: "person.3.fill"
         case .downloads: "arrow.down.circle.fill"
+        case .notifications: "bell.fill"
         case .settings: "gearshape.fill"
         }
     }
@@ -103,7 +105,7 @@ enum HayReelAudioDetailRoute: Equatable, Identifiable {
 }
 
 /// tvOS shell session. Owns presentation state and currently drives Live TV / Sports /
-/// Library / Listen / Requests / Downloads / Watch Together from the shared Domain and Sports catalog types.
+/// Library / Listen / Requests / Downloads / Watch Together / Notifications from the shared Domain and Sports catalog types.
 /// Full provider wiring lands in a later round once the adapter stack is compiled into this target.
 @MainActor
 @Observable
@@ -151,6 +153,9 @@ final class HayReelSession {
     private(set) var watchParties: [HayReelWatchParty] = []
     private(set) var activeWatchPartyID: String?
 
+    private(set) var notifications: [HayReelNotificationItem] = []
+    private(set) var notificationPreferences = HayReelNotificationPreferences.default
+
     private(set) var usingPreviewCatalog = true
     private(set) var lastRefreshed: Date?
     private(set) var topShelfSnapshot = HayReelTopShelfStore.loadOrEmpty()
@@ -184,10 +189,14 @@ final class HayReelSession {
         mediaRequests = HayReelRequestStore.load(from: defaults)
         watchParties = HayReelWatchTogetherStore.loadParties(from: defaults)
         activeWatchPartyID = HayReelWatchTogetherStore.loadActivePartyID(from: defaults)
+        notifications = HayReelNotificationStore.loadItems(from: defaults)
+        notificationPreferences = HayReelNotificationStore.loadPreferences(from: defaults)
         loadPreviewCatalog()
         seedPreviewDownloadsIfNeeded()
         seedPreviewRequestsIfNeeded()
         seedPreviewWatchPartyIfNeeded()
+        seedPreviewNotificationsIfNeeded()
+        refreshDerivedNotifications()
         publishTopShelf()
         ensureDownloadPumpRunning()
         ensureRequestPumpRunning()
@@ -380,6 +389,10 @@ final class HayReelSession {
             )
         }
         return items.sorted { $0.progressFraction > $1.progressFraction }
+    }
+
+    var unreadNotifications: [HayReelNotificationItem] {
+        notifications.filter { !$0.isRead }
     }
 
     private var libraryItems: [MediaItem] {
@@ -876,6 +889,7 @@ final class HayReelSession {
         selectedTab = .together
         libraryDetail = nil
         openWatchPartyDetail(id: party.id)
+        refreshDerivedNotifications()
         publishTopShelf()
         return party
     }
@@ -910,6 +924,7 @@ final class HayReelSession {
         persistWatchParties()
         selectedTab = .together
         openWatchPartyDetail(id: party.id)
+        refreshDerivedNotifications()
         publishTopShelf()
         return nil
     }
@@ -1229,6 +1244,7 @@ final class HayReelSession {
         }
         feedError = failures > 0 ? "Some sports feeds are unavailable." : nil
         feedLoading = false
+        refreshDerivedNotifications(now: now)
         publishTopShelf()
     }
 
@@ -1238,6 +1254,298 @@ final class HayReelSession {
         topShelfSnapshot = snapshot
         topShelfPublished = HayReelTopShelfStore.load() != nil
         return snapshot
+    }
+
+    func notification(id: String) -> HayReelNotificationItem? {
+        notifications.first { $0.id == id }
+    }
+
+    func markNotificationRead(id: String) {
+        guard let index = notifications.firstIndex(where: { $0.id == id }) else { return }
+        guard !notifications[index].isRead else { return }
+        notifications[index].isRead = true
+        persistNotifications()
+        publishTopShelf()
+    }
+
+    func markAllNotificationsRead() {
+        var changed = false
+        for index in notifications.indices where !notifications[index].isRead {
+            notifications[index].isRead = true
+            changed = true
+        }
+        guard changed else { return }
+        persistNotifications()
+        publishTopShelf()
+    }
+
+    func removeNotification(id: String) {
+        notifications.removeAll { $0.id == id }
+        persistNotifications()
+        publishTopShelf()
+    }
+
+    func toggleNotificationCategory(_ category: HayReelNotificationCategory) {
+        let enabled = !notificationPreferences.isEnabled(category)
+        notificationPreferences.set(category, enabled: enabled)
+        HayReelNotificationStore.savePreferences(notificationPreferences, to: defaults)
+        if !enabled {
+            // Hide future alerts for the category; keep existing history readable.
+        } else {
+            refreshDerivedNotifications()
+        }
+        publishTopShelf()
+    }
+
+    func openNotification(_ item: HayReelNotificationItem) {
+        markNotificationRead(id: item.id)
+        let value = item.actionValue
+        switch item.action {
+        case .openSportsEvent:
+            selectedTab = .sports
+            if let value, let event = sportsEvent(id: value) {
+                openSportsDetail(event: event)
+            }
+        case .playLiveChannel:
+            selectedTab = .liveTV
+            if let value, let channel = channel(id: value) {
+                tune(to: channel)
+            }
+        case .playLibraryItem:
+            selectedTab = .library
+            if let value, let media = libraryItem(id: value) {
+                playLibrary(item: media)
+            }
+        case .openLibraryItem:
+            selectedTab = .library
+            if let value {
+                openLibraryDetail(itemID: value)
+            }
+        case .openDownloads:
+            selectedTab = .downloads
+        case .openRequest:
+            selectedTab = .requests
+            if let value, let request = mediaRequest(id: value), request.status == .available {
+                openFulfilledRequest(request)
+            }
+        case .openWatchParty:
+            selectedTab = .together
+            if let value, watchParty(id: value) != nil {
+                activeWatchPartyID = value
+                persistWatchParties()
+                openWatchPartyDetail(id: value)
+            }
+        case .playAudio:
+            selectedTab = .listen
+            if let value {
+                if audiobooks.contains(where: { $0.chapters.contains(where: { $0.id == value }) }) {
+                    playback = .audio(id: value)
+                } else if let episode = podcastEpisode(id: value) {
+                    playPodcastEpisode(episode)
+                }
+            }
+        case .openAudiobook:
+            selectedTab = .listen
+            if let value {
+                openAudioDetail(audiobookID: value)
+            }
+        case .openPodcastShow:
+            selectedTab = .listen
+            if let value {
+                openAudioDetail(podcastShowID: value)
+            }
+        case .openListen:
+            selectedTab = .listen
+        case .openTab:
+            if let value, let tab = HayReelTab(rawValue: value) {
+                selectedTab = tab
+            } else {
+                selectedTab = .notifications
+            }
+        case .none:
+            selectedTab = .notifications
+        }
+    }
+
+    /// Synthesises living-room alerts from current downloads, requests, sports, parties, and Listen state.
+    func refreshDerivedNotifications(now: Date = .now) {
+        var posted = false
+
+        if notificationPreferences.downloads {
+            for item in readyDownloads {
+                posted = postNotificationIfNeeded(
+                    sourceKey: "download-ready|\(item.id)",
+                    category: .downloads,
+                    title: "Download ready",
+                    body: "\(item.title) is ready to play offline.",
+                    accent: item.accent,
+                    action: .playLibraryItem,
+                    actionValue: item.id,
+                    now: now
+                ) || posted
+            }
+        }
+
+        if notificationPreferences.requests {
+            for item in availableMediaRequests {
+                posted = postNotificationIfNeeded(
+                    sourceKey: "request-available|\(item.id)",
+                    category: .requests,
+                    title: "Request available",
+                    body: "\(item.title) is ready in your library.",
+                    accent: item.accent,
+                    action: .openRequest,
+                    actionValue: item.id,
+                    now: now
+                ) || posted
+            }
+        }
+
+        if notificationPreferences.together, let party = activeWatchParty {
+            posted = postNotificationIfNeeded(
+                sourceKey: "together-active|\(party.id)",
+                category: .together,
+                title: party.isHost ? "Watch Together party live" : "You're in a Watch Together party",
+                body: "\(party.title) · code \(party.code) · \(party.participantCount) people",
+                accent: Self.notificationAccent,
+                action: .openWatchParty,
+                actionValue: party.id,
+                now: now
+            ) || posted
+        }
+
+        if notificationPreferences.sports {
+            for event in liveSportsEvents.prefix(8) {
+                let isFollowed = favoriteLeagues.contains(event.league.rawValue)
+                    || isFavoriteTeam(event.away, league: event.league)
+                    || isFavoriteTeam(event.home, league: event.league)
+                guard isFollowed || (favoriteTeams.isEmpty && favoriteLeagues.isEmpty) else { continue }
+                posted = postNotificationIfNeeded(
+                    sourceKey: "sports-live|\(event.id)",
+                    category: .sports,
+                    title: "\(event.league.rawValue) is live",
+                    body: "\(event.title) is on now · \(event.channels.count) stream\(event.channels.count == 1 ? "" : "s")",
+                    accent: Self.notificationAccent,
+                    action: .openSportsEvent,
+                    actionValue: event.id,
+                    now: now
+                ) || posted
+            }
+            for event in upcomingSportsEvents.prefix(6) {
+                let minutes = event.start.timeIntervalSince(now) / 60
+                guard minutes > 0, minutes <= 90 else { continue }
+                let isFollowed = favoriteLeagues.contains(event.league.rawValue)
+                    || isFavoriteTeam(event.away, league: event.league)
+                    || isFavoriteTeam(event.home, league: event.league)
+                guard isFollowed || (favoriteTeams.isEmpty && favoriteLeagues.isEmpty) else { continue }
+                posted = postNotificationIfNeeded(
+                    sourceKey: "sports-soon|\(event.id)",
+                    category: .sports,
+                    title: "Tip-off soon",
+                    body: "\(event.title) starts \(event.start.formatted(date: .omitted, time: .shortened)).",
+                    accent: Self.notificationAccent,
+                    action: .openSportsEvent,
+                    actionValue: event.id,
+                    now: now
+                ) || posted
+            }
+        }
+
+        if notificationPreferences.liveTV, let channel = favoriteChannels.first {
+            let program = currentProgram(for: channel)
+            posted = postNotificationIfNeeded(
+                sourceKey: "live-fav|\(channel.id)|\(program?.id ?? "now")",
+                category: .liveTV,
+                title: "Favorite channel on now",
+                body: program.map { "\($0.title) on \(channel.name)" } ?? "\(channel.name) is ready to tune.",
+                accent: Self.notificationAccent,
+                action: .playLiveChannel,
+                actionValue: channel.id,
+                now: now
+            ) || posted
+        }
+
+        if notificationPreferences.listen {
+            if let book = continueListening.first(where: { $0.kind == .audiobook }) {
+                posted = postNotificationIfNeeded(
+                    sourceKey: "listen-resume|\(book.id)",
+                    category: .listen,
+                    title: "Continue listening",
+                    body: "\(book.title) · \(book.subtitle)",
+                    accent: book.accent,
+                    action: .playAudio,
+                    actionValue: {
+                        switch book.source {
+                        case .audiobookChapter(_, let chapterID): chapterID
+                        case .podcastEpisode(let episodeID): episodeID
+                        }
+                    }(),
+                    now: now
+                ) || posted
+            }
+            if let episode = latestPodcastEpisodes.first {
+                posted = postNotificationIfNeeded(
+                    sourceKey: "podcast-new|\(episode.id)",
+                    category: .listen,
+                    title: "New podcast episode",
+                    body: "\(episode.title) · \(episode.showTitle)",
+                    accent: episode.accent,
+                    action: .openPodcastShow,
+                    actionValue: episode.showID,
+                    now: now
+                ) || posted
+            }
+        }
+
+        if notificationPreferences.library, let item = continueWatching.first {
+            posted = postNotificationIfNeeded(
+                sourceKey: "library-resume|\(item.id)",
+                category: .library,
+                title: "Continue watching",
+                body: item.subtitle.isEmpty ? item.title : "\(item.title) · \(item.subtitle)",
+                accent: item.accent,
+                action: item.kind == .series ? .openLibraryItem : .playLibraryItem,
+                actionValue: item.id,
+                now: now
+            ) || posted
+        }
+
+        if posted {
+            publishTopShelf(now: now)
+        }
+    }
+
+    @discardableResult
+    func postNotificationIfNeeded(
+        sourceKey: String,
+        category: HayReelNotificationCategory,
+        title: String,
+        body: String,
+        accent: String,
+        action: HayReelNotificationAction,
+        actionValue: String?,
+        now: Date = .now
+    ) -> Bool {
+        guard notificationPreferences.isEnabled(category) else { return false }
+        if notifications.contains(where: { $0.sourceKey == sourceKey }) {
+            return false
+        }
+        let item = HayReelNotificationItem(
+            id: "note-\(UUID().uuidString.lowercased())",
+            sourceKey: sourceKey,
+            category: category,
+            title: title,
+            body: body,
+            accent: accent,
+            isRead: false,
+            createdAt: now,
+            action: action,
+            actionValue: actionValue
+        )
+        notifications.insert(item, at: 0)
+        trimNotifications()
+        persistNotifications()
+        return true
     }
 
     func handleDeepLink(_ url: URL) {
@@ -1305,6 +1613,11 @@ final class HayReelSession {
             if let request = mediaRequest(id: requestID), request.status == .available {
                 openFulfilledRequest(request)
             }
+        case .openNotification(let notificationID):
+            selectedTab = .notifications
+            if let item = notification(id: notificationID) {
+                openNotification(item)
+            }
         }
     }
 
@@ -1318,9 +1631,12 @@ final class HayReelSession {
         case .requests: .requests
         case .together: .together
         case .downloads: .downloads
+        case .notifications: .notifications
         case .settings: .settings
         }
     }
+
+    private static let notificationAccent = "#C7A0E8"
 
     private func persistAudioProgress() {
         var books: [String: HayReelAudioProgressStore.ProgressBlob] = [:]
@@ -1371,6 +1687,16 @@ final class HayReelSession {
                 downloads[index].status = .ready
                 downloads[index].progress = 1
                 becameReady = true
+                _ = postNotificationIfNeeded(
+                    sourceKey: "download-ready|\(downloads[index].id)",
+                    category: .downloads,
+                    title: "Download ready",
+                    body: "\(downloads[index].title) is ready to play offline.",
+                    accent: downloads[index].accent,
+                    action: .playLibraryItem,
+                    actionValue: downloads[index].id,
+                    now: now
+                )
             }
             changed = true
         }
@@ -1457,6 +1783,16 @@ final class HayReelSession {
             case .processing where nextProgress >= 1:
                 fulfillMediaRequest(at: index, now: now)
                 becameAvailable = true
+                _ = postNotificationIfNeeded(
+                    sourceKey: "request-available|\(mediaRequests[index].id)",
+                    category: .requests,
+                    title: "Request available",
+                    body: "\(mediaRequests[index].title) is ready in your library.",
+                    accent: mediaRequests[index].accent,
+                    action: .openRequest,
+                    actionValue: mediaRequests[index].id,
+                    now: now
+                )
             default:
                 break
             }
@@ -1554,5 +1890,68 @@ final class HayReelSession {
             mediaRequests.append(approved)
         }
         persistMediaRequests()
+    }
+
+    private func persistNotifications() {
+        HayReelNotificationStore.saveItems(notifications, to: defaults)
+    }
+
+    private func trimNotifications() {
+        if notifications.count > HayReelNotificationStore.maxItems {
+            notifications = Array(notifications.prefix(HayReelNotificationStore.maxItems))
+        }
+    }
+
+    private func seedPreviewNotificationsIfNeeded() {
+        guard usingPreviewCatalog, notifications.isEmpty else { return }
+        let now = Date.now
+        if let ready = readyDownloads.first {
+            _ = postNotificationIfNeeded(
+                sourceKey: "download-ready|\(ready.id)",
+                category: .downloads,
+                title: "Download ready",
+                body: "\(ready.title) is ready to play offline.",
+                accent: ready.accent,
+                action: .playLibraryItem,
+                actionValue: ready.id,
+                now: now.addingTimeInterval(-3600)
+            )
+        }
+        if let party = activeWatchParty {
+            _ = postNotificationIfNeeded(
+                sourceKey: "together-active|\(party.id)",
+                category: .together,
+                title: "Watch Together party ready",
+                body: "\(party.title) · code \(party.code)",
+                accent: Self.notificationAccent,
+                action: .openWatchParty,
+                actionValue: party.id,
+                now: now.addingTimeInterval(-1800)
+            )
+        }
+        if let event = liveSportsEvents.first ?? upcomingSportsEvents.first {
+            _ = postNotificationIfNeeded(
+                sourceKey: "sports-seed|\(event.id)",
+                category: .sports,
+                title: event.isLive(at: now) ? "\(event.league.rawValue) is live" : "Upcoming matchup",
+                body: event.title,
+                accent: Self.notificationAccent,
+                action: .openSportsEvent,
+                actionValue: event.id,
+                now: now.addingTimeInterval(-900)
+            )
+        }
+        if let episode = latestPodcastEpisodes.first {
+            _ = postNotificationIfNeeded(
+                sourceKey: "podcast-new|\(episode.id)",
+                category: .listen,
+                title: "New podcast episode",
+                body: "\(episode.title) · \(episode.showTitle)",
+                accent: episode.accent,
+                action: .openPodcastShow,
+                actionValue: episode.showID,
+                now: now.addingTimeInterval(-600)
+            )
+        }
     }
 }

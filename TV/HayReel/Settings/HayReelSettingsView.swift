@@ -55,6 +55,11 @@ struct HayReelSettingsView: View {
                     } ?? "\(session.activeWatchParties.count) active · \(session.watchParties.count) recent parties"
                 )
 
+                infoCard(
+                    title: "Alerts",
+                    detail: "\(session.unreadNotifications.count) unread · \(session.notifications.count) total · \(HayReelNotificationCategory.allCases.filter { session.notificationPreferences.isEnabled($0) }.count)/\(HayReelNotificationCategory.allCases.count) categories on"
+                )
+
                 topShelfSection
 
                 Button {

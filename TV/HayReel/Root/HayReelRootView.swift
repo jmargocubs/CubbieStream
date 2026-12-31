@@ -49,6 +49,8 @@ struct HayReelRootView: View {
             NavigationStack { HayReelWatchTogetherView() }
         case .downloads:
             NavigationStack { HayReelDownloadsView() }
+        case .notifications:
+            NavigationStack { HayReelNotificationsView() }
         case .settings:
             NavigationStack { HayReelSettingsView() }
         }

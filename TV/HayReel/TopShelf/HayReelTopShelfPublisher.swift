@@ -239,6 +239,37 @@ enum HayReelTopShelfPublisher {
             )
         }
 
+        let unreadAlerts = session.unreadNotifications.prefix(6).map { item in
+            HayReelTopShelfSnapshot.Item(
+                id: "alert-\(item.id)",
+                title: item.title,
+                subtitle: item.body,
+                badge: "NEW",
+                imageShape: .landscape,
+                deepLink: HayReelDeepLink.openNotification(notificationID: item.id).absoluteString
+            )
+        }
+        if !unreadAlerts.isEmpty {
+            sections.append(.init(id: "alerts", title: "Alerts", items: Array(unreadAlerts)))
+        } else if !session.notifications.isEmpty {
+            sections.append(
+                .init(
+                    id: "alerts",
+                    title: "Alerts",
+                    items: [
+                        HayReelTopShelfSnapshot.Item(
+                            id: "alerts-hub",
+                            title: "Alerts",
+                            subtitle: "\(session.notifications.count) in inbox",
+                            badge: nil,
+                            imageShape: .landscape,
+                            deepLink: HayReelDeepLink.tab(.notifications).absoluteString
+                        )
+                    ]
+                )
+            )
+        }
+
         if sections.isEmpty {
             return .previewFallback(now: now)
         }

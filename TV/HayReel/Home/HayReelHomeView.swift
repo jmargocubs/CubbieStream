@@ -17,6 +17,7 @@ struct HayReelHomeView: View {
                 myTeams
                 myLeagues
                 upcomingSports
+                notificationsShelf
                 continueWatching
                 continueListening
                 requestsShelf
@@ -45,12 +46,72 @@ struct HayReelHomeView: View {
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(HayReelTheme.textPrimary)
             Text(session.usingPreviewCatalog
-                 ? "Preview catalog — Live TV, Sports, Library, Listen, Requests, Watch Together, Downloads, and AetherEngine playback are ready."
-                 : "Your movies, shows, live TV, sports, audiobooks, podcasts, requests, Watch Together, and downloads.")
+                 ? "Preview catalog — Live TV, Sports, Library, Listen, Requests, Watch Together, Downloads, Alerts, and AetherEngine playback are ready."
+                 : "Your movies, shows, live TV, sports, audiobooks, podcasts, requests, Watch Together, downloads, and alerts.")
                 .font(.title3)
                 .foregroundStyle(HayReelTheme.textSecondary)
         }
         .focusSection()
+    }
+
+    private var notificationsShelf: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: "Alerts",
+                subtitle: session.unreadNotifications.isEmpty
+                    ? (session.notifications.isEmpty
+                        ? "Sports tip-offs, downloads, requests, and Watch Together land here."
+                        : "You're caught up · \(session.notifications.count) total")
+                    : "\(session.unreadNotifications.count) unread"
+            )
+            if !session.unreadNotifications.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 24) {
+                        ForEach(session.unreadNotifications.prefix(8)) { item in
+                            Button {
+                                session.openNotification(item)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack {
+                                        Text(item.category.title.uppercased())
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(HayReelTheme.accent)
+                                        Spacer()
+                                        Text("NEW")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(HayReelTheme.live)
+                                    }
+                                    Text(item.title)
+                                        .font(.headline)
+                                        .foregroundStyle(HayReelTheme.textPrimary)
+                                        .lineLimit(2)
+                                    Text(item.body)
+                                        .font(.subheadline)
+                                        .foregroundStyle(HayReelTheme.textSecondary)
+                                        .lineLimit(2)
+                                }
+                                .padding(24)
+                                .frame(width: HayReelTheme.shelfCardWidth, height: HayReelTheme.shelfCardHeight, alignment: .topLeading)
+                                .background(HayReelTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            }
+                            .buttonStyle(.card)
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+                .focusSection()
+            } else {
+                Button {
+                    session.selectedTab = .notifications
+                } label: {
+                    Text("Open Alerts")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 72)
+                }
+                .buttonStyle(.bordered)
+                .focusSection()
+            }
+        }
     }
 
     private func channelShelf(title: String, channels: [IPTVChannel]) -> some View {

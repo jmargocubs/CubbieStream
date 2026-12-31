@@ -1,22 +1,14 @@
 import SwiftUI
 import UIKit
 
-// Adapted from Silo (AGPL-3.0-or-later), Copyright (C) 2026 Silo Media L.L.C. and contributors.
-// Donor: jmargocubs/Kyro @ ae62d49f8ecb7d4cd4f8ba7a76d98e15b46bf0ca
-//   iosApp/iosApp/Components/Images/AsyncImageView.swift   (placeholderStyle .artwork: elevated fill +
-//                                                         media-type symbol, fade-in on arrival)
-//   iosApp/iosApp/Components/Images/DefaultArtwork.swift   (placeholder symbol per media type)
-//   iosApp/iosApp/Screens/Home/Feed/HomeFeedKit.swift      (HomeStillCard.art: backdrop, else poster)
-// Modified for Kyro X (2026-11-23): Silo's thumbhash/URL-string image pipeline is replaced by Kyro X's
-// own loaders — `ArtworkDecoding` (authenticated server artwork via `LibraryService`), the TMDB
-// artwork catalog, and a small public-URL loader for IPTV VOD. Candidate order lives in the
-// provider-neutral `SiloArtworkPlan` (Domain/SiloArtworkPlan.swift).
+// HayReel artwork surfaces over Kyro ArtworkDecoding / TMDB / public URL loaders.
+// Placeholder and fade are HayReel chrome; candidate order lives in HayReelArtworkPlan.
 
 /// Where artwork bytes come from. Server artwork is always fetched through the signed-in
 /// `LibraryService` (which attaches credentials and scopes caches to the session); IPTV VOD artwork is
 /// a plain public URL and never goes near the media-server pipeline.
 @MainActor
-enum SiloArtworkLoader {
+enum HayReelArtworkLoader {
     case library(LibraryService)
     case publicURL
     case publicAccount(String)
@@ -98,8 +90,8 @@ enum SiloArtworkLoader {
         }
     }
 
-    func warm(_ item: MediaItem, style: SiloArtworkStyle, width: CGFloat) async {
-        guard let url = SiloArtworkPlan.candidates(for: item, style: style).first,
+    func warm(_ item: MediaItem, style: HayReelArtworkStyle, width: CGFloat) async {
+        guard let url = HayReelArtworkPlan.candidates(for: item, style: style).first,
               let key = scoped(to: item).key(at: url, width: width),
               ArtworkDecoding.cachedVariant(for: key)?.sufficient != true,
               await ArtworkPrefetchBudget.shared.acquire() else { return }
@@ -114,15 +106,15 @@ enum SiloArtworkLoader {
 }
 
 /// Silo's artwork placeholder: an elevated fill with a faint media-type mark.
-struct SiloArtworkPlaceholder: View {
+struct HayReelArtworkPlaceholder: View {
     var symbol: String?
     var body: some View {
-        SiloColor.surfaceElevated
+        HayReelColor.surfaceVariant
             .overlay {
                 if let symbol {
                     Image(systemName: symbol)
-                        .font(.system(size: 26, weight: .regular))
-                        .foregroundStyle(SiloColor.onSurface.opacity(0.22))
+                        .font(.system(size: 22, weight: .light))
+                        .foregroundStyle(HayReelColor.onSurface.opacity(0.18))
                 }
             }
             .accessibilityHidden(true)
@@ -131,9 +123,9 @@ struct SiloArtworkPlaceholder: View {
 
 /// Loads the first candidate URL that yields an image. While loading it shows a quiet fill; once
 /// every candidate has failed it shows `placeholderSymbol`.
-struct SiloURLArtwork: View {
+struct HayReelURLArtwork: View {
     let candidates: [URL]
-    let loader: SiloArtworkLoader
+    let loader: HayReelArtworkLoader
     var targetPixelWidth: CGFloat = 480
     var placeholderSymbol: String? = nil
     var contentMode: ContentMode = .fill
@@ -180,7 +172,7 @@ struct SiloURLArtwork: View {
                 Image(uiImage: shown.1).resizable().aspectRatio(contentMode: contentMode)
                     .transition(.opacity)
             } else {
-                SiloArtworkPlaceholder(symbol: settledKeys == keys ? placeholderSymbol : nil)
+                HayReelArtworkPlaceholder(symbol: settledKeys == keys ? placeholderSymbol : nil)
             }
         }
         .clipped()
@@ -205,7 +197,7 @@ struct SiloURLArtwork: View {
         }
 #if DEBUG || ARTWORK_DIAGNOSTICS
         .onChange(of: shown?.0, initial: true) { _, presented in
-            ArtworkDiagnostics.recordFlash("silo-present media=\(ArtworkDiagnostics.token(retentionID ?? "")) asset=\(presented.map { String($0.sourceID.prefix(12)) } ?? "-") width=\(presented?.pixelWidth ?? 0) source=\(retained != nil ? "state" : cached != nil ? "decoded" : "placeholder")")
+            ArtworkDiagnostics.recordFlash("hayreel-present media=\(ArtworkDiagnostics.token(retentionID ?? "")) asset=\(presented.map { String($0.sourceID.prefix(12)) } ?? "-") width=\(presented?.pixelWidth ?? 0) source=\(retained != nil ? "state" : cached != nil ? "decoded" : "placeholder")")
         }
 #endif
         .task(id: request) {
@@ -218,12 +210,12 @@ struct SiloURLArtwork: View {
                 else { loaded = await loader.image(for: key) }
                 guard !Task.isCancelled else {
 #if DEBUG || ARTWORK_DIAGNOSTICS
-                    ArtworkDiagnostics.recordFlash("silo-cancel asset=\(ArtworkDiagnostics.asset(key.url))")
+                    ArtworkDiagnostics.recordFlash("hayreel-cancel asset=\(ArtworkDiagnostics.asset(key.url))")
 #endif
                     return
                 }
                 if let loaded {
-                    withAnimation(reduceMotion || variant != nil ? nil : .easeOut(duration: SiloMetrics.slowDuration)) {
+                    withAnimation(reduceMotion || variant != nil ? nil : .easeOut(duration: HayReelMetrics.slowDuration)) {
                         image = loaded
                         loadedKey = key
                         decodedKey = variant?.sufficient == true ? variant?.key : key
@@ -240,11 +232,11 @@ struct SiloURLArtwork: View {
 /// Movie and series artwork uses the provider's available images directly. TMDB is only a
 /// fallback when the provider supplied no artwork, avoiding a metadata and image request for
 /// every visible card. Episodes use the
-/// server's own still, then the parent series' artwork (see `SiloArtworkPlan`).
-struct SiloItemArtwork: View {
+/// server's own still, then the parent series' artwork (see `HayReelArtworkPlan`).
+struct HayReelItemArtwork: View {
     let item: MediaItem
-    let loader: SiloArtworkLoader
-    var style: SiloArtworkStyle = .poster
+    let loader: HayReelArtworkLoader
+    var style: HayReelArtworkStyle = .poster
     var targetPixelWidth: CGFloat = 480
     /// Wide artwork of the parent series, used when an episode has no still of its own.
     var seriesFallback: [URL] = []
@@ -261,7 +253,7 @@ struct SiloItemArtwork: View {
     // catalog can still carry an exact TMDB ID. Do not depend on the active server for it.
     private var usesTMDB: Bool {
         tmdbKind != nil && (item.tmdbID != nil || loader.service != nil)
-            && SiloArtworkPlan.candidates(for: item, style: style, seriesFallback: seriesFallback).isEmpty
+            && HayReelArtworkPlan.candidates(for: item, style: style, seriesFallback: seriesFallback).isEmpty
     }
 
     var body: some View {
@@ -270,9 +262,9 @@ struct SiloItemArtwork: View {
                 TMDBImageView(path: tmdbPath, size: style.tmdbSize,
                               targetPixelWidth: targetPixelWidth, cornerRadius: 0)
             } else {
-                SiloURLArtwork(candidates: SiloArtworkPlan.candidates(for: item, style: style, seriesFallback: seriesFallback),
+                HayReelURLArtwork(candidates: HayReelArtworkPlan.candidates(for: item, style: style, seriesFallback: seriesFallback),
                                loader: loader.scoped(to: item), targetPixelWidth: targetPixelWidth,
-                               placeholderSymbol: SiloArtworkPlan.placeholderSymbol(for: item.kind),
+                               placeholderSymbol: HayReelArtworkPlan.placeholderSymbol(for: item.kind),
                                retentionID: identity)
             }
         }
@@ -305,7 +297,7 @@ struct SiloItemArtwork: View {
     }
 }
 
-extension SiloArtworkStyle {
+extension HayReelArtworkStyle {
     var tmdbSize: TMDBImage.Size {
         switch self {
         case .poster: .posterGrid
@@ -314,3 +306,9 @@ extension SiloArtworkStyle {
         }
     }
 }
+
+
+typealias SiloArtworkLoader = HayReelArtworkLoader
+typealias SiloArtworkPlaceholder = HayReelArtworkPlaceholder
+typealias SiloURLArtwork = HayReelURLArtwork
+typealias SiloItemArtwork = HayReelItemArtwork

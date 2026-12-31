@@ -85,6 +85,8 @@ enum HayReelLiveTVPresentation {
         let progress: Double?
         /// Next programme title after the current window (nil when unknown).
         let upNextTitle: String?
+        /// Programme after Up Next (nil when unknown).
+        let thenTitle: String?
 
         var subtitle: String {
             HayReelLiveTVPresentation.nowPlayingStripSubtitle(
@@ -93,6 +95,10 @@ enum HayReelLiveTVPresentation {
 
         var upNextCaption: String? {
             HayReelLiveTVPresentation.upNextCaption(title: upNextTitle, start: nil)
+        }
+
+        var thenCaption: String? {
+            HayReelLiveTVPresentation.thenCaption(title: thenTitle, start: nil)
         }
 
         var accessibilityLabel: String {
@@ -104,7 +110,10 @@ enum HayReelLiveTVPresentation {
                 base = "\(channelName). Live"
             }
             if let upNextCaption {
-                return "\(base). \(upNextCaption)"
+                base = "\(base). \(upNextCaption)"
+            }
+            if let thenCaption {
+                base = "\(base). \(thenCaption)"
             }
             return base
         }
@@ -134,12 +143,14 @@ enum HayReelLiveTVPresentation {
 
     static func watchHUD(channel: IPTVChannel, programs: [EPGProgram], at now: Date) -> WatchHUD {
         let current = programs.first { $0.isCurrent(at: now) }
+        let upNext = upNextProgram(after: current, in: programs, at: now)
         return WatchHUD(
             channelName: channel.name,
             programTitle: current?.title,
             remaining: current.map { remainingText(for: $0, at: now) },
             progress: current.map { IPTVGuideProgramText.progress($0, at: now) },
-            upNextTitle: upNextProgram(after: current, in: programs, at: now)?.title)
+            upNextTitle: upNext?.title,
+            thenTitle: thenProgram(after: upNext, in: programs, at: now)?.title)
     }
 
     /// Next scheduled programme after the current window (or after `now` when nothing is current).
@@ -155,15 +166,22 @@ enum HayReelLiveTVPresentation {
             .first
     }
 
+    /// Programme after Up Next (second upcoming window).
+    static func thenProgram(
+        after upNext: EPGProgram?,
+        in programs: [EPGProgram],
+        at now: Date
+    ) -> EPGProgram? {
+        guard let upNext else { return nil }
+        return programs
+            .filter { $0.startDate >= upNext.endDate && $0.endDate > now && $0.id != upNext.id }
+            .sorted { $0.startDate < $1.startDate }
+            .first
+    }
+
     /// Guide / rail caption for the following programme ("Up next · 9:00 PM NBA Tonight").
     static func upNextCaption(title: String?, start: Date?) -> String? {
-        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !trimmed.isEmpty else { return nil }
-        if let start {
-            let time = start.formatted(date: .omitted, time: .shortened)
-            return "Up next · \(time) \(trimmed)"
-        }
-        return "Up next · \(trimmed)"
+        scheduleCueCaption(prefix: "Up next", title: title, start: start)
     }
 
     static func upNextCaption(for program: EPGProgram?) -> String? {
@@ -171,10 +189,38 @@ enum HayReelLiveTVPresentation {
         return upNextCaption(title: program.title, start: program.startDate)
     }
 
-    /// Current + following programme for guide chrome (channel column, quick-tune rails).
+    /// Guide / cell caption for the programme after Up Next ("Then · 10:30 PM Late Night").
+    static func thenCaption(title: String?, start: Date?) -> String? {
+        scheduleCueCaption(prefix: "Then", title: title, start: start)
+    }
+
+    static func thenCaption(for program: EPGProgram?) -> String? {
+        guard let program else { return nil }
+        return thenCaption(title: program.title, start: program.startDate)
+    }
+
+    /// Compact badge for an upcoming programme cell in the guide grid.
+    static func scheduleBadge(for program: EPGProgram, cue: GuideNowCue) -> String? {
+        if let upNext = cue.upNext, upNext.id == program.id { return "UP NEXT" }
+        if let then = cue.then, then.id == program.id { return "THEN" }
+        return nil
+    }
+
+    private static func scheduleCueCaption(prefix: String, title: String?, start: Date?) -> String? {
+        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else { return nil }
+        if let start {
+            let time = start.formatted(date: .omitted, time: .shortened)
+            return "\(prefix) · \(time) \(trimmed)"
+        }
+        return "\(prefix) · \(trimmed)"
+    }
+
+    /// Current + following programmes for guide chrome (channel column, quick-tune rails, cells).
     struct GuideNowCue: Equatable, Sendable {
         let current: EPGProgram?
         let upNext: EPGProgram?
+        let then: EPGProgram?
 
         var nowTitle: String {
             current?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -191,13 +237,19 @@ enum HayReelLiveTVPresentation {
         var upNextCaption: String? {
             HayReelLiveTVPresentation.upNextCaption(for: upNext)
         }
+
+        var thenCaption: String? {
+            HayReelLiveTVPresentation.thenCaption(for: then)
+        }
     }
 
     static func guideNowCue(programs: [EPGProgram], at now: Date) -> GuideNowCue {
         let current = programs.first { $0.isCurrent(at: now) }
+        let upNext = upNextProgram(after: current, in: programs, at: now)
         return GuideNowCue(
             current: current,
-            upNext: upNextProgram(after: current, in: programs, at: now))
+            upNext: upNext,
+            then: thenProgram(after: upNext, in: programs, at: now))
     }
 
     static func watchHUD(channel: IPTVChannel, surface: ProgramSurface?, at now: Date) -> WatchHUD {
@@ -259,6 +311,7 @@ enum HayReelLiveTVPresentation {
         programTitle: String?,
         remaining: String?,
         upNextCaption: String? = nil,
+        thenCaption: String? = nil,
         isPlaying: Bool
     ) -> String {
         let subtitle = nowPlayingStripSubtitle(programTitle: programTitle, remaining: remaining)
@@ -266,6 +319,9 @@ enum HayReelLiveTVPresentation {
         var parts = [nowPlayingStripEyebrow, channelName, subtitle]
         if let upNextCaption, !upNextCaption.isEmpty {
             parts.append(upNextCaption)
+        }
+        if let thenCaption, !thenCaption.isEmpty {
+            parts.append(thenCaption)
         }
         parts.append(state)
         return parts.joined(separator: ". ")

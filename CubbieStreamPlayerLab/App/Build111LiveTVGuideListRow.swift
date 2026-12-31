@@ -6,6 +6,8 @@ struct Build111LiveTVEmbeddedGuideListEntry: Equatable {
     let progress: Double?
     let upcomingTitle: String?
     let upcomingStart: Date?
+    let thenTitle: String?
+    let thenStart: Date?
 }
 
 struct Build111LiveTVEmbeddedGuideListRow: View, Equatable {
@@ -54,6 +56,14 @@ struct Build111LiveTVEmbeddedGuideListRow: View, Equatable {
                             .foregroundStyle(IPTVPalette.textSecondary)
                             .lineLimit(1)
                     }
+                    if let then = HayReelLiveTVPresentation.thenCaption(
+                        title: entry.thenTitle, start: entry.thenStart
+                    ) {
+                        Text(then)
+                            .font(.caption)
+                            .foregroundStyle(IPTVPalette.textSecondary)
+                            .lineLimit(1)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -94,6 +104,11 @@ struct Build111LiveTVEmbeddedGuideListRow: View, Equatable {
             title: entry.upcomingTitle, start: entry.upcomingStart
         ) {
             parts.append(upcoming)
+        }
+        if let then = HayReelLiveTVPresentation.thenCaption(
+            title: entry.thenTitle, start: entry.thenStart
+        ) {
+            parts.append(then)
         }
         return parts.joined(separator: ", ")
     }

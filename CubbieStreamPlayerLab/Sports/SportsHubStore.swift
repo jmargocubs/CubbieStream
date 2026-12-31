@@ -120,9 +120,15 @@ final class SportsHubStore {
     private(set) var standingsStale = false
     private(set) var standingsError: String?
     private var standingsScope: String?
+    private(set) var leagueNews: [SportsFeedDetail.Article] = []
+    private(set) var leagueNewsLoading = false
+    private(set) var leagueNewsStale = false
+    private(set) var leagueNewsError: String?
+    private var leagueNewsScope: String?
     private var feedGeneration = 0
     private var detailGeneration = 0
     private var standingsGeneration = 0
+    private var leagueNewsGeneration = 0
     var selectedSoccerKey = "eng.1" {
         didSet { defaults.set(selectedSoccerKey, forKey: "kyrox.sports.soccer") }
     }
@@ -289,6 +295,54 @@ final class SportsHubStore {
         standingsError = nil
         standingsLoading = false
         standingsScope = nil
+    }
+
+    func loadLeagueNews() async {
+        guard let league = selectedLeague else {
+            clearLeagueNews()
+            return
+        }
+        guard SportsFeedMapping.supportsLeagueNews(league) else {
+            clearLeagueNews()
+            leagueNewsError = "Headlines are not available for \(league.rawValue)."
+            return
+        }
+        let scope = "\(league.rawValue)|\(league == .soccer ? selectedSoccerKey : "default")"
+        if leagueNewsScope != scope {
+            leagueNews = []
+            leagueNewsStale = false
+            leagueNewsScope = scope
+        }
+        leagueNewsGeneration += 1
+        let generation = leagueNewsGeneration
+        leagueNewsLoading = true
+        leagueNewsError = nil
+        do {
+            let result = try await feed.leagueNews(
+                for: league,
+                competitionKey: league == .soccer ? selectedSoccerKey : nil)
+            guard generation == leagueNewsGeneration else { return }
+            leagueNews = result.0
+            leagueNewsStale = result.1
+        } catch {
+            guard generation == leagueNewsGeneration else { return }
+            if leagueNews.isEmpty {
+                leagueNewsError = "League headlines are unavailable from ESPN right now."
+            } else {
+                leagueNewsStale = true
+                leagueNewsError = "Showing saved headlines; refresh failed."
+            }
+        }
+        leagueNewsLoading = false
+    }
+
+    func clearLeagueNews() {
+        leagueNewsGeneration += 1
+        leagueNews = []
+        leagueNewsStale = false
+        leagueNewsError = nil
+        leagueNewsLoading = false
+        leagueNewsScope = nil
     }
 
     func update(providerID: UUID?, listings: [SportsListing], now: Date = .now) {

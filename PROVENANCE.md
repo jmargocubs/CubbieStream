@@ -108,6 +108,10 @@ Sports Hub News cards (summary / byline / relative publish time) + structured pl
 
 Live TV guide Up Next cues: shared `GuideNowCue` / timed `upNextCaption` helpers; grid channel column, favorites/recent quick-tune rails, NOW PLAYING strip, and list rows show following programme title/time. Sports: news cards expose open-article chrome + VoiceOver; standings auto-expand favorite groups and keep a collapsed top/favorite preview. Feature parity moved: Live TV guide Up Next browsing; Sports news deep-link polish + standings skim.
 
+### Round 27 — 2026-12-31
+
+Live TV guide Then cues: `thenProgram` / `thenCaption` + `GuideNowCue.then`; On Now program cells show Then; UP NEXT / THEN badges on upcoming cells; channel column, quick-tune rails, list rows, NOW PLAYING strip, and watch HUDs (inline + fullscreen) include Then. Sports Hub league news shelf: ESPN `/news` fetch + mapping, store load/stale/error, league-scoped shelf under Standings. Feature parity moved: Live TV guide Then browsing; Sports league headlines shelf.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files. 0 temporary `Silo*` UI typealiases.
@@ -116,4 +120,4 @@ Live TV guide Up Next cues: shared `GuideNowCue` / timed `upNextCaption` helpers
 
 ## Next
 
-Provider-backed Listen catalogs; remote AI Understory provider; Live TV guide program-cell Then cues; Sports Hub league news shelf.
+Provider-backed Listen catalogs; remote AI Understory provider; Live TV channel zap HUD peek; Sports Hub favorite-team news filter.

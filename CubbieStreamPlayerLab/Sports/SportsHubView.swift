@@ -78,6 +78,7 @@ struct SportsHubView: View {
                 scheduleDayPicker
                 if store.selectedLeague == .soccer { soccerCompetitionPicker }
                 standingsSection
+                leagueNewsSection
                 favoritesShelves
                 scoreboardShelves
                 if !service.providers.isEmpty {
@@ -144,6 +145,9 @@ struct SportsHubView: View {
                     teamKey: SportsHubStore.teamKey)
             }
         }
+        .task(id: "leagueNews|\(store.selectedLeague?.rawValue ?? "all")|\(store.selectedSoccerKey)") {
+            await store.loadLeagueNews()
+        }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
@@ -193,6 +197,36 @@ struct SportsHubView: View {
                 .font(.subheadline).foregroundStyle(HayReelColor.secondaryText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var leagueNewsSection: some View {
+        if let league = store.selectedLeague {
+            VStack(alignment: .leading, spacing: 12) {
+                shelfTitle(SportsHubPresentation.leagueNewsShelfTitle(for: league))
+                if !SportsFeedMapping.supportsLeagueNews(league) {
+                    Text("Headlines are not published for \(league.rawValue) on this feed.")
+                        .font(.subheadline)
+                        .foregroundStyle(HayReelColor.secondaryText)
+                } else if store.leagueNewsLoading && store.leagueNews.isEmpty {
+                    ProgressView("Loading headlines").tint(HayReelColor.onSurface)
+                } else if let error = store.leagueNewsError, store.leagueNews.isEmpty {
+                    Text(error).font(.caption).foregroundStyle(HayReelColor.secondaryText)
+                } else if store.leagueNews.isEmpty {
+                    Text("No league headlines right now.")
+                        .font(.subheadline)
+                        .foregroundStyle(HayReelColor.secondaryText)
+                } else {
+                    if store.leagueNewsStale {
+                        Label("Saved headlines; feed may have changed", systemImage: "clock.arrow.circlepath")
+                            .font(.caption).foregroundStyle(HayReelColor.secondaryText)
+                    }
+                    ForEach(Array(store.leagueNews.prefix(6).enumerated()), id: \.offset) { _, article in
+                        newsArticleCard(article)
+                    }
+                }
+            }
+        }
     }
 
     private var standingsSection: some View {

@@ -13,6 +13,7 @@ private final class IPTVGuideListEntryCache {
     struct Entry {
         var current: EPGProgram?
         var next: EPGProgram?
+        var then: EPGProgram?
     }
 
     func entry(channel: IPTVChannel, revision: Int, now: Date, load: () -> [EPGProgram]) -> Entry {
@@ -28,9 +29,8 @@ private final class IPTVGuideListEntryCache {
             result = cached
             recency.removeAll { $0 == channel.id }
         } else {
-            let programs = load()
-            result = Entry(current: programs.first { $0.isCurrent(at: now) },
-                           next: programs.first { $0.startDate > now })
+            let cue = HayReelLiveTVPresentation.guideNowCue(programs: load(), at: now)
+            result = Entry(current: cue.current, next: cue.upNext, then: cue.then)
             entries[channel.id] = result
         }
         recency.append(channel.id)
@@ -94,7 +94,10 @@ struct IPTVGuideListView: View {
             entry: Build111LiveTVEmbeddedGuideListEntry(
                 currentTitle: entry.current?.title,
                 progress: entry.current.map { IPTVGuideProgramText.progress($0, at: now) },
-                upcomingTitle: entry.next?.title, upcomingStart: entry.next?.startDate),
+                upcomingTitle: entry.next?.title,
+                upcomingStart: entry.next?.startDate,
+                thenTitle: entry.then?.title,
+                thenStart: entry.then?.startDate),
             isPlaying: playingChannelID == channel.id, isGuideLoading: service.isLoading,
             onTune: { onTune(channel) })
             .equatable()

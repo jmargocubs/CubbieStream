@@ -362,6 +362,32 @@ struct SportsHubTests {
         precondition(preview.map(\.team.id) == ["bos", "phi", "mia"])
         precondition(preview.map(\.rank) == [1, 2, 4])
 
+        precondition(SportsHubPresentation.leagueNewsShelfTitle(for: .nba) == "NBA NEWS")
+        precondition(SportsFeedMapping.supportsLeagueNews(.nba))
+        precondition(SportsFeedMapping.supportsLeagueNews(.soccer))
+        precondition(!SportsFeedMapping.supportsLeagueNews(.other))
+        let leagueNewsJSON = Data("""
+        {"articles":[
+          {"headline":"Trade deadline watch","description":"Teams circle options.",
+           "published":"2026-12-31T12:00:00Z","byline":"ESPN Staff",
+           "links":{"web":{"href":"https://www.espn.com/nba/story/_/id/1"}}},
+          {"headline":"","description":"skip empty"},
+          {"headline":"Injury report","description":"Stars day-to-day.",
+           "published":"2026-12-31T11:00:00Z","byline":"Wire",
+           "links":{"web":{"href":"http://insecure.example/story"}}}
+        ]}
+        """.utf8)
+        do {
+            let articles = try SportsFeedMapping.leagueNews(leagueNewsJSON, limit: 8)
+            precondition(articles.count == 1, "empty titles and non-https links are dropped")
+            precondition(articles[0].title == "Trade deadline watch")
+            precondition(articles[0].summary == "Teams circle options.")
+            precondition(articles[0].byline == "ESPN Staff")
+            precondition(articles[0].url?.host == "www.espn.com")
+        } catch {
+            preconditionFailure("league news mapping failed: \(error)")
+        }
+
         print("SportsHubTests passed")
     }
 }

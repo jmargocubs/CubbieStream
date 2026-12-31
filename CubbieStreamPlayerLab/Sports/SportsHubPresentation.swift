@@ -271,6 +271,11 @@ enum SportsHubPresentation {
         return "—"
     }
 
+    /// Shelf eyebrow for league-wide headlines (e.g. "NBA NEWS").
+    static func leagueNewsShelfTitle(for league: SportsLeague) -> String {
+        "\(league.rawValue.uppercased()) NEWS"
+    }
+
     /// Byline · relative publish time for a news card (nil when neither is available).
     static func newsMetaLine(
         for article: SportsFeedDetail.Article,

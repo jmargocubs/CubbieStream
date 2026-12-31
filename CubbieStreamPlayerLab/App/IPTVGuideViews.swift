@@ -308,9 +308,18 @@ private struct IPTVGuideRow: View, Equatable {
                         .frame(height: metrics.rowHeight)
                         .pinnedToScrollLeading(inset: metrics.channelColumnWidth)
                 } else {
+                    let cue = nowCue
                     ForEach(cells.filter(span.renders)) { cell in
-                        IPTVGuideProgramCell(cell: cell, now: now, pinsTitle: span.pinsTitle(of: cell),
-                                               metrics: metrics) {
+                        let state = IPTVGuideProgramState(cell.program, at: now)
+                        IPTVGuideProgramCell(
+                            cell: cell,
+                            now: now,
+                            pinsTitle: span.pinsTitle(of: cell),
+                            metrics: metrics,
+                            thenCaption: state == .current ? cue.thenCaption : nil,
+                            scheduleBadge: HayReelLiveTVPresentation.scheduleBadge(
+                                for: cell.program, cue: cue)
+                        ) {
                             onSelect(cell.program)
                         }
                         .frame(width: cell.width, height: metrics.rowHeight)
@@ -349,6 +358,7 @@ private struct IPTVGuideRow: View, Equatable {
         let remaining = cue.remaining(at: now)
         let progress = cue.progress(at: now)
         let upNext = cue.upNextCaption
+        let then = cue.thenCaption
         return Button(action: onTuneChannel) {
             HStack(spacing: 8) {
                 Build111LiveTVLogoMark(channel: channel, size: metrics.logoSize)
@@ -396,6 +406,12 @@ private struct IPTVGuideRow: View, Equatable {
                                 .foregroundStyle(IPTVPalette.textSecondary)
                                 .lineLimit(1)
                         }
+                        if let then {
+                            Text(then)
+                                .font(.caption2)
+                                .foregroundStyle(IPTVPalette.textSecondary)
+                                .lineLimit(1)
+                        }
                     }
                 }
                 Spacer(minLength: 0)
@@ -427,7 +443,7 @@ private struct IPTVGuideRow: View, Equatable {
             }
         }
         .accessibilityLabel(channelAccessibilityLabel(
-            nowTitle: nowTitle, remaining: remaining, upNext: upNext))
+            nowTitle: nowTitle, remaining: remaining, upNext: upNext, then: then))
         .accessibilityHint(isFavorite ? "Favorite channel" : "")
         .accessibilityAddTraits(isPlaying ? .isSelected : [])
     }
@@ -435,13 +451,15 @@ private struct IPTVGuideRow: View, Equatable {
     private func channelAccessibilityLabel(
         nowTitle: String,
         remaining: String?,
-        upNext: String?
+        upNext: String?,
+        then: String?
     ) -> String {
         var parts = [isPlaying ? "\(channel.name), playing now" : "Watch \(channel.name)"]
         if !nowTitle.isEmpty {
             parts.append("now \(HayReelLiveTVPresentation.nowCaption(title: nowTitle, remaining: remaining))")
         }
         if let upNext { parts.append(upNext) }
+        if let then { parts.append(then) }
         if isFavorite { parts.append("favorite") }
         return parts.joined(separator: ", ")
     }
@@ -454,6 +472,10 @@ private struct IPTVGuideProgramCell: View {
     /// every other cell skips the per-frame scroll-geometry effect.
     let pinsTitle: Bool
     let metrics: IPTVGuideMetrics
+    /// "Then · …" cue on the On Now cell when a later programme is known.
+    let thenCaption: String?
+    /// UP NEXT / THEN badge for upcoming cells.
+    let scheduleBadge: String?
     let action: () -> Void
 
     private var state: IPTVGuideProgramState { IPTVGuideProgramState(cell.program, at: now) }
@@ -474,6 +496,9 @@ private struct IPTVGuideProgramCell: View {
             .overlay {
                 if state == .current {
                     RoundedRectangle(cornerRadius: 8).strokeBorder(Build111LiveTVAccent.primaryText.opacity(0.7), lineWidth: 1)
+                } else if scheduleBadge != nil {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(Build111LiveTVAccent.primary.opacity(0.45), lineWidth: 1)
                 }
             }
             .padding(2)
@@ -495,10 +520,21 @@ private struct IPTVGuideProgramCell: View {
 
     private var titleText: some View {
         VStack(alignment: .leading, spacing: 2) {
+            if let scheduleBadge {
+                Text(scheduleBadge)
+                    .font(.caption2.weight(.heavy))
+                    .tracking(0.6)
+                    .foregroundStyle(Build111LiveTVAccent.primaryText)
+                    .lineLimit(1)
+            }
             Text(cell.program.title)
-                .font(.subheadline.weight(state == .current ? .semibold : .regular))
+                .font(.subheadline.weight(state == .current || scheduleBadge != nil ? .semibold : .regular))
                 .foregroundStyle(state == .past ? IPTVPalette.textSecondary : IPTVPalette.textPrimary)
             Text("\(cell.program.startDate, format: .dateTime.hour().minute()) – \(cell.program.endDate, format: .dateTime.hour().minute())")
+            if let thenCaption, cell.width >= 96 {
+                Text(thenCaption)
+                    .lineLimit(1)
+            }
         }
         .font(.caption2)
         .monospacedDigit()
@@ -512,7 +548,10 @@ private struct IPTVGuideProgramCell: View {
         switch state {
         case .past: Build111LiveTVSurface.pastProgram
         case .current: Build111LiveTVAccent.primary.opacity(0.34)
-        case .upcoming: Build111LiveTVSurface.upcomingProgram
+        case .upcoming:
+            scheduleBadge != nil
+                ? Build111LiveTVAccent.primary.opacity(0.16)
+                : Build111LiveTVSurface.upcomingProgram
         }
     }
 
@@ -534,11 +573,13 @@ private struct IPTVGuideProgramCell: View {
         let status = switch state {
         case .past: "Ended"
         case .current: "On now"
-        case .upcoming: "Upcoming"
+        case .upcoming: scheduleBadge ?? "Upcoming"
         }
         let start = cell.program.startDate.formatted(date: .omitted, time: .shortened)
         let end = cell.program.endDate.formatted(date: .omitted, time: .shortened)
-        return "\(cell.program.title), \(start) to \(end), \(status)"
+        var parts = ["\(cell.program.title), \(start) to \(end), \(status)"]
+        if let thenCaption { parts.append(thenCaption) }
+        return parts.joined(separator: ", ")
     }
 }
 

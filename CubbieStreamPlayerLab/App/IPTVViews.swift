@@ -371,6 +371,7 @@ struct LiveTVView: View {
                             let remaining = cue.remaining(at: now)
                             let progress = cue.progress(at: now)
                             let upNext = cue.upNextCaption
+                            let then = cue.thenCaption
                             let isPlaying = playback.currentLiveChannel?.id == channel.id
                             Button {
                                 open(channel)
@@ -412,6 +413,12 @@ struct LiveTVView: View {
                                             .foregroundStyle(IPTVPalette.textSecondary)
                                             .lineLimit(1)
                                     }
+                                    if let then {
+                                        Text(then)
+                                            .font(.caption2)
+                                            .foregroundStyle(IPTVPalette.textSecondary)
+                                            .lineLimit(1)
+                                    }
                                 }
                                 .foregroundStyle(IPTVPalette.textPrimary)
                                 .padding(.horizontal, 10)
@@ -432,7 +439,8 @@ struct LiveTVView: View {
                                 channelName: channel.name,
                                 nowTitle: nowTitle,
                                 remaining: remaining,
-                                upNext: upNext))
+                                upNext: upNext,
+                                then: then))
                         }
                     }
                 }
@@ -446,13 +454,15 @@ struct LiveTVView: View {
         channelName: String,
         nowTitle: String,
         remaining: String?,
-        upNext: String?
+        upNext: String?,
+        then: String?
     ) -> String {
         var parts = ["\(accessibilityName) \(channelName)"]
         if !nowTitle.isEmpty {
             parts.append("now \(HayReelLiveTVPresentation.nowCaption(title: nowTitle, remaining: remaining))")
         }
         if let upNext { parts.append(upNext) }
+        if let then { parts.append(then) }
         return parts.joined(separator: ", ")
     }
 
@@ -608,6 +618,7 @@ struct LiveTVView: View {
                     remaining: cue.remaining(at: now),
                     progress: cue.progress(at: now),
                     upNextCaption: cue.upNextCaption,
+                    thenCaption: cue.thenCaption,
                     isPlaying: isPlaying)
             }
             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -620,6 +631,7 @@ struct LiveTVView: View {
         remaining: String?,
         progress: Double?,
         upNextCaption: String?,
+        thenCaption: String?,
         isPlaying: Bool
     ) -> some View {
         let subtitle = HayReelLiveTVPresentation.nowPlayingStripSubtitle(
@@ -660,6 +672,12 @@ struct LiveTVView: View {
                                 .foregroundStyle(IPTVPalette.textSecondary)
                                 .lineLimit(1)
                         }
+                        if let thenCaption {
+                            Text(thenCaption)
+                                .font(.caption2)
+                                .foregroundStyle(IPTVPalette.textSecondary)
+                                .lineLimit(1)
+                        }
                         if let progress {
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
@@ -684,6 +702,7 @@ struct LiveTVView: View {
                     programTitle: programTitle,
                     remaining: remaining,
                     upNextCaption: upNextCaption,
+                    thenCaption: thenCaption,
                     isPlaying: isPlaying)
             )
             .accessibilityHint("Opens the watch screen for this channel")
@@ -1367,6 +1386,12 @@ struct IPTVChannelDetailView: View {
                 Text(upNext)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1)
+            }
+            if let then = hud.thenCaption {
+                Text(then)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.65))
                     .lineLimit(1)
             }
         }

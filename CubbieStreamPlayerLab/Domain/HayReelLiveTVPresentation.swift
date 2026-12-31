@@ -1140,4 +1140,27 @@ enum HayReelLiveTVPresentation {
             return lhs.start < rhs.start
         }
     }
+
+    /// Universal Home / Top Shelf: drop ended listings so living-room rails stay actionable.
+    static func livingRoomProgrammeReminderCards(
+        _ cards: [ProgrammeReminderCard],
+        limit: Int = 12
+    ) -> [ProgrammeReminderCard] {
+        Array(
+            sortedProgrammeReminderCards(cards.filter { $0.dueState != .expired })
+                .prefix(max(0, limit))
+        )
+    }
+
+    /// Compact badge for Top Shelf tiles (nil when the listing has ended).
+    static func topShelfProgrammeReminderBadge(
+        for state: ReminderDueState
+    ) -> String? {
+        switch state {
+        case .due: return "ON NOW"
+        case .startingSoon: return "SOON"
+        case .upcoming: return "REMIND"
+        case .expired: return nil
+        }
+    }
 }

@@ -1158,4 +1158,27 @@ enum SportsHubPresentation {
             return lhs.start < rhs.start
         }
     }
+
+    /// Universal Home / Top Shelf: keep tip-offs that still matter for the living room.
+    static func livingRoomTipOffReminderCards(
+        _ cards: [TipOffReminderCard],
+        limit: Int = 12
+    ) -> [TipOffReminderCard] {
+        Array(
+            sortedTipOffReminderCards(cards.filter { $0.dueState != .expired })
+                .prefix(max(0, limit))
+        )
+    }
+
+    /// Compact badge for Top Shelf tip-off tiles.
+    static func topShelfTipOffReminderBadge(
+        for state: TipOffReminderDueState
+    ) -> String? {
+        switch state {
+        case .due: return "LIVE"
+        case .startingSoon: return "SOON"
+        case .upcoming: return "REMIND"
+        case .expired: return nil
+        }
+    }
 }

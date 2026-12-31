@@ -59,6 +59,60 @@ enum HayReelTopShelfPublisher {
             )
         }
 
+        let programmeReminders = HayReelLiveTVPresentation.livingRoomProgrammeReminderCards(
+            session.liveTVProgrammeReminderCards(now: now),
+            limit: 6
+        )
+        let programmeReminderItems: [HayReelTopShelfSnapshot.Item] = programmeReminders.compactMap { card in
+            guard let note = session.notifications.first(where: { $0.sourceKey == card.id }) else {
+                return nil
+            }
+            return HayReelTopShelfSnapshot.Item(
+                id: "remind-live-\(card.programID)",
+                title: card.programTitle,
+                subtitle: "\(card.channelName) · \(card.statusLine)",
+                badge: HayReelLiveTVPresentation.topShelfProgrammeReminderBadge(for: card.dueState),
+                imageShape: .landscape,
+                deepLink: HayReelDeepLink.openNotification(notificationID: note.id).absoluteString
+            )
+        }
+        if !programmeReminderItems.isEmpty {
+            sections.append(
+                .init(
+                    id: "my-reminders",
+                    title: HayReelLiveTVPresentation.myRemindersShelfTitle,
+                    items: programmeReminderItems
+                )
+            )
+        }
+
+        let tipOffReminders = SportsHubPresentation.livingRoomTipOffReminderCards(
+            session.sportsTipOffReminderCards(now: now),
+            limit: 6
+        )
+        let tipOffReminderItems: [HayReelTopShelfSnapshot.Item] = tipOffReminders.compactMap { card in
+            guard let note = session.notifications.first(where: { $0.sourceKey == card.id }) else {
+                return nil
+            }
+            return HayReelTopShelfSnapshot.Item(
+                id: "remind-sports-\(card.gameID)",
+                title: card.title,
+                subtitle: "\(card.league.rawValue) · \(card.statusLine)",
+                badge: SportsHubPresentation.topShelfTipOffReminderBadge(for: card.dueState),
+                imageShape: .landscape,
+                deepLink: HayReelDeepLink.openNotification(notificationID: note.id).absoluteString
+            )
+        }
+        if !tipOffReminderItems.isEmpty {
+            sections.append(
+                .init(
+                    id: "starting-soon",
+                    title: SportsHubPresentation.startingSoonShelfTitle,
+                    items: tipOffReminderItems
+                )
+            )
+        }
+
         let favoriteLive = session.favoriteChannels.prefix(8).map { channel in
             let program = session.currentProgram(for: channel)
             return HayReelTopShelfSnapshot.Item(

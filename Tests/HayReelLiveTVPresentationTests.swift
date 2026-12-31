@@ -599,6 +599,29 @@ struct HayReelLiveTVPresentationTests {
         precondition(
             HayReelLiveTVPresentation.myRemindersShelfSubtitle(count: 2) == "2 pinned listings")
 
+        let endedProgram = EPGProgram(
+            id: "ended", channelID: "espn", title: "Morning Tip",
+            startDate: now.addingTimeInterval(-7_200),
+            endDate: now.addingTimeInterval(-600),
+            synopsis: nil)
+        let endedCard = HayReelLiveTVPresentation.programmeReminderCard(
+            sourceKey: "live-remind|espn|ended",
+            channel: focusChannel,
+            program: endedProgram,
+            now: now)
+        precondition(endedCard.dueState == .expired)
+        let livingRoom = HayReelLiveTVPresentation.livingRoomProgrammeReminderCards(
+            [reminderCard, dueCard, endedCard], limit: 8)
+        precondition(livingRoom.map(\.programID) == ["p1", "next"])
+        precondition(
+            HayReelLiveTVPresentation.topShelfProgrammeReminderBadge(for: .due) == "ON NOW")
+        precondition(
+            HayReelLiveTVPresentation.topShelfProgrammeReminderBadge(for: .startingSoon) == "SOON")
+        precondition(
+            HayReelLiveTVPresentation.topShelfProgrammeReminderBadge(for: .upcoming) == "REMIND")
+        precondition(
+            HayReelLiveTVPresentation.topShelfProgrammeReminderBadge(for: .expired) == nil)
+
         print("HayReelLiveTVPresentationTests passed")
     }
 }

@@ -903,6 +903,23 @@ struct SportsHubTests {
         precondition(
             SportsHubPresentation.startingSoonShelfSubtitle(count: 1) == "1 tip-off reminder")
 
+        let expiredTipCard = SportsHubPresentation.tipOffReminderCard(
+            sourceKey: "sports-remind|final",
+            game: finalGame,
+            now: now)
+        precondition(expiredTipCard.dueState == .expired)
+        let livingRoomTips = SportsHubPresentation.livingRoomTipOffReminderCards(
+            [tipCard, liveTipCard, expiredTipCard], limit: 8)
+        precondition(livingRoomTips.map(\.gameID) == [liveScored.id, tipOffSoon.id])
+        precondition(
+            SportsHubPresentation.topShelfTipOffReminderBadge(for: .due) == "LIVE")
+        precondition(
+            SportsHubPresentation.topShelfTipOffReminderBadge(for: .startingSoon) == "SOON")
+        precondition(
+            SportsHubPresentation.topShelfTipOffReminderBadge(for: .upcoming) == "REMIND")
+        precondition(
+            SportsHubPresentation.topShelfTipOffReminderBadge(for: .expired) == nil)
+
         print("SportsHubTests passed")
     }
 }

@@ -2,11 +2,16 @@ import SwiftUI
 
 struct HayReelHomeView: View {
     @Environment(HayReelSession.self) private var session
+    @State private var now = Date.now
+
+    private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     var body: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 36) {
                 header
+                myRemindersShelf
+                startingSoonShelf
                 if !session.recentChannels.isEmpty {
                     channelShelf(title: "Recently Watched Live TV", channels: session.recentChannels)
                 }
@@ -34,6 +39,7 @@ struct HayReelHomeView: View {
         }
         .background(HayReelBackdrop())
         .navigationTitle("HayReel")
+        .onReceive(clock) { now = $0 }
         .task {
             if session.feedGames.isEmpty {
                 await session.refreshSportsFeed()
@@ -94,6 +100,236 @@ struct HayReelHomeView: View {
             }
         }
         .focusSection()
+    }
+
+    private var myRemindersShelf: some View {
+        let cards = HayReelLiveTVPresentation.livingRoomProgrammeReminderCards(
+            session.liveTVProgrammeReminderCards(now: now)
+        )
+        return VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: HayReelLiveTVPresentation.myRemindersShelfTitle,
+                subtitle: cards.isEmpty
+                    ? HayReelLiveTVPresentation.myRemindersEmptySubtitle
+                    : HayReelLiveTVPresentation.myRemindersShelfSubtitle(count: cards.count)
+            )
+            if cards.isEmpty {
+                Button {
+                    session.openLiveTVGuide(jumpToNow: true)
+                } label: {
+                    Text("Open Guide")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 72)
+                }
+                .buttonStyle(.bordered)
+                .focusSection()
+                .accessibilityIdentifier("hayreel.home.reminders.empty")
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 24) {
+                        ForEach(cards) { card in
+                            Button {
+                                session.openProgrammeReminderCard(card, now: now)
+                            } label: {
+                                programmeReminderCard(card)
+                            }
+                            .buttonStyle(.card)
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    _ = session.clearProgrammeReminder(
+                                        channelID: card.channelID,
+                                        programID: card.programID
+                                    )
+                                } label: {
+                                    Label(
+                                        HayReelLiveTVPresentation.programmeClearReminderButtonTitle,
+                                        systemImage: "bell.slash"
+                                    )
+                                }
+                            }
+                            .accessibilityLabel(card.accessibilityLabel)
+                            .accessibilityIdentifier("hayreel.home.reminder.\(card.programID)")
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+                .focusSection()
+            }
+        }
+        .accessibilityIdentifier("hayreel.home.reminders")
+    }
+
+    private func programmeReminderCard(
+        _ card: HayReelLiveTVPresentation.ProgrammeReminderCard
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                if let badge = card.badge {
+                    Text(badge)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(
+                            card.dueState == .due ? HayReelTheme.live : HayReelTheme.accent
+                        )
+                } else {
+                    Image(systemName: "bell.fill")
+                        .font(.caption)
+                        .foregroundStyle(HayReelTheme.accent)
+                }
+                Spacer()
+                if let number = card.channelNumber {
+                    Text("#\(number)")
+                        .font(.caption.monospacedDigit().weight(.bold))
+                        .foregroundStyle(HayReelTheme.live)
+                }
+            }
+            Text(card.programTitle)
+                .font(.headline)
+                .foregroundStyle(HayReelTheme.textPrimary)
+                .lineLimit(2)
+            Text(card.channelName)
+                .font(.caption)
+                .foregroundStyle(HayReelTheme.textSecondary)
+                .lineLimit(1)
+            Text(card.statusLine)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(
+                    card.dueState == .due || card.dueState == .startingSoon
+                        ? HayReelTheme.live
+                        : HayReelTheme.textSecondary
+                )
+                .lineLimit(2)
+        }
+        .padding(24)
+        .frame(
+            width: HayReelTheme.shelfCardWidth,
+            height: HayReelTheme.shelfCardHeight,
+            alignment: .topLeading
+        )
+        .background(
+            HayReelTheme.surfaceElevated,
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(
+                    card.dueState == .due
+                        ? HayReelTheme.live.opacity(0.55)
+                        : HayReelTheme.accent.opacity(0.35),
+                    lineWidth: 1
+                )
+        )
+    }
+
+    private var startingSoonShelf: some View {
+        let cards = SportsHubPresentation.livingRoomTipOffReminderCards(
+            session.sportsTipOffReminderCards(now: now)
+        )
+        return VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: SportsHubPresentation.startingSoonShelfTitle,
+                subtitle: cards.isEmpty
+                    ? SportsHubPresentation.startingSoonEmptySubtitle
+                    : SportsHubPresentation.startingSoonShelfSubtitle(count: cards.count)
+            )
+            if cards.isEmpty {
+                Button {
+                    session.selectedTab = .sports
+                } label: {
+                    Text("Open Sports Hub")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 72)
+                }
+                .buttonStyle(.bordered)
+                .focusSection()
+                .accessibilityIdentifier("hayreel.home.startingSoon.empty")
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 24) {
+                        ForEach(cards) { card in
+                            Button {
+                                session.openTipOffReminderCard(card)
+                            } label: {
+                                tipOffReminderCard(card)
+                            }
+                            .buttonStyle(.card)
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    _ = session.clearTipOffReminder(gameID: card.gameID)
+                                } label: {
+                                    Label(
+                                        SportsHubPresentation.tipOffClearReminderButtonTitle,
+                                        systemImage: "bell.slash"
+                                    )
+                                }
+                            }
+                            .accessibilityLabel(card.accessibilityLabel)
+                            .accessibilityIdentifier("hayreel.home.startingSoon.\(card.gameID)")
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+                .focusSection()
+            }
+        }
+        .accessibilityIdentifier("hayreel.home.startingSoon")
+    }
+
+    private func tipOffReminderCard(
+        _ card: SportsHubPresentation.TipOffReminderCard
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                if let badge = card.badge {
+                    Text(badge)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(
+                            card.dueState == .due ? HayReelTheme.live : HayReelTheme.accent
+                        )
+                } else {
+                    Image(systemName: "bell.fill")
+                        .font(.caption)
+                        .foregroundStyle(HayReelTheme.accent)
+                }
+                Spacer()
+                Text(card.league.rawValue)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(HayReelTheme.textSecondary)
+            }
+            Text(card.title)
+                .font(.headline)
+                .foregroundStyle(HayReelTheme.textPrimary)
+                .lineLimit(2)
+            Text(card.statusLine)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(
+                    card.dueState == .due || card.dueState == .startingSoon
+                        ? HayReelTheme.live
+                        : HayReelTheme.textSecondary
+                )
+                .lineLimit(2)
+            Text(card.start.formatted(date: .omitted, time: .shortened))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(HayReelTheme.textSecondary)
+        }
+        .padding(24)
+        .frame(
+            width: HayReelTheme.shelfCardWidth,
+            height: HayReelTheme.shelfCardHeight,
+            alignment: .topLeading
+        )
+        .background(
+            HayReelTheme.surfaceElevated,
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(
+                    card.dueState == .due
+                        ? HayReelTheme.live.opacity(0.55)
+                        : HayReelTheme.accent.opacity(0.35),
+                    lineWidth: 1
+                )
+        )
     }
 
     private var notificationsShelf: some View {

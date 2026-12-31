@@ -474,6 +474,43 @@ struct SportsHubTests {
         precondition(preview.map(\.team.id) == ["bos", "phi", "mia"])
         precondition(preview.map(\.rank) == [1, 2, 4])
 
+        precondition(
+            SportsHubPresentation.standingTeamIsFavorite(
+                eastD, league: .nba, favoriteTeamKeys: [miamiKey],
+                teamKey: SportsHubStore.teamKey))
+        precondition(
+            !SportsHubPresentation.standingTeamIsFavorite(
+                eastA, league: .nba, favoriteTeamKeys: [miamiKey],
+                teamKey: SportsHubStore.teamKey))
+        precondition(
+            SportsHubPresentation.standingFavoriteTeamCount(
+                in: standingsFixture, favoriteTeamKeys: [miamiKey],
+                teamKey: SportsHubStore.teamKey) == 1)
+        let myTeamsOnly = SportsHubPresentation.filteredStandingGroups(
+            standingsFixture,
+            favoriteTeamKeys: [miamiKey],
+            teamKey: SportsHubStore.teamKey,
+            favoritesOnly: true)
+        precondition(myTeamsOnly.map(\.id) == ["east"])
+        precondition(myTeamsOnly[0].teams.map(\.id) == ["mia"])
+        let allGroups = SportsHubPresentation.filteredStandingGroups(
+            standingsFixture,
+            favoriteTeamKeys: [miamiKey],
+            teamKey: SportsHubStore.teamKey,
+            favoritesOnly: false)
+        precondition(allGroups.count == 2)
+        let emptyFavorites = SportsHubPresentation.filteredStandingGroups(
+            standingsFixture,
+            favoriteTeamKeys: [],
+            teamKey: SportsHubStore.teamKey,
+            favoritesOnly: true)
+        precondition(emptyFavorites.isEmpty)
+        precondition(SportsHubPresentation.standingFavoriteBadgeTitle(matchCount: 0) == nil)
+        precondition(
+            SportsHubPresentation.standingFavoriteBadgeTitle(matchCount: 1) == "1 MY TEAM")
+        precondition(
+            SportsHubPresentation.standingFavoriteBadgeTitle(matchCount: 3) == "3 MY TEAMS")
+
         precondition(SportsHubPresentation.leagueNewsShelfTitle(for: .nba) == "NBA NEWS")
         precondition(SportsFeedMapping.supportsLeagueNews(.nba))
         precondition(SportsFeedMapping.supportsLeagueNews(.soccer))

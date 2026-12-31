@@ -288,6 +288,28 @@ struct HayReelLiveTVPresentationTests {
         precondition(!emptyFocus.hasListing)
         precondition(emptyFocus.accessibilityLabel.contains("No guide listing"))
 
+        precondition(HayReelLiveTVPresentation.initialGuideMode == .grid)
+        precondition(LiveTVGuideMode.allCases == [.list, .grid])
+        let listRow = HayReelLiveTVPresentation.guideListRow(
+            channel: focusChannel,
+            programs: [focusProgram, nextProgram, thenProgram],
+            at: now)
+        precondition(listRow.channelName == "ESPN")
+        precondition(listRow.channelNumber == "206")
+        precondition(listRow.category == "Sports")
+        precondition(listRow.nowLine == "SportsCenter · 20 min left")
+        precondition((listRow.progress ?? 0) > 0.5)
+        precondition(listRow.upNextCaption == cue.upNextCaption)
+        precondition(listRow.thenCaption == cue.thenCaption)
+        precondition(listRow.hasListing)
+        precondition(listRow.accessibilityLabel.contains("Channel 206"))
+        precondition(listRow.accessibilityLabel.contains("SportsCenter"))
+        let emptyList = HayReelLiveTVPresentation.guideListRow(
+            channel: focusChannel, programs: [], at: now)
+        precondition(emptyList.nowLine == nil)
+        precondition(!emptyList.hasListing)
+        precondition(emptyList.accessibilityLabel.contains("No guide listing"))
+
         print("HayReelLiveTVPresentationTests passed")
     }
 }

@@ -13,10 +13,12 @@ struct HayReelLiveTVGuideView: View {
         pointsPerMinute: HayReelTheme.guidePointsPerMinute
     )
     @State private var searchText = ""
+    @State private var guideMode = HayReelLiveTVPresentation.initialGuideMode
     @State private var channelZapPeek: HayReelLiveTVPresentation.ChannelZapPeek?
     @State private var channelZapPeekProgress: Double = 0
     @State private var channelZapSettleTask: Task<Void, Never>?
     @FocusState private var searchFocused: Bool
+    @FocusState private var focusedListChannelID: String?
 
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
@@ -72,6 +74,16 @@ struct HayReelLiveTVGuideView: View {
         .onChange(of: searchText) { _, value in
             session.setGuideQuery(value)
         }
+        .onChange(of: focusedListChannelID) { _, channelID in
+            if let channelID {
+                focusedChannelID = channelID
+            }
+        }
+        .onChange(of: guideMode) { _, mode in
+            if mode == .list, let focusedChannelID {
+                focusedListChannelID = focusedChannelID
+            }
+        }
     }
 
     private var header: some View {
@@ -82,11 +94,12 @@ struct HayReelLiveTVGuideView: View {
                     .foregroundStyle(HayReelTheme.textPrimary)
                 Text(session.usingPreviewCatalog
                      ? "Preview channels — focus a row to tune (AetherEngine). Up/Down zaps while playing."
-                     : "\(session.visibleChannels.count) channels")
+                     : "\(session.visibleChannels.count) channels · \(guideMode.rawValue)")
                     .font(.callout)
                     .foregroundStyle(HayReelTheme.textSecondary)
             }
             Spacer()
+            guideModePicker
             Button {
                 session.requestGuideJumpToNow(channelID: focusedChannelID ?? session.recentChannelIDs.first)
             } label: {
@@ -102,6 +115,29 @@ struct HayReelLiveTVGuideView: View {
         .padding(.top, 28)
         .padding(.bottom, 12)
         .focusSection()
+    }
+
+    private var guideModePicker: some View {
+        HStack(spacing: 12) {
+            ForEach(LiveTVGuideMode.allCases) { mode in
+                Button {
+                    guideMode = mode
+                } label: {
+                    Label(
+                        mode.rawValue,
+                        systemImage: mode == .list ? "list.bullet" : "rectangle.split.3x1"
+                    )
+                    .font(.headline)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                }
+                .buttonStyle(.card)
+                .tint(guideMode == mode ? HayReelTheme.accent : HayReelTheme.textSecondary)
+                .accessibilityIdentifier("hayreel.live.guideMode.\(mode.rawValue.lowercased())")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("hayreel.live.guideMode")
     }
 
     @ViewBuilder
@@ -250,6 +286,8 @@ struct HayReelLiveTVGuideView: View {
             if session.visibleChannels.isEmpty {
                 emptyGuide
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if guideMode == .list {
+                guideListBody
             } else {
                 ScrollViewReader { proxy in
                     ScrollView([.vertical, .horizontal]) {
@@ -267,6 +305,43 @@ struct HayReelLiveTVGuideView: View {
                             performScrollJump(using: proxy)
                         }
                     }
+                }
+            }
+        }
+    }
+
+    private var guideListBody: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                LazyVStack(spacing: 12) {
+                    ForEach(session.visibleChannels) { channel in
+                        let row = HayReelLiveTVPresentation.guideListRow(
+                            channel: channel,
+                            programs: session.programs(for: channel),
+                            at: now
+                        )
+                        HayReelGuideListRow(
+                            row: row,
+                            isFavorite: session.isFavorite(channel),
+                            isFocused: focusedChannelID == channel.id,
+                            onWatch: { session.tune(to: channel) },
+                            onFocus: { focusedChannelID = channel.id },
+                            onToggleFavorite: { session.toggleFavorite(channel) }
+                        )
+                        .focused($focusedListChannelID, equals: channel.id)
+                        .id(listScrollID(channel.id))
+                    }
+                }
+                .padding(.horizontal, 60)
+                .padding(.vertical, 8)
+            }
+            .focusSection()
+            .onChange(of: session.guideJumpSerial) { _, _ in
+                performListScrollJump(using: proxy)
+            }
+            .onAppear {
+                if session.guideJumpSerial > 0 {
+                    performListScrollJump(using: proxy)
                 }
             }
         }
@@ -616,6 +691,22 @@ struct HayReelLiveTVGuideView: View {
         }
     }
 
+    private func performListScrollJump(using proxy: ScrollViewProxy) {
+        applyGuideJump()
+        let channelID = session.guideJumpChannelID ?? focusedChannelID
+        if let channelID {
+            focusedListChannelID = channelID
+        }
+        DispatchQueue.main.async {
+            withAnimation(.easeInOut(duration: 0.35)) {
+                if let channelID {
+                    proxy.scrollTo(listScrollID(channelID), anchor: .center)
+                }
+            }
+            session.consumeGuideJump()
+        }
+    }
+
     private static let nowLeadingID = "hayreel.guide.now.leading"
 
     private func channelScrollID(_ channelID: String) -> String {
@@ -624,6 +715,10 @@ struct HayReelLiveTVGuideView: View {
 
     private func rowScrollID(_ channelID: String) -> String {
         "hayreel.guide.row.\(channelID)"
+    }
+
+    private func listScrollID(_ channelID: String) -> String {
+        "hayreel.guide.list.\(channelID)"
     }
 }
 

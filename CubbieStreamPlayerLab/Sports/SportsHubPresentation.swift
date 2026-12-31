@@ -580,6 +580,57 @@ enum SportsHubPresentation {
         return Set(standings.groups.prefix(2).map(\.id))
     }
 
+    /// True when a standings club is in My Teams for this league.
+    static func standingTeamIsFavorite(
+        _ team: SportsStandingTeam,
+        league: SportsLeague,
+        favoriteTeamKeys: Set<String>,
+        teamKey: (String, SportsLeague) -> String
+    ) -> Bool {
+        favoriteTeamKeys.contains(teamKey(team.name, league))
+    }
+
+    /// Count of favorited clubs across the full standings table.
+    static func standingFavoriteTeamCount(
+        in standings: SportsStandings,
+        favoriteTeamKeys: Set<String>,
+        teamKey: (String, SportsLeague) -> String
+    ) -> Int {
+        guard !favoriteTeamKeys.isEmpty else { return 0 }
+        return standings.groups.reduce(into: 0) { count, group in
+            count += group.teams.filter {
+                standingTeamIsFavorite(
+                    $0, league: standings.league,
+                    favoriteTeamKeys: favoriteTeamKeys, teamKey: teamKey)
+            }.count
+        }
+    }
+
+    /// Optional My Teams-only skim: keeps groups that still have a favorited club.
+    static func filteredStandingGroups(
+        _ standings: SportsStandings,
+        favoriteTeamKeys: Set<String>,
+        teamKey: (String, SportsLeague) -> String,
+        favoritesOnly: Bool
+    ) -> [SportsStandingGroup] {
+        guard favoritesOnly else { return standings.groups }
+        guard !favoriteTeamKeys.isEmpty else { return [] }
+        return standings.groups.compactMap { group in
+            let teams = group.teams.filter {
+                standingTeamIsFavorite(
+                    $0, league: standings.league,
+                    favoriteTeamKeys: favoriteTeamKeys, teamKey: teamKey)
+            }
+            guard !teams.isEmpty else { return nil }
+            return SportsStandingGroup(id: group.id, name: group.name, teams: teams)
+        }
+    }
+
+    static func standingFavoriteBadgeTitle(matchCount: Int) -> String? {
+        guard matchCount > 0 else { return nil }
+        return matchCount == 1 ? "1 MY TEAM" : "\(matchCount) MY TEAMS"
+    }
+
     /// Collapsed-group preview: top rows plus any favorited clubs further down.
     static func collapsedStandingPreview(
         group: SportsStandingGroup,

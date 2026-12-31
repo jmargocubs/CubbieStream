@@ -8,13 +8,26 @@ struct HayReelSportsStandingsSection: View {
     /// so favorite groups (or the first two) start expanded.
     @State private var collapsedGroups: Set<String> = []
     @State private var seededStandingsID: String?
+    /// When true, the table skims to favorited clubs only.
+    @State private var standingsFavoritesOnly = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HayReelSectionHeader(
-                title: "Standings",
-                subtitle: standingsSubtitle
-            )
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                HayReelSectionHeader(
+                    title: "Standings",
+                    subtitle: standingsSubtitle
+                )
+                if let badge = standingsFavoriteBadge {
+                    Text(badge)
+                        .font(.caption.weight(.bold))
+                        .tracking(0.4)
+                        .foregroundStyle(HayReelTheme.accent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(HayReelTheme.surfaceElevated, in: Capsule())
+                }
+            }
 
             if let league = session.selectedLeague, league == .soccer {
                 soccerCompetitionStrip
@@ -37,24 +50,54 @@ struct HayReelSportsStandingsSection: View {
                         .font(.caption)
                         .foregroundStyle(HayReelTheme.textSecondary)
                 }
-                ForEach(standings.groups) { group in
-                    standingGroup(group, league: standings.league)
+                standingsFilterStrip(for: standings)
+                let groups = SportsHubPresentation.filteredStandingGroups(
+                    standings,
+                    favoriteTeamKeys: session.favoriteTeams,
+                    teamKey: SportsHubStore.teamKey,
+                    favoritesOnly: standingsFavoritesOnly
+                )
+                if groups.isEmpty, standingsFavoritesOnly {
+                    Text("None of your teams appear in this table yet. Star a club from the full standings.")
+                        .font(.title3)
+                        .foregroundStyle(HayReelTheme.textSecondary)
+                } else {
+                    ForEach(groups) { group in
+                        standingGroup(group, league: standings.league, fullStandings: standings)
+                    }
                 }
             }
         }
         .focusSection()
         .onChange(of: session.standings?.league) { _, _ in
+            standingsFavoritesOnly = false
             seedCollapsedGroupsIfNeeded(force: true)
         }
         .onChange(of: session.standings?.groups.map(\.id) ?? []) { _, _ in
             seedCollapsedGroupsIfNeeded(force: false)
         }
-        .onChange(of: session.favoriteTeams) { _, _ in
+        .onChange(of: session.favoriteTeams) { _, teams in
+            if teams.isEmpty {
+                standingsFavoritesOnly = false
+            }
             seedCollapsedGroupsIfNeeded(force: true)
         }
         .onAppear {
             seedCollapsedGroupsIfNeeded(force: false)
         }
+    }
+
+    private var standingsFavoriteMatchCount: Int {
+        guard let standings = session.standings else { return 0 }
+        return SportsHubPresentation.standingFavoriteTeamCount(
+            in: standings,
+            favoriteTeamKeys: session.favoriteTeams,
+            teamKey: SportsHubStore.teamKey
+        )
+    }
+
+    private var standingsFavoriteBadge: String? {
+        SportsHubPresentation.standingFavoriteBadgeTitle(matchCount: standingsFavoriteMatchCount)
     }
 
     private var standingsSubtitle: String? {
@@ -66,9 +109,58 @@ struct HayReelSportsStandingsSection: View {
         }
         if let standings = session.standings {
             let teams = standings.groups.reduce(0) { $0 + $1.teams.count }
+            if standingsFavoritesOnly {
+                let shown = SportsHubPresentation.filteredStandingGroups(
+                    standings,
+                    favoriteTeamKeys: session.favoriteTeams,
+                    teamKey: SportsHubStore.teamKey,
+                    favoritesOnly: true
+                ).reduce(0) { $0 + $1.teams.count }
+                if shown == 0 {
+                    return "\(standings.groups.count) groups · none of your teams"
+                }
+                return "\(shown) of your teams"
+            }
+            if standingsFavoriteMatchCount > 0 {
+                return "\(standings.groups.count) groups · \(teams) teams · \(standingsFavoriteMatchCount) yours"
+            }
             return "\(standings.groups.count) groups · \(teams) teams"
         }
         return nil
+    }
+
+    @ViewBuilder
+    private func standingsFilterStrip(for standings: SportsStandings) -> some View {
+        let hasFavorites = !session.favoriteTeams.isEmpty
+        if hasFavorites {
+            HStack(spacing: 16) {
+                standingsFilterChip(title: "All", selected: !standingsFavoritesOnly) {
+                    standingsFavoritesOnly = false
+                }
+                standingsFilterChip(title: "My teams", selected: standingsFavoritesOnly) {
+                    standingsFavoritesOnly = true
+                }
+                Spacer(minLength: 0)
+            }
+            .focusSection()
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("hayreel.sports.standings.filter")
+        }
+    }
+
+    private func standingsFilterChip(
+        title: String,
+        selected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.headline)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+        }
+        .buttonStyle(.card)
+        .tint(selected ? HayReelTheme.accent : HayReelTheme.textSecondary)
     }
 
     private var soccerCompetitionStrip: some View {
@@ -94,16 +186,26 @@ struct HayReelSportsStandingsSection: View {
         .focusSection()
     }
 
-    private func standingGroup(_ group: SportsStandingGroup, league: SportsLeague) -> some View {
-        let collapsed = collapsedGroups.contains(group.id)
+    private func standingGroup(
+        _ group: SportsStandingGroup,
+        league: SportsLeague,
+        fullStandings: SportsStandings
+    ) -> some View {
+        // Prefer ranks from the full table so My Teams skim keeps true position.
+        let fullGroup = fullStandings.groups.first(where: { $0.id == group.id }) ?? group
+        let rankByID: [String: Int] = Dictionary(
+            uniqueKeysWithValues: fullGroup.teams.enumerated().map { ($0.element.id, $0.offset + 1) }
+        )
+        let collapsed = !standingsFavoritesOnly && collapsedGroups.contains(group.id)
         let preview = SportsHubPresentation.collapsedStandingPreview(
-            group: group,
+            group: fullGroup,
             league: league,
             favoriteTeamKeys: session.favoriteTeams,
             teamKey: SportsHubStore.teamKey
         )
         return VStack(alignment: .leading, spacing: 12) {
             Button {
+                guard !standingsFavoritesOnly else { return }
                 if collapsed {
                     collapsedGroups.remove(group.id)
                 } else {
@@ -115,9 +217,11 @@ struct HayReelSportsStandingsSection: View {
                         .font(.headline)
                         .foregroundStyle(HayReelTheme.textPrimary)
                     Spacer()
-                    Text(collapsed ? "Show all" : "Hide")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(HayReelTheme.accent)
+                    if !standingsFavoritesOnly {
+                        Text(collapsed ? "Show all" : "Hide")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(HayReelTheme.accent)
+                    }
                     Text("\(group.teams.count)")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(HayReelTheme.textSecondary)
@@ -134,8 +238,8 @@ struct HayReelSportsStandingsSection: View {
                     ForEach(preview, id: \.team.id) { row in
                         standingRow(row.team, rank: row.rank, league: league)
                     }
-                    if group.teams.count > preview.count {
-                        Text("+\(group.teams.count - preview.count) more — Show all to expand")
+                    if fullGroup.teams.count > preview.count {
+                        Text("+\(fullGroup.teams.count - preview.count) more — Show all to expand")
                             .font(.caption)
                             .foregroundStyle(HayReelTheme.textSecondary)
                             .padding(.horizontal, 8)
@@ -143,8 +247,12 @@ struct HayReelSportsStandingsSection: View {
                 }
             } else {
                 VStack(spacing: 8) {
-                    ForEach(Array(group.teams.enumerated()), id: \.element.id) { index, team in
-                        standingRow(team, rank: index + 1, league: league)
+                    ForEach(group.teams) { team in
+                        standingRow(
+                            team,
+                            rank: rankByID[team.id] ?? 1,
+                            league: league
+                        )
                     }
                 }
             }

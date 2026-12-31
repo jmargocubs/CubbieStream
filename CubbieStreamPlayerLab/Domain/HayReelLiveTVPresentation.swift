@@ -502,4 +502,66 @@ enum HayReelLiveTVPresentation {
             upNextCaption: cue.upNextCaption,
             thenCaption: cue.thenCaption)
     }
+
+    // MARK: - Guide list mode
+
+    /// Default living-room guide style. Grid keeps the timeline; List is focus-first rows.
+    static var initialGuideMode: LiveTVGuideMode { .grid }
+
+    /// Compact List-mode row: channel identity + NOW / Up Next / Then (no synopsis).
+    struct GuideListRow: Equatable, Sendable {
+        let channelName: String
+        let channelNumber: String?
+        let category: String?
+        let nowLine: String?
+        let progress: Double?
+        let upNextCaption: String?
+        let thenCaption: String?
+
+        var hasListing: Bool { nowLine != nil || upNextCaption != nil }
+
+        var accessibilityLabel: String {
+            var parts: [String] = []
+            if let channelNumber, !channelNumber.isEmpty {
+                parts.append("Channel \(channelNumber)")
+            }
+            parts.append(channelName)
+            if let category, !category.isEmpty {
+                parts.append(category)
+            }
+            if let nowLine, !nowLine.isEmpty {
+                parts.append("On now \(nowLine)")
+            } else {
+                parts.append("No guide listing for this moment")
+            }
+            if let upNextCaption { parts.append(upNextCaption) }
+            if let thenCaption { parts.append(thenCaption) }
+            return parts.joined(separator: ". ")
+        }
+    }
+
+    /// List-mode guide row for a channel at `now`.
+    static func guideListRow(
+        channel: IPTVChannel,
+        programs: [EPGProgram],
+        at now: Date
+    ) -> GuideListRow {
+        let cue = guideNowCue(programs: programs, at: now)
+        let category = channel.category.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = channel.number?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nowLine: String?
+        if let current = cue.current {
+            nowLine = nowCaption(title: current.title, remaining: cue.remaining(at: now))
+        } else {
+            nowLine = nil
+        }
+        return GuideListRow(
+            channelName: channel.name,
+            channelNumber: (number?.isEmpty == false) ? number : nil,
+            category: category.isEmpty ? nil : category,
+            nowLine: nowLine,
+            progress: cue.progress(at: now),
+            upNextCaption: cue.upNextCaption,
+            thenCaption: cue.thenCaption)
+    }
 }

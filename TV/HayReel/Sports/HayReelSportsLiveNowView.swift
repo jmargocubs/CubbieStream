@@ -26,6 +26,7 @@ struct HayReelSportsLiveNowView: View {
     }
 
     var body: some View {
+        @Bindable var session = session
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 28) {
                 header

@@ -158,8 +158,15 @@ struct HayReelPlaybackView: View {
 
     private var badgeLabel: String {
         switch route {
-        case .live, .sports: "LIVE"
-        case .library: "PLAYING"
+        case .live, .sports:
+            return "LIVE"
+        case .library(let itemID):
+            if let party = session.activeWatchParty,
+               party.itemID == itemID,
+               party.phase == .playing || party.phase == .paused {
+                return "TOGETHER"
+            }
+            return "PLAYING"
         }
     }
 

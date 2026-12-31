@@ -83,7 +83,7 @@ struct HayReelTopShelfSnapshot: Codable, Equatable, Sendable {
 }
 
 enum HayReelDeepLinkTab: String, Codable, Sendable {
-    case home, liveTV, sports, library, downloads, settings
+    case home, liveTV, sports, library, together, downloads, settings
 }
 
 /// `hayreel://` URLs for Top Shelf and future remote deep links.
@@ -118,6 +118,19 @@ enum HayReelDeepLink {
         return URL(string: "\(scheme)://open/library/\(id)")!
     }
 
+    static func joinWatchParty(code: String) -> URL {
+        // Keep normalization local so the Top Shelf extension does not depend on app models.
+        let alphabet = Set("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+        let normalized = code.uppercased().filter { alphabet.contains($0) }
+        let value = normalized.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? normalized
+        return URL(string: "\(scheme)://together/join/\(value)")!
+    }
+
+    static func openWatchParty(partyID: String) -> URL {
+        let id = partyID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? partyID
+        return URL(string: "\(scheme)://together/party/\(id)")!
+    }
+
     enum Destination: Equatable, Sendable {
         case tab(HayReelDeepLinkTab)
         case playLibrary(itemID: String)
@@ -125,6 +138,8 @@ enum HayReelDeepLink {
         case playSports(eventID: String, channelID: String)
         case openSports(eventID: String)
         case openLibrary(itemID: String)
+        case joinWatchParty(code: String)
+        case openWatchParty(partyID: String)
     }
 
     static func parse(_ url: URL) -> Destination? {
@@ -160,6 +175,14 @@ enum HayReelDeepLink {
             switch kind {
             case "sports": return .openSports(eventID: value)
             case "library": return .openLibrary(itemID: value)
+            default: return nil
+            }
+        case "together":
+            guard let kind = parts.first, parts.count >= 2 else { return nil }
+            let value = parts[1].removingPercentEncoding ?? parts[1]
+            switch kind {
+            case "join": return .joinWatchParty(code: value)
+            case "party": return .openWatchParty(partyID: value)
             default: return nil
             }
         default:

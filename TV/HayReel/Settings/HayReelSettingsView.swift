@@ -38,6 +38,13 @@ struct HayReelSettingsView: View {
                     detail: "\(session.readyDownloads.count) ready · \(session.activeDownloads.count) active · \(session.downloads.count) total · \(session.downloadStorageLabel) cached"
                 )
 
+                infoCard(
+                    title: "Watch Together",
+                    detail: session.activeWatchParty.map {
+                        "Active \($0.phase.title.lowercased()) · code \($0.code) · \($0.participantCount) people · \(session.watchParties.count) recent"
+                    } ?? "\(session.activeWatchParties.count) active · \(session.watchParties.count) recent parties"
+                )
+
                 topShelfSection
 
                 Button {

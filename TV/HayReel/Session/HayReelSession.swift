@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 enum HayReelTab: String, CaseIterable, Identifiable {
-    case home, liveTV, sports, library, downloads, settings
+    case home, liveTV, sports, library, together, downloads, settings
 
     var id: Self { self }
 
@@ -12,6 +12,7 @@ enum HayReelTab: String, CaseIterable, Identifiable {
         case .liveTV: "Live TV"
         case .sports: "Sports"
         case .library: "Library"
+        case .together: "Together"
         case .downloads: "Downloads"
         case .settings: "Settings"
         }
@@ -23,6 +24,7 @@ enum HayReelTab: String, CaseIterable, Identifiable {
         case .liveTV: "tv"
         case .sports: "sportscourt.fill"
         case .library: "square.stack.fill"
+        case .together: "person.3.fill"
         case .downloads: "arrow.down.circle.fill"
         case .settings: "gearshape.fill"
         }
@@ -76,9 +78,14 @@ enum HayReelLibraryDetailRoute: Equatable, Identifiable {
     }
 }
 
+/// Focus destination for a Watch Together lobby.
+struct HayReelWatchPartyRoute: Equatable, Identifiable {
+    let id: String
+}
+
 /// tvOS shell session. Owns presentation state and currently drives Live TV / Sports /
-/// Library / Downloads from the shared Domain and Sports catalog types. Full provider
-/// wiring lands in a later round once the adapter stack is compiled into this target.
+/// Library / Downloads / Watch Together from the shared Domain and Sports catalog types.
+/// Full provider wiring lands in a later round once the adapter stack is compiled into this target.
 @MainActor
 @Observable
 final class HayReelSession {
@@ -86,6 +93,7 @@ final class HayReelSession {
     var playback: HayReelPlaybackRoute?
     var sportsDetail: HayReelSportsDetailRoute?
     var libraryDetail: HayReelLibraryDetailRoute?
+    var watchPartyDetail: HayReelWatchPartyRoute?
 
     /// Shared AetherEngine host so channel zap and library play reuse one engine.
     let player = HayReelPlayerController()
@@ -112,6 +120,8 @@ final class HayReelSession {
     private(set) var collectionMembersByID: [String: [String]] = [:]
 
     private(set) var downloads: [HayReelDownloadItem] = []
+    private(set) var watchParties: [HayReelWatchParty] = []
+    private(set) var activeWatchPartyID: String?
 
     private(set) var usingPreviewCatalog = true
     private(set) var lastRefreshed: Date?
@@ -129,6 +139,7 @@ final class HayReelSession {
     private static let teamsKey = "hayreel.tv.sports.teams"
     private static let libraryFavoritesKey = "hayreel.tv.library.favorites"
     private static let maxConcurrentDownloads = 2
+    private static let maxRecentWatchParties = 12
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -138,8 +149,11 @@ final class HayReelSession {
         favoriteTeams = Set(defaults.stringArray(forKey: Self.teamsKey) ?? [])
         favoriteLibraryIDs = Set(defaults.stringArray(forKey: Self.libraryFavoritesKey) ?? [])
         downloads = HayReelDownloadStore.load(from: defaults)
+        watchParties = HayReelWatchTogetherStore.loadParties(from: defaults)
+        activeWatchPartyID = HayReelWatchTogetherStore.loadActivePartyID(from: defaults)
         loadPreviewCatalog()
         seedPreviewDownloadsIfNeeded()
+        seedPreviewWatchPartyIfNeeded()
         publishTopShelf()
         ensureDownloadPumpRunning()
     }
@@ -249,6 +263,19 @@ final class HayReelSession {
         formatter.countStyle = .file
         formatter.allowedUnits = [.useMB, .useGB]
         return formatter.string(fromByteCount: bytes)
+    }
+
+    var activeWatchParty: HayReelWatchParty? {
+        guard let activeWatchPartyID else { return nil }
+        return watchParties.first { $0.id == activeWatchPartyID && $0.isActive }
+    }
+
+    var recentWatchParties: [HayReelWatchParty] {
+        watchParties.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    var activeWatchParties: [HayReelWatchParty] {
+        watchParties.filter(\.isActive).sorted { $0.updatedAt > $1.updatedAt }
     }
 
     private var libraryItems: [MediaItem] {
@@ -540,6 +567,199 @@ final class HayReelSession {
         playLibrary(item: media)
     }
 
+    func watchParty(id: String) -> HayReelWatchParty? {
+        watchParties.first { $0.id == id }
+    }
+
+    func openWatchPartyDetail(id: String?) {
+        if let id {
+            watchPartyDetail = HayReelWatchPartyRoute(id: id)
+        } else {
+            watchPartyDetail = nil
+        }
+    }
+
+    func dismissWatchPartyDetail() {
+        watchPartyDetail = nil
+    }
+
+    @discardableResult
+    func createWatchParty(from item: MediaItem) -> HayReelWatchParty? {
+        guard item.kind == .movie || item.kind == .episode else { return nil }
+        if let active = activeWatchParty, active.isHost {
+            endWatchParty(id: active.id, keepHistory: true)
+        }
+        var party = HayReelWatchParty.create(from: item)
+        // Avoid colliding with an existing live code in the local history.
+        while watchParties.contains(where: { $0.isActive && $0.code == party.code }) {
+            party.code = HayReelWatchPartyCode.generate()
+        }
+        watchParties.insert(party, at: 0)
+        trimWatchParties()
+        activeWatchPartyID = party.id
+        persistWatchParties()
+        selectedTab = .together
+        libraryDetail = nil
+        openWatchPartyDetail(id: party.id)
+        publishTopShelf()
+        return party
+    }
+
+    /// Returns an error message when join fails; nil on success.
+    @discardableResult
+    func joinWatchParty(code: String) -> String? {
+        let normalized = HayReelWatchPartyCode.normalize(code)
+        guard HayReelWatchPartyCode.isValid(normalized) else {
+            return "Enter a 6-character party code."
+        }
+        guard let index = watchParties.firstIndex(where: {
+            $0.code == normalized && $0.isActive
+        }) else {
+            return "No active party uses that code. Ask the host to share theirs."
+        }
+        if watchParties[index].participants.contains(where: \.isLocal) {
+            activeWatchPartyID = watchParties[index].id
+            persistWatchParties()
+            selectedTab = .together
+            openWatchPartyDetail(id: watchParties[index].id)
+            return nil
+        }
+        var party = watchParties[index]
+        // Local join rehearses guest role against a hosted preview party.
+        party.role = .guest
+        party.participants.removeAll(where: \.isLocal)
+        party.participants.append(.localGuest())
+        party.updatedAt = .now
+        watchParties[index] = party
+        activeWatchPartyID = party.id
+        persistWatchParties()
+        selectedTab = .together
+        openWatchPartyDetail(id: party.id)
+        publishTopShelf()
+        return nil
+    }
+
+    func invitePreviewGuests(partyID: String) {
+        guard let index = watchParties.firstIndex(where: { $0.id == partyID }) else { return }
+        guard watchParties[index].isHost else { return }
+        let existingNames = Set(watchParties[index].participants.map(\.displayName))
+        let candidates = ["Alex", "Sam", "Jordan", "Riley"].filter { !existingNames.contains($0) }
+        guard !candidates.isEmpty else { return }
+        let now = Date.now
+        for (offset, name) in candidates.prefix(2).enumerated() {
+            watchParties[index].participants.append(
+                HayReelWatchParticipant(
+                    id: "preview-\(partyID)-\(offset)-\(name.lowercased())",
+                    displayName: name,
+                    isHost: false,
+                    isLocal: false,
+                    isReady: true,
+                    joinedAt: now
+                )
+            )
+        }
+        watchParties[index].updatedAt = now
+        persistWatchParties()
+        publishTopShelf()
+    }
+
+    func startWatchPartyPlayback(partyID: String) {
+        guard let index = watchParties.firstIndex(where: { $0.id == partyID }) else { return }
+        guard watchParties[index].isHost else { return }
+        guard let media = libraryItem(id: watchParties[index].itemID),
+              media.kind == .movie || media.kind == .episode
+        else { return }
+        watchParties[index].phase = .playing
+        watchParties[index].isPlaying = true
+        watchParties[index].updatedAt = .now
+        activeWatchPartyID = partyID
+        persistWatchParties()
+        watchPartyDetail = nil
+        libraryDetail = nil
+        playback = .library(itemID: media.id)
+        publishTopShelf()
+    }
+
+    func resumeWatchPartyPlayback(partyID: String) {
+        guard let party = watchParty(id: partyID), party.isActive else { return }
+        guard libraryItem(id: party.itemID) != nil else {
+            openLibraryDetail(itemID: party.itemID)
+            return
+        }
+        activeWatchPartyID = partyID
+        if let index = watchParties.firstIndex(where: { $0.id == partyID }) {
+            if watchParties[index].phase == .lobby {
+                watchParties[index].phase = .playing
+            }
+            watchParties[index].isPlaying = true
+            if watchParties[index].phase == .paused {
+                watchParties[index].phase = .playing
+            }
+            watchParties[index].updatedAt = .now
+            persistWatchParties()
+        }
+        watchPartyDetail = nil
+        playback = .library(itemID: party.itemID)
+        publishTopShelf()
+    }
+
+    func toggleWatchPartyPlayPause(partyID: String) {
+        guard let index = watchParties.firstIndex(where: { $0.id == partyID }) else { return }
+        guard watchParties[index].isHost else { return }
+        guard watchParties[index].phase == .playing || watchParties[index].phase == .paused else { return }
+        let willPlay = !watchParties[index].isPlaying
+        watchParties[index].isPlaying = willPlay
+        watchParties[index].phase = willPlay ? .playing : .paused
+        watchParties[index].updatedAt = .now
+        persistWatchParties()
+        if playback != nil {
+            if willPlay {
+                if !player.isPlaying { player.togglePlayPause() }
+            } else if player.isPlaying {
+                player.togglePlayPause()
+            }
+        }
+        publishTopShelf()
+    }
+
+    func leaveWatchParty(id: String) {
+        guard let index = watchParties.firstIndex(where: { $0.id == id }) else { return }
+        if watchParties[index].isHost {
+            endWatchParty(id: id, keepHistory: true)
+            return
+        }
+        watchParties[index].participants.removeAll(where: \.isLocal)
+        watchParties[index].phase = .ended
+        watchParties[index].isPlaying = false
+        watchParties[index].updatedAt = .now
+        if activeWatchPartyID == id {
+            activeWatchPartyID = nil
+        }
+        if watchPartyDetail?.id == id {
+            watchPartyDetail = nil
+        }
+        persistWatchParties()
+        publishTopShelf()
+    }
+
+    func endWatchParty(id: String, keepHistory: Bool) {
+        guard let index = watchParties.firstIndex(where: { $0.id == id }) else { return }
+        watchParties[index].phase = .ended
+        watchParties[index].isPlaying = false
+        watchParties[index].updatedAt = .now
+        if !keepHistory {
+            watchParties.remove(at: index)
+        }
+        if activeWatchPartyID == id {
+            activeWatchPartyID = nil
+        }
+        if watchPartyDetail?.id == id {
+            watchPartyDetail = nil
+        }
+        persistWatchParties()
+        publishTopShelf()
+    }
+
     func ensureDownloadPumpRunning() {
         promoteQueuedDownloads()
         guard downloadPumpTask == nil else { return }
@@ -563,6 +783,17 @@ final class HayReelSession {
 
     func dismissPlayback() {
         player.stop()
+        if let activeID = activeWatchPartyID,
+           let index = watchParties.firstIndex(where: { $0.id == activeID }),
+           watchParties[index].phase == .playing || watchParties[index].phase == .paused {
+            watchParties[index].phase = .paused
+            watchParties[index].isPlaying = false
+            watchParties[index].updatedAt = .now
+            persistWatchParties()
+            selectedTab = .together
+            openWatchPartyDetail(id: activeID)
+            publishTopShelf()
+        }
         playback = nil
     }
 
@@ -646,6 +877,7 @@ final class HayReelSession {
             playback = nil
             sportsDetail = nil
             libraryDetail = nil
+            watchPartyDetail = nil
         case .playLibrary(let itemID):
             selectedTab = .library
             if let item = libraryItem(id: itemID), item.kind == .movie || item.kind == .episode {
@@ -673,6 +905,16 @@ final class HayReelSession {
         case .openLibrary(let itemID):
             selectedTab = .library
             openLibraryDetail(itemID: itemID)
+        case .joinWatchParty(let code):
+            selectedTab = .together
+            _ = joinWatchParty(code: code)
+        case .openWatchParty(let partyID):
+            selectedTab = .together
+            if watchParty(id: partyID) != nil {
+                activeWatchPartyID = partyID
+                persistWatchParties()
+                openWatchPartyDetail(id: partyID)
+            }
         }
     }
 
@@ -682,6 +924,7 @@ final class HayReelSession {
         case .liveTV: .liveTV
         case .sports: .sports
         case .library: .library
+        case .together: .together
         case .downloads: .downloads
         case .settings: .settings
         }
@@ -741,5 +984,35 @@ final class HayReelSession {
         }
         promoteQueuedDownloads()
         persistDownloads()
+    }
+
+    private func persistWatchParties() {
+        HayReelWatchTogetherStore.saveParties(watchParties, to: defaults)
+        HayReelWatchTogetherStore.saveActivePartyID(activeWatchPartyID, to: defaults)
+    }
+
+    private func trimWatchParties() {
+        if watchParties.count > Self.maxRecentWatchParties {
+            watchParties = Array(watchParties.prefix(Self.maxRecentWatchParties))
+        }
+    }
+
+    private func seedPreviewWatchPartyIfNeeded() {
+        guard usingPreviewCatalog, watchParties.isEmpty else { return }
+        guard let movie = movies.first(where: { $0.kind == .movie }) else { return }
+        var party = HayReelWatchParty.create(from: movie)
+        party.participants.append(
+            HayReelWatchParticipant(
+                id: "preview-alex",
+                displayName: "Alex",
+                isHost: false,
+                isLocal: false,
+                isReady: true,
+                joinedAt: .now
+            )
+        )
+        watchParties = [party]
+        activeWatchPartyID = party.id
+        persistWatchParties()
     }
 }

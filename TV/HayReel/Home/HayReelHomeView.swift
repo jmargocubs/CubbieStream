@@ -18,6 +18,7 @@ struct HayReelHomeView: View {
                 myLeagues
                 upcomingSports
                 continueWatching
+                watchTogetherShelf
                 downloadsReady
                 favoriteMoviesShelf
                 favoriteSeriesShelf
@@ -42,8 +43,8 @@ struct HayReelHomeView: View {
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(HayReelTheme.textPrimary)
             Text(session.usingPreviewCatalog
-                 ? "Preview catalog — Live TV, Sports, Library, Downloads, and AetherEngine playback are ready."
-                 : "Your movies, shows, live TV, sports, and downloads.")
+                 ? "Preview catalog — Live TV, Sports, Library, Watch Together, Downloads, and AetherEngine playback are ready."
+                 : "Your movies, shows, live TV, sports, Watch Together, and downloads.")
                 .font(.title3)
                 .foregroundStyle(HayReelTheme.textSecondary)
         }
@@ -276,6 +277,53 @@ struct HayReelHomeView: View {
             items: Array(session.continueWatching.prefix(10)),
             emptyActionTitle: "Browse Library"
         )
+    }
+
+    private var watchTogetherShelf: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HayReelSectionHeader(
+                title: "Watch Together",
+                subtitle: session.activeWatchParty.map {
+                    "\($0.phase.title) · code \($0.code) · \($0.participantCount) people"
+                } ?? "Start a party from Library or the Together tab."
+            )
+            if let party = session.activeWatchParty {
+                Button {
+                    session.selectedTab = .together
+                    session.openWatchPartyDetail(id: party.id)
+                } label: {
+                    HStack(spacing: 24) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(party.title)
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(HayReelTheme.textPrimary)
+                            Text(party.statusLabel)
+                                .font(.body)
+                                .foregroundStyle(HayReelTheme.textSecondary)
+                        }
+                        Spacer()
+                        Text(party.code)
+                            .font(.system(.title2, design: .monospaced).weight(.bold))
+                            .foregroundStyle(HayReelTheme.highlight)
+                    }
+                    .padding(24)
+                    .frame(maxWidth: .infinity, minHeight: 100, alignment: .leading)
+                    .background(HayReelTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+                .buttonStyle(.card)
+                .focusSection()
+            } else {
+                Button {
+                    session.selectedTab = .together
+                } label: {
+                    Text("Open Watch Together")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 72)
+                }
+                .buttonStyle(.bordered)
+                .focusSection()
+            }
+        }
     }
 
     private var downloadsReady: some View {

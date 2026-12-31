@@ -148,6 +148,13 @@ struct HayReelTitleDetailView: View {
 
             if item.kind == .movie || item.kind == .episode {
                 downloadButton(for: item)
+                Button {
+                    session.createWatchParty(from: item)
+                } label: {
+                    Label("Watch Together", systemImage: "person.3.fill")
+                        .frame(minWidth: 200, minHeight: 64)
+                }
+                .buttonStyle(.bordered)
             }
 
             Button {

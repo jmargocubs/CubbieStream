@@ -134,6 +134,42 @@ enum HayReelTopShelfPublisher {
             )
         }
 
+        if let party = session.activeWatchParty {
+            sections.append(
+                .init(
+                    id: "watch-together",
+                    title: "Watch Together",
+                    items: [
+                        HayReelTopShelfSnapshot.Item(
+                            id: "party-\(party.id)",
+                            title: party.title,
+                            subtitle: "Code \(party.code) · \(party.participantCount) people",
+                            badge: party.phase == .playing ? "LIVE" : party.phase.title.uppercased(),
+                            imageShape: .poster,
+                            deepLink: HayReelDeepLink.openWatchParty(partyID: party.id).absoluteString
+                        )
+                    ]
+                )
+            )
+        } else if !session.watchParties.isEmpty {
+            sections.append(
+                .init(
+                    id: "watch-together",
+                    title: "Watch Together",
+                    items: [
+                        HayReelTopShelfSnapshot.Item(
+                            id: "together-hub",
+                            title: "Watch Together",
+                            subtitle: "Start or join a party",
+                            badge: nil,
+                            imageShape: .landscape,
+                            deepLink: HayReelDeepLink.tab(.together).absoluteString
+                        )
+                    ]
+                )
+            )
+        }
+
         if sections.isEmpty {
             return .previewFallback(now: now)
         }

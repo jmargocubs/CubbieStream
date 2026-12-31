@@ -61,6 +61,9 @@
 		B10000000000000000000075 /* SportsNetworkFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SportsNetworkFeed.swift; path = CubbieStreamPlayerLab/Sports/SportsNetworkFeed.swift; sourceTree = "<group>"; };
 		B10000000000000000000076 /* SportsSoccerRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SportsSoccerRegistry.swift; path = CubbieStreamPlayerLab/Sports/SportsSoccerRegistry.swift; sourceTree = "<group>"; };
 		B10000000000000000000077 /* MediaModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MediaModels.swift; path = CubbieStreamPlayerLab/Domain/MediaModels.swift; sourceTree = "<group>"; };
+		B20000000000000000000001 /* HayReelTopShelf.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HayReelTopShelf.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B20000000000000000000021 /* TVServices.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = TVServices.framework; path = System/Library/Frameworks/TVServices.framework; sourceTree = SDKROOT; };
+		B20000000000000000000070 /* HayReelTopShelfSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HayReelTopShelfSnapshot.swift; path = TV/HayReelTopShelfShared/HayReelTopShelfSnapshot.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -194,6 +197,14 @@
 				B10000000000000000000077 /* MediaModels.swift */,
 			);
 			name = "HayReel Shared Core";
+			sourceTree = "<group>";
+		};
+		B20000000000000000000071 /* HayReel Top Shelf Shared */ = {
+			isa = PBXGroup;
+			children = (
+				B20000000000000000000070 /* HayReelTopShelfSnapshot.swift */,
+			);
+			name = "HayReel Top Shelf Shared";
 			sourceTree = "<group>";
 		};
 		C6E842F43088260E00B0DDA5 /* Recovered References */ = {
@@ -379,6 +390,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B20000000000000000000007 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -411,6 +429,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B20000000000000000000006 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B20000000000000000000061 /* HayReelTopShelfSnapshot.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -418,6 +444,11 @@
 			isa = PBXTargetDependency;
 			target = A00000000000000000000008 /* CubbieStreamPlayerLab */;
 			targetProxy = A00000000000000000000037 /* PBXContainerItemProxy */;
+		};
+		B20000000000000000000041 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B20000000000000000000008 /* HayReelTopShelf */;
+			targetProxy = B20000000000000000000040 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -706,6 +737,15 @@
 			buildConfigurations = (
 				B1000000000000000000000C /* Debug */,
 				B1000000000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B20000000000000000000010 /* Build configuration list for PBXNativeTarget "HayReelTopShelf" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2000000000000000000000C /* Debug */,
+				B2000000000000000000000D /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

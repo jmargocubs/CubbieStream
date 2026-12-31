@@ -134,6 +134,12 @@ struct HayReelLiveTVGuideView: View {
                                             .foregroundStyle(HayReelTheme.accent)
                                             .lineLimit(1)
                                     }
+                                    if let then = cue.thenCaption {
+                                        Text(then)
+                                            .font(.caption2)
+                                            .foregroundStyle(HayReelTheme.textSecondary)
+                                            .lineLimit(1)
+                                    }
                                 }
                                 .padding(.horizontal, 18)
                                 .padding(.vertical, 12)
@@ -332,6 +338,12 @@ struct HayReelLiveTVGuideView: View {
                             .foregroundStyle(HayReelTheme.textSecondary)
                             .lineLimit(1)
                     }
+                    if let then = cue.thenCaption {
+                        Text(then)
+                            .font(.caption2)
+                            .foregroundStyle(HayReelTheme.textSecondary.opacity(0.85))
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -366,6 +378,9 @@ struct HayReelLiveTVGuideView: View {
         if let upNext = cue.upNextCaption {
             parts.append(upNext)
         }
+        if let then = cue.thenCaption {
+            parts.append(then)
+        }
         return parts.joined(separator: ". ")
     }
 
@@ -387,6 +402,9 @@ struct HayReelLiveTVGuideView: View {
         }
         if let upNext = cue.upNextCaption {
             parts.append(upNext)
+        }
+        if let then = cue.thenCaption {
+            parts.append(then)
         }
         return parts.joined(separator: ". ")
     }

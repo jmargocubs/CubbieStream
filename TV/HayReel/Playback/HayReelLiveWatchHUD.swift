@@ -51,6 +51,13 @@ struct HayReelLiveWatchHUD: View {
                     .foregroundStyle(HayReelTheme.textSecondary)
                     .lineLimit(2)
             }
+
+            if let then = hud.thenCaption {
+                Text(then)
+                    .font(.callout)
+                    .foregroundStyle(HayReelTheme.textSecondary.opacity(0.9))
+                    .lineLimit(2)
+            }
         }
         .frame(maxWidth: 720, alignment: .leading)
         .padding(22)

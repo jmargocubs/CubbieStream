@@ -59,8 +59,12 @@ struct HayReelLiveTVPresentationTests {
         precondition(
             HayReelLiveTVPresentation.previousPlayableChannel(before: a, in: [a, b, c]) == nil)
 
+        let thenProgram = EPGProgram(
+            id: "then", channelID: "espn", title: "Late Night",
+            startDate: now.addingTimeInterval(4_800),
+            endDate: now.addingTimeInterval(8_400), synopsis: nil)
         let hud = HayReelLiveTVPresentation.watchHUD(
-            channel: channel("espn"), programs: [program, nextProgram], at: now)
+            channel: channel("espn"), programs: [program, nextProgram, thenProgram], at: now)
         precondition(hud.channelName == "ESPN")
         precondition(hud.programTitle == "SportsCenter")
         precondition(hud.remaining == "20 min left")
@@ -68,29 +72,50 @@ struct HayReelLiveTVPresentationTests {
         precondition(hud.subtitle == "SportsCenter · 20 min left")
         precondition(hud.upNextTitle == "NBA Tonight")
         precondition(hud.upNextCaption == "Up next · NBA Tonight")
+        precondition(hud.thenTitle == "Late Night")
+        precondition(hud.thenCaption == "Then · Late Night")
         precondition(hud.accessibilityLabel.contains("SportsCenter"))
         precondition(hud.accessibilityLabel.contains("Up next · NBA Tonight"))
+        precondition(hud.accessibilityLabel.contains("Then · Late Night"))
         precondition(
             HayReelLiveTVPresentation.upNextProgram(after: program, in: [program, nextProgram], at: now)?.id
                 == "next")
+        precondition(
+            HayReelLiveTVPresentation.thenProgram(
+                after: nextProgram, in: [program, nextProgram, thenProgram], at: now)?.id == "then")
         let timedUpNext = HayReelLiveTVPresentation.upNextCaption(
             title: "NBA Tonight", start: nextProgram.startDate)
         precondition(timedUpNext?.hasPrefix("Up next · ") == true)
         precondition(timedUpNext?.contains("NBA Tonight") == true)
         precondition(
             HayReelLiveTVPresentation.upNextCaption(title: "  ", start: nil) == nil)
+        let timedThen = HayReelLiveTVPresentation.thenCaption(
+            title: "Late Night", start: thenProgram.startDate)
+        precondition(timedThen?.hasPrefix("Then · ") == true)
+        precondition(timedThen?.contains("Late Night") == true)
+        precondition(HayReelLiveTVPresentation.thenCaption(title: "  ", start: nil) == nil)
         let cue = HayReelLiveTVPresentation.guideNowCue(
-            programs: [program, nextProgram], at: now)
+            programs: [program, nextProgram, thenProgram], at: now)
         precondition(cue.nowTitle == "SportsCenter")
         precondition(cue.upNext?.id == "next")
+        precondition(cue.then?.id == "then")
         precondition(cue.upNextCaption?.contains("NBA Tonight") == true)
+        precondition(cue.thenCaption?.contains("Late Night") == true)
         precondition(cue.remaining(at: now) == "20 min left")
+        precondition(
+            HayReelLiveTVPresentation.scheduleBadge(for: nextProgram, cue: cue) == "UP NEXT")
+        precondition(
+            HayReelLiveTVPresentation.scheduleBadge(for: thenProgram, cue: cue) == "THEN")
+        precondition(
+            HayReelLiveTVPresentation.scheduleBadge(for: program, cue: cue) == nil)
         let emptyCue = HayReelLiveTVPresentation.guideNowCue(programs: [], at: now)
-        precondition(emptyCue.current == nil && emptyCue.upNext == nil && emptyCue.upNextCaption == nil)
+        precondition(emptyCue.current == nil && emptyCue.upNext == nil && emptyCue.then == nil)
+        precondition(emptyCue.upNextCaption == nil && emptyCue.thenCaption == nil)
         let emptyHUD = HayReelLiveTVPresentation.watchHUD(
             channel: channel("espn"), programs: [], at: now)
         precondition(emptyHUD.programTitle == nil && emptyHUD.subtitle == "Live")
         precondition(emptyHUD.upNextTitle == nil && emptyHUD.upNextCaption == nil)
+        precondition(emptyHUD.thenTitle == nil && emptyHUD.thenCaption == nil)
 
         precondition(HayReelLiveTVPresentation.channelZapOffset(translationY: -60) == 1)
         precondition(HayReelLiveTVPresentation.channelZapOffset(translationY: 60) == -1)
@@ -142,6 +167,14 @@ struct HayReelLiveTVPresentationTests {
                 upNextCaption: "Up next · NBA Tonight",
                 isPlaying: true)
                 == "NOW PLAYING. ESPN. SportsCenter · 20 min left. Up next · NBA Tonight. Playing")
+        precondition(
+            HayReelLiveTVPresentation.nowPlayingStripAccessibilityLabel(
+                channelName: "ESPN", programTitle: "SportsCenter",
+                remaining: "20 min left",
+                upNextCaption: "Up next · NBA Tonight",
+                thenCaption: "Then · Late Night",
+                isPlaying: true)
+                == "NOW PLAYING. ESPN. SportsCenter · 20 min left. Up next · NBA Tonight. Then · Late Night. Playing")
         precondition(
             HayReelLiveTVPresentation.nowPlayingStripAccessibilityLabel(
                 channelName: "ESPN", programTitle: nil, remaining: nil, isPlaying: false)

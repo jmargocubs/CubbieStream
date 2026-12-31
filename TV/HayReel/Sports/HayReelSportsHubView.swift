@@ -19,6 +19,7 @@ struct HayReelSportsHubView: View {
                 sameLeagueLiveShelf
                 feedShelf
                 HayReelSportsStandingsSection()
+                leagueNewsShelf
                 guideShelf
             }
             .padding(.horizontal, 60)
@@ -28,6 +29,9 @@ struct HayReelSportsHubView: View {
         .navigationTitle("Sports")
         .task {
             await session.refreshSportsFeed()
+        }
+        .task(id: "leagueNews|\(session.selectedLeague?.rawValue ?? "all")|\(session.selectedSoccerKey)") {
+            await session.loadLeagueNews()
         }
         .onChange(of: session.selectedLeague) { _, _ in
             Task { await session.refreshSportsFeed() }
@@ -400,6 +404,100 @@ struct HayReelSportsHubView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var leagueNewsShelf: some View {
+        if let league = session.selectedLeague {
+            VStack(alignment: .leading, spacing: 16) {
+                HayReelSectionHeader(
+                    title: SportsHubPresentation.leagueNewsShelfTitle(for: league),
+                    subtitle: leagueNewsSubtitle(for: league)
+                )
+                if !SportsFeedMapping.supportsLeagueNews(league) {
+                    Text("Headlines are not published for \(league.rawValue) on this feed.")
+                        .font(.title3)
+                        .foregroundStyle(HayReelTheme.textSecondary)
+                } else if session.leagueNewsLoading && session.leagueNews.isEmpty {
+                    ProgressView("Loading headlines…")
+                        .tint(HayReelTheme.accent)
+                } else if let error = session.leagueNewsError, session.leagueNews.isEmpty {
+                    Text(error)
+                        .font(.title3)
+                        .foregroundStyle(HayReelTheme.textSecondary)
+                } else if session.leagueNews.isEmpty {
+                    Text("No league headlines right now.")
+                        .font(.title3)
+                        .foregroundStyle(HayReelTheme.textSecondary)
+                } else {
+                    if session.leagueNewsStale {
+                        Label("Saved headlines; feed may have changed", systemImage: "clock.arrow.circlepath")
+                            .font(.callout)
+                            .foregroundStyle(HayReelTheme.textSecondary)
+                    }
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 20) {
+                            ForEach(Array(session.leagueNews.prefix(8).enumerated()), id: \.offset) { _, article in
+                                leagueNewsCard(article)
+                            }
+                        }
+                        .padding(.vertical, 8)
+                    }
+                    .focusSection()
+                }
+            }
+            .focusSection()
+        }
+    }
+
+    private func leagueNewsSubtitle(for league: SportsLeague) -> String? {
+        if session.leagueNewsLoading { return "Refreshing ESPN headlines…" }
+        if !session.leagueNews.isEmpty {
+            return "\(session.leagueNews.count) stories for \(league.rawValue)"
+        }
+        return nil
+    }
+
+    private func leagueNewsCard(_ article: SportsFeedDetail.Article) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(article.title)
+                .font(.headline)
+                .foregroundStyle(HayReelTheme.textPrimary)
+                .lineLimit(3)
+            if let meta = SportsHubPresentation.newsMetaLine(for: article) {
+                Text(meta)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(HayReelTheme.accent)
+            }
+            if let summary = article.summary, !summary.isEmpty {
+                Text(summary)
+                    .font(.callout)
+                    .foregroundStyle(HayReelTheme.textSecondary)
+                    .lineLimit(4)
+            }
+            if article.url != nil {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.caption.weight(.bold))
+                    Text("Open on iPhone or Mac")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(HayReelTheme.highlight)
+            }
+        }
+        .padding(22)
+        .frame(width: 360, height: 220, alignment: .topLeading)
+        .background(HayReelTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay {
+            if article.url != nil {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(HayReelTheme.accent.opacity(0.45), lineWidth: 1)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(SportsHubPresentation.newsAccessibilityLabel(for: article))
+        .accessibilityHint(article.url == nil ? "" : "Link available on a companion device")
+        .accessibilityIdentifier("hayreel.sports.leagueNewsCard")
     }
 
     private var guideShelf: some View {

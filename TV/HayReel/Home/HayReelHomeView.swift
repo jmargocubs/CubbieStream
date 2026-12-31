@@ -192,6 +192,12 @@ struct HayReelHomeView: View {
                                         .foregroundStyle(HayReelTheme.accent)
                                         .lineLimit(2)
                                 }
+                                if let then = cue.thenCaption {
+                                    Text(then)
+                                        .font(.caption)
+                                        .foregroundStyle(HayReelTheme.textSecondary)
+                                        .lineLimit(2)
+                                }
                             }
                             .padding(24)
                             .frame(width: HayReelTheme.shelfCardWidth, height: HayReelTheme.shelfCardHeight, alignment: .topLeading)

@@ -36,18 +36,33 @@ struct HayReelGuideRow: View {
 
     private func programButton(_ cell: IPTVGuideCell) -> some View {
         let state = IPTVGuideProgramState(cell.program, at: now)
+        let cue = HayReelLiveTVPresentation.guideNowCue(programs: programs, at: now)
+        let badge = HayReelLiveTVPresentation.scheduleBadge(for: cell.program, cue: cue)
         return Button {
             onFocus()
             onTune()
         } label: {
             VStack(alignment: .leading, spacing: 4) {
+                if let badge {
+                    Text(badge)
+                        .font(.caption2.weight(.heavy))
+                        .tracking(0.6)
+                        .foregroundStyle(HayReelTheme.accent)
+                }
                 Text(cell.program.title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(HayReelTheme.textPrimary)
                     .lineLimit(1)
-                Text(IPTVGuideProgramText.status(state, program: cell.program, now: now))
-                    .font(.caption2)
-                    .foregroundStyle(state == .current ? HayReelTheme.live : HayReelTheme.textSecondary)
+                if state == .current, let then = cue.thenCaption {
+                    Text(then)
+                        .font(.caption2)
+                        .foregroundStyle(HayReelTheme.textSecondary)
+                        .lineLimit(1)
+                } else {
+                    Text(IPTVGuideProgramText.status(state, program: cell.program, now: now))
+                        .font(.caption2)
+                        .foregroundStyle(state == .current ? HayReelTheme.live : HayReelTheme.textSecondary)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -59,7 +74,9 @@ struct HayReelGuideRow: View {
             .overlay {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
-                        state == .current ? HayReelTheme.live.opacity(0.8) : HayReelTheme.border.opacity(0.4),
+                        state == .current
+                            ? HayReelTheme.live.opacity(0.8)
+                            : (badge != nil ? HayReelTheme.accent.opacity(0.7) : HayReelTheme.border.opacity(0.4)),
                         lineWidth: 1
                     )
             }

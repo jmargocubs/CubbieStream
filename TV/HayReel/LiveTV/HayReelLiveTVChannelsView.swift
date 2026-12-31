@@ -222,6 +222,12 @@ struct HayReelLiveTVChannelsView: View {
                             .foregroundStyle(HayReelTheme.textSecondary)
                             .lineLimit(1)
                     }
+                    if let then = cue.thenCaption {
+                        Text(then)
+                            .font(.callout)
+                            .foregroundStyle(HayReelTheme.textSecondary.opacity(0.9))
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "play.fill")
@@ -277,6 +283,9 @@ struct HayReelLiveTVChannelsView: View {
         }
         if let upNext = cue.upNextCaption {
             parts.append(upNext)
+        }
+        if let then = cue.thenCaption {
+            parts.append(then)
         }
         return parts.joined(separator: ". ")
     }

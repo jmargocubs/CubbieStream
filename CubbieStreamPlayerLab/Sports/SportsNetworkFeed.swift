@@ -548,6 +548,31 @@ enum SportsFeedMapping {
         return .init(statistics: [], players: [], news: Array(articles.prefix(10)))
     }
 
+    /// League-wide headlines from ESPN `/news` (not tied to one event summary).
+    static func leagueNews(_ data: Data, limit: Int = 8) throws -> [SportsFeedDetail.Article] {
+        let wire = try JSONDecoder().decode(TennisNews.self, from: data)
+        let articles = (wire.articles ?? []).compactMap { article -> SportsFeedDetail.Article? in
+            guard let title = article.headline, !title.isEmpty else { return nil }
+            let url = article.links?.web?.href.flatMap { URL(string: $0) }
+            if let url, url.scheme != "https" { return nil }
+            return .init(
+                title: title,
+                url: url,
+                summary: Self.trimmedOptional(article.description),
+                publishedAt: Self.parsePublished(article.published),
+                byline: Self.trimmedOptional(article.byline))
+        }
+        return Array(articles.prefix(max(0, limit)))
+    }
+
+    /// True when ESPN publishes a league `/news` feed for this selection.
+    static func supportsLeagueNews(_ league: SportsLeague) -> Bool {
+        switch league {
+        case .other: return false
+        default: return true
+        }
+    }
+
     private static func trimmedOptional(_ raw: String?) -> String? {
         let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? nil : trimmed
@@ -861,5 +886,20 @@ actor SportsFeedClient {
         let url = URL(string: "https://site.api.espn.com/apis/v2/sports/\(path)/standings")!
         let payload = try await cache.load(url, ttl: 15 * 60, staleGrace: 2 * 3600)
         return (try SportsFeedMapping.standings(payload.data, league: league), payload.stale)
+    }
+
+    func leagueNews(
+        for league: SportsLeague,
+        competitionKey: String? = nil,
+        limit: Int = 8
+    ) async throws -> ([SportsFeedDetail.Article], Bool) {
+        guard SportsFeedMapping.supportsLeagueNews(league),
+              let path = SportsFeedMapping.path(for: league, competitionKey: competitionKey) else {
+            throw SportsFeedError.unavailable
+        }
+        let capped = min(max(limit, 1), 20)
+        let url = URL(string: "https://site.api.espn.com/apis/site/v2/sports/\(path)/news?limit=\(capped)")!
+        let payload = try await cache.load(url, ttl: 10 * 60, staleGrace: 3600)
+        return (try SportsFeedMapping.leagueNews(payload.data, limit: capped), payload.stale)
     }
 }

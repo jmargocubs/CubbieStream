@@ -28,6 +28,7 @@ struct HayReelLiveNowPlayingStrip: View {
             ?? HayReelLiveTVPresentation.upNextCaption(
                 for: HayReelLiveTVPresentation.upNextProgram(
                     after: program, in: programs, at: now))
+        let then = cue.thenCaption
         return HStack(spacing: 20) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(HayReelLiveTVPresentation.nowPlayingStripEyebrow)
@@ -45,6 +46,12 @@ struct HayReelLiveNowPlayingStrip: View {
                     Text(upNext)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(HayReelTheme.accent)
+                        .lineLimit(1)
+                }
+                if let then {
+                    Text(then)
+                        .font(.caption)
+                        .foregroundStyle(HayReelTheme.textSecondary)
                         .lineLimit(1)
                 }
             }
@@ -106,6 +113,7 @@ struct HayReelLiveNowPlayingStrip: View {
                 programTitle: program?.title,
                 remaining: remaining,
                 upNextCaption: upNext,
+                thenCaption: then,
                 isPlaying: session.player.isPlaying
             )
         )

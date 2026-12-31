@@ -183,6 +183,12 @@ struct HayReelLiveTVSearchView: View {
                             .foregroundStyle(HayReelTheme.accent)
                             .lineLimit(1)
                     }
+                    if let then = cue.thenCaption {
+                        Text(then)
+                            .font(.caption)
+                            .foregroundStyle(HayReelTheme.textSecondary)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer()
                 if session.isFavorite(channel) {

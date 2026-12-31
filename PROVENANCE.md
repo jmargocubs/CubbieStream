@@ -44,6 +44,10 @@ Sports standings tables (ESPN v2, league-filtered, collapsible groups, favorite-
 
 Downloads hub (queue/store, Settings hub, detail Download action, local playback prefer) + Live TV Guide favorites rail Now-program chrome.
 
+### Round 11 — 2026-12-30
+
+Watch Together: nearby Multipeer sessions (join code, host/guest roster, play/pause/seek sync), Settings hub, detail Together action, fullscreen chrome.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files.
@@ -52,4 +56,4 @@ Downloads hub (queue/store, Settings hub, detail Download action, local playback
 
 ## Next
 
-Watch Together (behavior parity); then requests, audiobooks/podcasts, AI subtitles/Understory-style, notifications, rooms-style home. Temporary `Silo*` typealiases can be retired as call sites migrate.
+Requests hub; then audiobooks/podcasts, AI subtitles/Understory-style, notifications, rooms-style home. Temporary `Silo*` typealiases can be retired as call sites migrate.

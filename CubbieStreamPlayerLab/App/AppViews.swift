@@ -122,6 +122,7 @@ struct CubbieStreamRootView: View {
         }
         .environment(playback)
         .environment(model.downloads)
+        .environment(model.watchTogether)
         .task(id: model.serviceGeneration) {
             model.downloads.resolveSource = { [weak model] item in
                 guard let model else { throw MediaServerError.unauthorized }
@@ -565,6 +566,7 @@ struct SettingsView: View {
     @Bindable var model: AppViewModel
     let iptv: IPTVService
     @Environment(PlaybackCoordinator.self) private var playback
+    @Environment(ProfileSession.self) private var profiles
     @State private var simkl = SimklSettings()
     @State private var sourceSettings = UnifiedSourceSettingsModel()
     @AppStorage(AutoplayPreferences.nextEpisodeKey) private var autoplayNextEpisode = true
@@ -577,6 +579,10 @@ struct SettingsView: View {
         if active > 0 { return "Downloads (\(active) active)" }
         if ready > 0 { return "Downloads (\(ready))" }
         return "Downloads"
+    }
+
+    private var watchTogetherDisplayName: String {
+        profiles.activeProfile?.name ?? "Viewer"
     }
 
     var body: some View {
@@ -593,6 +599,29 @@ struct SettingsView: View {
                     }
                 } label: {
                     Label(downloadsSettingsLabel, systemImage: "arrow.down.circle")
+                }
+                .buttonStyle(.bordered)
+                NavigationLink {
+                    HayReelWatchTogetherHubView(
+                        store: model.watchTogether,
+                        displayName: watchTogetherDisplayName
+                    ) { title in
+                        Task {
+                            if let item = await model.libraryService.libraryItem(id: title.mediaID) {
+                                do {
+                                    let source = try await model.libraryService.playbackSource(for: item)
+                                    playback.start(source: source, itemID: item.id, title: item.title, item: item)
+                                } catch {
+                                    model.watchTogether.setStatusMessage("Could not start “\(title.title)”.")
+                                }
+                            } else {
+                                model.watchTogether.setStatusMessage(
+                                    "Connect the library that has “\(title.title)” to open it.")
+                            }
+                        }
+                    }
+                } label: {
+                    Label(model.watchTogether.settingsLabel, systemImage: "person.2.wave.2")
                 }
                 .buttonStyle(.bordered)
                 NavigationLink { UniversalHomeCustomization() } label: {
@@ -891,6 +920,7 @@ struct FullScreenPlaybackView: View {
     let playback: PlaybackCoordinator
     let service: LibraryService?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(HayReelWatchTogetherStore.self) private var watchTogether
 #if DEBUG
     @State private var controls = PlayerControlState(delay: KyroFixtureMode.isEnabled ? .seconds(30) : .seconds(3))
 #else
@@ -922,6 +952,7 @@ struct FullScreenPlaybackView: View {
     @State private var segmentDismissalSessionKey: String?
     @State private var segmentLoad: MediaSegmentLoad?
     @State private var nextUpDiagnostic = "Waiting"
+    @State private var applyingWatchTogetherSync = false
 
     private var activeSkipAction: MediaSegmentPlaybackPolicy.SkipAction? {
         guard segmentLoadCompletedKey == segmentLoadKey else { return nil }
@@ -983,6 +1014,17 @@ struct FullScreenPlaybackView: View {
                 }
                 fixturePlaybackStateProbe
                 videoGestureSurface(size: geometry.size)
+
+                if watchTogether.isActive {
+                    VStack {
+                        HayReelWatchTogetherPlayerChrome(store: watchTogether)
+                            .padding(.top, 10)
+                            .padding(.horizontal, 16)
+                        Spacer()
+                    }
+                    .zIndex(3)
+                    .allowsHitTesting(true)
+                }
 
                 // Dimmer and Controls
                 if controls.isLocked {
@@ -1141,9 +1183,14 @@ struct FullScreenPlaybackView: View {
             }
             lastObservedPlaybackTime = newValue
             evaluateUpNext()
+            publishWatchTogetherSyncIfNeeded()
         }
         .onChange(of: model.isPlaying) { _, playing in
             controls.setPaused(!playing)
+            publishWatchTogetherSyncIfNeeded(force: true)
+        }
+        .onChange(of: watchTogether.pendingGuestSync?.hostSentAt) { _, _ in
+            Task { await applyPendingWatchTogetherSync() }
         }
         .onChange(of: model.diagnostics.state) { _, state in
             switch state {
@@ -1641,6 +1688,50 @@ struct FullScreenPlaybackView: View {
     private var upNextAutomaticEnabled: Bool {
         guard let item = currentPlayerItem else { return false }
         return item.kind == .episode ? autoplayNextEpisode : item.kind == .movie && autoplayRecommendedMovies
+    }
+
+    private func publishWatchTogetherSyncIfNeeded(force: Bool = false) {
+        guard watchTogether.role == .host, watchTogether.isActive, !applyingWatchTogetherSync else { return }
+        guard let mediaID = model.mediaItem?.id ?? playback.currentItem?.id else { return }
+        if force {
+            watchTogether.publishSync(
+                mediaID: mediaID,
+                position: model.diagnostics.currentTime,
+                isPlaying: model.isPlaying,
+                rate: model.playbackSpeed)
+            return
+        }
+        watchTogether.publishSync(
+            mediaID: mediaID,
+            position: model.diagnostics.currentTime,
+            isPlaying: model.isPlaying,
+            rate: model.playbackSpeed)
+    }
+
+    private func applyPendingWatchTogetherSync() async {
+        guard watchTogether.role == .guest, !applyingWatchTogetherSync else { return }
+        guard let remote = watchTogether.consumePendingGuestSync() else { return }
+        let localMediaID = model.mediaItem?.id ?? playback.currentItem?.id
+        let should = HayReelWatchTogetherPresentation.shouldApply(
+            remote: remote,
+            localPosition: model.diagnostics.currentTime,
+            localPlaying: model.isPlaying,
+            localMediaID: localMediaID)
+        guard should else { return }
+        applyingWatchTogetherSync = true
+        defer { applyingWatchTogetherSync = false }
+        let target = remote.estimatedPosition()
+        if abs(target - model.diagnostics.currentTime) > HayReelWatchTogetherPresentation.positionTolerance {
+            await model.seek(to: target)
+        }
+        if remote.isPlaying {
+            model.play()
+        } else {
+            model.pause()
+        }
+        if abs(model.playbackSpeed - remote.rate) > 0.01 {
+            model.setPlaybackSpeed(remote.rate)
+        }
     }
 
     /// A verified provider credits marker wins; the conservative final-window policy is used only

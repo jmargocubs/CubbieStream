@@ -247,6 +247,8 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Kyro X";
+				INFOPLIST_KEY_NSBonjourServices = "_hayreel-wt._tcp";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "HayReel uses the local network so nearby devices can Watch Together.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -279,6 +281,8 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Kyro X";
+				INFOPLIST_KEY_NSBonjourServices = "_hayreel-wt._tcp";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "HayReel uses the local network so nearby devices can Watch Together.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

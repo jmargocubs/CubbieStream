@@ -18,6 +18,8 @@ struct MediaDetailView: View {
 
     @Environment(PlaybackCoordinator.self) private var playback
     @Environment(HayReelDownloadStore.self) private var downloads
+    @Environment(HayReelWatchTogetherStore.self) private var watchTogether
+    @Environment(ProfileSession.self) private var profiles
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var seasons: [MediaItem] = []
     @State private var episodes: [MediaItem] = []
@@ -40,6 +42,7 @@ struct MediaDetailView: View {
     @State private var seasonRequests = SeriesSeasonRequestGuard()
     /// Episode the viewer picked in the rail; nil follows the policy pick.
     @State private var selectedEpisodeID: String?
+    @State private var hostedWatchTogether: HayReelWatchTogetherSession?
 
     private var librarySessionMatches: Bool {
         itemSessionScope == service.artworkScope &&
@@ -79,6 +82,11 @@ struct MediaDetailView: View {
         .toolbarBackground(HayReelColor.background, for: .navigationBar)
         .toolbarBackground(showsNavigationBar ? .visible : .hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .sheet(item: $hostedWatchTogether) { session in
+            HayReelWatchTogetherHostSheet(session: session) {
+                hostedWatchTogether = nil
+            }
+        }
         .task(id: "\(item.id)|\(service.artworkScope)") {
             guard librarySessionMatches, item.kind == .movie || item.kind == .episode else { return }
             await service.prewarmPlaybackSource(for: item)
@@ -300,6 +308,14 @@ struct MediaDetailView: View {
                         handleDownloadAction(for: playable)
                     }
                 }
+                if let playable = primaryPlayable,
+                   HayReelWatchTogetherPresentation.canStart(kind: playable.kind) {
+                    HayReelLabeledAction(icon: "person.2.wave.2",
+                                         label: "Together",
+                                         accessibilityLabelOverride: "Watch Together with nearby devices") {
+                        startWatchTogether(for: playable)
+                    }
+                }
                 if item.kind == .series {
                     HayReelLabeledAction(icon: "list.bullet.rectangle", label: "Episodes") {
                         withAnimation(reduceMotion ? nil : .easeInOut) { proxy.scrollTo(DetailAnchor.episodes, anchor: .top) }
@@ -445,6 +461,13 @@ struct MediaDetailView: View {
             return
         }
         _ = downloads.enqueue(playable, providerScope: service.artworkScope)
+    }
+
+    private func startWatchTogether(for playable: MediaItem) {
+        let name = profiles.activeProfile?.name ?? "Viewer"
+        let session = watchTogether.host(
+            item: playable, providerScope: service.artworkScope, displayName: name)
+        hostedWatchTogether = session
     }
 
     private func downloadActionIcon(for playable: MediaItem) -> String {

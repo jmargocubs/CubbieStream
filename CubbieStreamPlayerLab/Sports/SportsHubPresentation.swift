@@ -74,6 +74,47 @@ enum SportsHubPresentation {
     /// Background scoreboard poll when nothing is being watched.
     static let idleFeedRefreshSeconds: UInt64 = 120
 
+    /// Quick schedule day chip (Yesterday / Today / Tomorrow).
+    struct ScheduleDayChip: Equatable, Identifiable, Sendable {
+        let id: String
+        let title: String
+        let day: Date
+        let isSelected: Bool
+    }
+
+    static func startOfScheduleDay(_ date: Date, calendar: Calendar = .current) -> Date {
+        calendar.startOfDay(for: date)
+    }
+
+    static func isSameScheduleDay(_ lhs: Date, _ rhs: Date, calendar: Calendar = .current) -> Bool {
+        calendar.isDate(lhs, inSameDayAs: rhs)
+    }
+
+    /// Three day chips centered on "today", with selection derived from `selectedDay`.
+    static func scheduleDayChips(
+        selectedDay: Date,
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) -> [ScheduleDayChip] {
+        let today = startOfScheduleDay(now, calendar: calendar)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) ?? today
+        let selected = startOfScheduleDay(selectedDay, calendar: calendar)
+        return [
+            ScheduleDayChip(id: "yesterday", title: "Yesterday", day: yesterday,
+                            isSelected: calendar.isDate(selected, inSameDayAs: yesterday)),
+            ScheduleDayChip(id: "today", title: "Today", day: today,
+                            isSelected: calendar.isDate(selected, inSameDayAs: today)),
+            ScheduleDayChip(id: "tomorrow", title: "Tomorrow", day: tomorrow,
+                            isSelected: calendar.isDate(selected, inSameDayAs: tomorrow)),
+        ]
+    }
+
+    /// True when the scoreboard is not already on the live/today day.
+    static func showsJumpToLive(selectedDay: Date, now: Date = .now, calendar: Calendar = .current) -> Bool {
+        !isSameScheduleDay(selectedDay, now, calendar: calendar)
+    }
+
     /// Relative start label for scheduled games (nil when already started or final).
     static func countdown(until start: Date, now: Date = .now) -> String? {
         let seconds = start.timeIntervalSince(now)

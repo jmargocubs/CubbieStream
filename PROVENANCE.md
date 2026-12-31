@@ -92,6 +92,10 @@ Live TV guide Now-row polish (channel-column + quick-tune remaining time + progr
 
 Live TV NOW PLAYING sticky strip while browsing Home/Guide/Channels with mini or PiP live playback (hidden under the watch cover). Return opens watch; Guide jumps to the playing channel row; play/pause + stop. Presentation helpers + host tests. Feature parity moved: Live TV continue-watching chrome while browsing the guide.
 
+### Round 23 — 2026-12-30
+
+Live TV watch HUD (LIVE badge, channel, ON NOW title/remaining, progress) on the inline player + vertical swipe channel zap; `previousPlayableChannel` helper. Sports schedule Yesterday/Today/Tomorrow chips + Jump to Live (DatePicker kept for other days). Feature parity moved: Live TV playback chrome / zap; Sports schedule browsing.
+
 ## Remaining adapted (`Adapted from Silo`)
 
 0 Swift files. 0 temporary `Silo*` UI typealiases.
@@ -100,4 +104,4 @@ Live TV NOW PLAYING sticky strip while browsing Home/Guide/Channels with mini or
 
 ## Next
 
-Provider-backed Listen catalogs; remote AI Understory provider; Sports Hub polish as needed.
+Fullscreen live HUD (needs IPTV program surface on the player); provider-backed Listen catalogs; remote AI Understory provider.

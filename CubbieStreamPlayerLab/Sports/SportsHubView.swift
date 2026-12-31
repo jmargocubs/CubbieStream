@@ -75,7 +75,7 @@ struct SportsHubView: View {
                 if let game = selectedFeedGame { feedWatching(game) }
                 if let event = selectedEvent { watching(event) }
                 filters
-                DatePicker("Schedule", selection: $store.selectedDay, displayedComponents: .date)
+                scheduleDayPicker
                 if store.selectedLeague == .soccer { soccerCompetitionPicker }
                 standingsSection
                 favoritesShelves
@@ -1153,6 +1153,54 @@ struct SportsHubView: View {
             }
         }
         .scrollIndicators(.hidden)
+    }
+
+    private var scheduleDayPicker: some View {
+        let chips = SportsHubPresentation.scheduleDayChips(selectedDay: store.selectedDay, now: now)
+        let onChipDay = chips.contains(where: \.isSelected)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                ForEach(chips) { chip in
+                    Button {
+                        store.selectedDay = chip.day
+                    } label: {
+                        Text(chip.title)
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 9)
+                            .background(
+                                chip.isSelected ? HayReelColor.onSurface : HayReelColor.surfaceElevated,
+                                in: Capsule())
+                            .overlay(Capsule().stroke(HayReelColor.outline, lineWidth: chip.isSelected ? 0 : 1))
+                    }
+                    .foregroundStyle(chip.isSelected ? HayReelColor.background : HayReelColor.onSurface)
+                    .accessibilityLabel(chip.title)
+                    .accessibilityAddTraits(chip.isSelected ? .isSelected : [])
+                    .accessibilityIdentifier("sports.schedule.\(chip.id)")
+                }
+                Spacer(minLength: 0)
+                if SportsHubPresentation.showsJumpToLive(selectedDay: store.selectedDay, now: now) {
+                    Button("Jump to Live") {
+                        store.selectedDay = SportsHubPresentation.startOfScheduleDay(now)
+                    }
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(HayReelColor.onSurface)
+                    .accessibilityIdentifier("sports.schedule.jumpToLive")
+                }
+            }
+            if !onChipDay {
+                Text(store.selectedDay.formatted(date: .abbreviated, time: .omitted))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(HayReelColor.secondaryText)
+            }
+            DatePicker(
+                "Other day",
+                selection: $store.selectedDay,
+                displayedComponents: .date)
+            .labelsHidden()
+            .tint(HayReelColor.onSurface)
+            .accessibilityLabel("Choose another schedule day")
+        }
     }
 
     private var soccerCompetitionPicker: some View {

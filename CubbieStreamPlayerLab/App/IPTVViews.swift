@@ -1194,101 +1194,173 @@ struct IPTVChannelDetailView: View {
     }
 
     private var livePlayer: some View {
-        ZStack {
-            Color.black
-            if playback.isCurrent(itemID: activeChannel.id), let session = playback.session,
-               playback.mountsVideo(.inline) {
-                session.engine?.surface
-            } else {
-                IPTVChannelArtwork(channel: activeChannel).padding(70)
-            }
-            if let session = playback.session, playback.mountsVideo(.inline), session.showSpinner {
-                ProgressView().tint(.white)
-            }
-            if let session = playback.session, playback.mountsVideo(.inline), session.showVideoRecovery {
-                VStack(spacing: 10) {
-                    Text("Video isn’t available. Audio is still playing.")
-                        .font(.caption).multilineTextAlignment(.center)
-                    Button("Retry") { Task { await session.retry() } }.buttonStyle(.borderedProminent)
-                }.padding(20)
-            }
-            if let error = playback.session?.errorMessage {
-                VStack(spacing: 12) {
-                    Text(error).font(.caption).multilineTextAlignment(.center)
-                    if let next = HayReelLiveTVPresentation.nextPlayableChannel(
-                        after: activeChannel,
-                        in: playback.liveChannels.isEmpty ? channelList : playback.liveChannels
-                    ) {
-                        Button("Try another stream") { play(next) }
-                            .buttonStyle(.borderedProminent)
-                            .accessibilityIdentifier("iptv.live.tryAnother")
-                        Button("Retry this channel") { play(activeChannel) }
-                            .buttonStyle(.bordered)
-                    } else {
-                        Button("Retry") { play(activeChannel) }.buttonStyle(.borderedProminent)
-                    }
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let hud = HayReelLiveTVPresentation.watchHUD(
+                channel: activeChannel,
+                programs: service.programs(for: activeChannel),
+                at: context.date)
+            ZStack {
+                Color.black
+                if playback.isCurrent(itemID: activeChannel.id), let session = playback.session,
+                   playback.mountsVideo(.inline) {
+                    session.engine?.surface
+                } else {
+                    IPTVChannelArtwork(channel: activeChannel).padding(70)
                 }
-                .foregroundStyle(.white)
-                .padding(24)
-                .background(.black.opacity(0.78))
-            } else if case .failoverInProgress(let note)? =
-                        HayReelLiveTVPresentation.TuneNotice.classify(playback.pictureInPictureMessage) {
-                Text(note)
-                    .font(.caption2)
+                if let session = playback.session, playback.mountsVideo(.inline), session.showSpinner {
+                    ProgressView().tint(.white)
+                }
+                if let session = playback.session, playback.mountsVideo(.inline), session.showVideoRecovery {
+                    VStack(spacing: 10) {
+                        Text("Video isn’t available. Audio is still playing.")
+                            .font(.caption).multilineTextAlignment(.center)
+                        Button("Retry") { Task { await session.retry() } }.buttonStyle(.borderedProminent)
+                    }.padding(20)
+                }
+                if let error = playback.session?.errorMessage {
+                    VStack(spacing: 12) {
+                        Text(error).font(.caption).multilineTextAlignment(.center)
+                        if let next = HayReelLiveTVPresentation.nextPlayableChannel(
+                            after: activeChannel,
+                            in: playback.liveChannels.isEmpty ? channelList : playback.liveChannels
+                        ) {
+                            Button("Try another stream") { play(next) }
+                                .buttonStyle(.borderedProminent)
+                                .accessibilityIdentifier("iptv.live.tryAnother")
+                            Button("Retry this channel") { play(activeChannel) }
+                                .buttonStyle(.bordered)
+                        } else {
+                            Button("Retry") { play(activeChannel) }.buttonStyle(.borderedProminent)
+                        }
+                    }
                     .foregroundStyle(.white)
-                    .padding(8)
-                    .background(.black.opacity(0.65))
-                    .accessibilityIdentifier("iptv.live.failoverNote")
-            }
-            if controlsVisible {
-                VStack {
-                    Spacer()
-                    ZStack {
-                        Button { playback.session?.togglePlayPause(); showControls() } label: {
-                            Image(systemName: playback.session?.isPlaying == true ? "pause.fill" : "play.fill")
-                                .font(.title2).frame(width: 54, height: 54).background(.white, in: Circle()).foregroundStyle(.black)
-                        }
-                        .accessibilityLabel(playback.session?.isPlaying == true ? "Pause" : "Play")
-
-                        HStack {
-                            if playback.liveChannels.count > 1 {
-                                Button { playback.previousLiveChannel(); markActiveWatchedSoon(); showControls() } label: {
-                                    Image(systemName: "backward.end.fill")
-                                }.accessibilityLabel("Previous channel")
-                                Button { playback.nextLiveChannel(); markActiveWatchedSoon(); showControls() } label: {
-                                    Image(systemName: "forward.end.fill")
-                                }.accessibilityLabel("Next channel")
-                            }
-                            Spacer()
-                            Button { playback.expand() } label: {
-                                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            }.accessibilityLabel("Open fullscreen")
-                        }
-                    }
-                    .font(.headline)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(.black.opacity(0.62))
+                    .padding(24)
+                    .background(.black.opacity(0.78))
+                } else if case .failoverInProgress(let note)? =
+                            HayReelLiveTVPresentation.TuneNotice.classify(playback.pictureInPictureMessage) {
+                    Text(note)
+                        .font(.caption2)
+                        .foregroundStyle(.white)
+                        .padding(8)
+                        .background(.black.opacity(0.65))
+                        .accessibilityIdentifier("iptv.live.failoverNote")
                 }
-                .transition(.opacity)
+                if controlsVisible {
+                    VStack(spacing: 0) {
+                        liveWatchHUD(hud)
+                            .padding(.horizontal, 12)
+                            .padding(.top, 12)
+                            .padding(.trailing, 44)
+                        Spacer()
+                        ZStack {
+                            Button { playback.session?.togglePlayPause(); showControls() } label: {
+                                Image(systemName: playback.session?.isPlaying == true ? "pause.fill" : "play.fill")
+                                    .font(.title2).frame(width: 54, height: 54).background(.white, in: Circle()).foregroundStyle(.black)
+                            }
+                            .accessibilityLabel(playback.session?.isPlaying == true ? "Pause" : "Play")
+
+                            HStack {
+                                if playback.liveChannels.count > 1 {
+                                    Button { playback.previousLiveChannel(); markActiveWatchedSoon(); showControls() } label: {
+                                        Image(systemName: "backward.end.fill")
+                                    }.accessibilityLabel("Previous channel")
+                                    Button { playback.nextLiveChannel(); markActiveWatchedSoon(); showControls() } label: {
+                                        Image(systemName: "forward.end.fill")
+                                    }.accessibilityLabel("Next channel")
+                                }
+                                Spacer()
+                                Button { playback.expand() } label: {
+                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                }.accessibilityLabel("Open fullscreen")
+                            }
+                        }
+                        .font(.headline)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(.black.opacity(0.62))
+                    }
+                    .transition(.opacity)
+                }
+                Button { playback.close(); dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(IPTVPalette.textPrimary)
+                        .frame(width: 40, height: 40)
+                        .background(.black.opacity(0.62), in: Circle())
+                        .overlay(Circle().stroke(IPTVPalette.textSecondary.opacity(0.18), lineWidth: 1))
+                }
+                .accessibilityLabel("Close player")
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .padding(12)
             }
-            Button { playback.close(); dismiss() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(IPTVPalette.textPrimary)
-                    .frame(width: 40, height: 40)
-                    .background(.black.opacity(0.62), in: Circle())
-                    .overlay(Circle().stroke(IPTVPalette.textSecondary.opacity(0.18), lineWidth: 1))
-            }
-            .accessibilityLabel("Close player")
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            .padding(12)
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .contentShape(Rectangle())
+            .onTapGesture { showControls() }
+            .simultaneousGesture(channelZapGesture)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(hud.accessibilityLabel)
         }
-        .aspectRatio(16 / 9, contentMode: .fit)
-        .contentShape(Rectangle())
-        .onTapGesture { showControls() }
         .onChange(of: playback.session?.isPlaying) { _, _ in showControls() }
         .onAppear { showControls() }
+    }
+
+    private func liveWatchHUD(_ hud: HayReelLiveTVPresentation.WatchHUD) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("LIVE")
+                .font(.caption2.weight(.heavy))
+                .tracking(0.8)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.red, in: Capsule())
+            Text(hud.channelName)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Text(hud.subtitle)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.9))
+                .lineLimit(2)
+            if let progress = hud.progress {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.25))
+                        Capsule()
+                            .fill(.white)
+                            .frame(width: max(4, geo.size.width * progress))
+                    }
+                }
+                .frame(height: 3)
+                .accessibilityHidden(true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityIdentifier("iptv.live.watchHUD")
+    }
+
+    private var channelZapGesture: some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onEnded { value in
+                guard abs(value.translation.height) > abs(value.translation.width) else {
+                    showControls()
+                    return
+                }
+                guard let offset = HayReelLiveTVPresentation.channelZapOffset(
+                    translationY: Double(value.translation.height)
+                ) else {
+                    showControls()
+                    return
+                }
+                if offset < 0 {
+                    playback.previousLiveChannel()
+                } else {
+                    playback.nextLiveChannel()
+                }
+                markActiveWatchedSoon()
+                showControls()
+            }
     }
 
 

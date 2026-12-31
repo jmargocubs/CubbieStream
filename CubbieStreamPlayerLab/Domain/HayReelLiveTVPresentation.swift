@@ -64,6 +64,59 @@ enum HayReelLiveTVPresentation {
         return channels.suffix(from: index + 1).first { $0.streamURL != nil }
     }
 
+    /// Previous playable channel before `current` in route order.
+    static func previousPlayableChannel(before current: IPTVChannel, in channels: [IPTVChannel]) -> IPTVChannel? {
+        guard let index = channels.firstIndex(where: {
+            $0.id == current.id && $0.providerID == current.providerID
+        }) else {
+            return channels.last {
+                $0.streamURL != nil
+                    && ($0.id != current.id || $0.providerID != current.providerID)
+            }
+        }
+        return channels.prefix(index).reversed().first { $0.streamURL != nil }
+    }
+
+    /// Compact ON NOW chrome for the inline / fullscreen live player.
+    struct WatchHUD: Equatable, Sendable {
+        let channelName: String
+        let programTitle: String?
+        let remaining: String?
+        let progress: Double?
+
+        var subtitle: String {
+            HayReelLiveTVPresentation.nowPlayingStripSubtitle(
+                programTitle: programTitle, remaining: remaining)
+        }
+
+        var accessibilityLabel: String {
+            if let programTitle, !programTitle.isEmpty {
+                let rest = remaining.map { " · \($0)" } ?? ""
+                return "\(channelName). On now \(programTitle)\(rest)"
+            }
+            return "\(channelName). Live"
+        }
+    }
+
+    static func watchHUD(channel: IPTVChannel, programs: [EPGProgram], at now: Date) -> WatchHUD {
+        let current = programs.first { $0.isCurrent(at: now) }
+        return WatchHUD(
+            channelName: channel.name,
+            programTitle: current?.title,
+            remaining: current.map { remainingText(for: $0, at: now) },
+            progress: current.map { IPTVGuideProgramText.progress($0, at: now) })
+    }
+
+    /// Minimum vertical drag (points) that zaps to an adjacent channel.
+    static var channelZapSwipeThreshold: Double { 56 }
+
+    /// Swipe up → next (+1); swipe down → previous (−1). Nil when below threshold.
+    static func channelZapOffset(translationY: Double, threshold: Double = channelZapSwipeThreshold) -> Int? {
+        if translationY <= -threshold { return 1 }
+        if translationY >= threshold { return -1 }
+        return nil
+    }
+
     static func failedTuneBannerTitle(channelName: String?) -> String {
         let name = channelName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if name.isEmpty { return "Couldn't play this channel" }

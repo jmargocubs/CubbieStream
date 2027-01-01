@@ -241,6 +241,7 @@ final class AetherPlaybackEngine: StreamPlaybackEngine {
                                   options: .init(httpHeaders: source.httpHeaders,
                                                  isLive: source.isLive,
                                                  nativeRemoteHLS: isHLS,
+                                                 timelineOrigin: isHLS ? source.timelineOrigin : nil,
                                                  autoplay: false))
             PlaybackRouteReport.shared.record(.aether, stage, .ready)
         } catch {
@@ -311,7 +312,7 @@ final class NativeStreamPlaybackEngine: StreamPlaybackEngine {
     var droppedFrames: Int? { nil }
 
     func load(_ source: PlaybackSource, startPosition: TimeInterval? = nil) async throws {
-        guard source.httpHeaders.isEmpty else {
+        guard source.httpHeaders.isEmpty, source.timelineOrigin == nil else {
             throw JellyfinAPIError.invalidPlayback("Native fallback cannot safely authenticate this stream.")
         }
         try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)

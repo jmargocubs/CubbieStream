@@ -161,10 +161,19 @@ final class PlaybackCoordinator {
     /// on a failed/cancelled lookup; on success it stays until `start` transfers to the player.
     func prepareSource(for item: MediaItem, artwork: MediaItem? = nil,
                        loader: HayReelArtworkLoader,
+                       resolveArtwork: (@MainActor () async -> MediaItem)? = nil,
                        resolve: @MainActor () async throws -> PlaybackSource) async throws -> PlaybackSource {
         let startedAt = DispatchTime.now().uptimeNanoseconds
         beginSourcePreparation(for: item)
         preparedArtwork = SplashArtwork(itemID: item.id, item: artwork ?? item, loader: loader)
+        // Resolved here, beside playback, so both splash views see the same late URLs.
+        if artwork == nil, let resolveArtwork {
+            Task {
+                let resolved = await resolveArtwork()
+                guard preparedArtwork?.itemID == item.id else { return }
+                preparedArtwork = SplashArtwork(itemID: item.id, item: resolved, loader: loader)
+            }
+        }
         PlaybackStartupTrace.begin(itemKind: item.kind.rawValue)
         do {
             var source = try await PlaybackRouteReport.shared.resolveSource(kind: item.kind, resolve)

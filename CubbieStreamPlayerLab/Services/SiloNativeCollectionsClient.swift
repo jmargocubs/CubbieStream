@@ -7,6 +7,8 @@ enum SiloNativeCollectionsError: LocalizedError, Equatable {
     case invalidEndpoint, unauthorized, httpStatus(Int), invalidResponse, incompletePage
     case profileRequired, incorrectPIN
     case incompatibleServer
+    /// `reason` is always an allowlisted protocol token or "other", never server text.
+    case playbackRefused(reason: String)
 
     var errorDescription: String? {
         switch self {
@@ -18,6 +20,23 @@ enum SiloNativeCollectionsError: LocalizedError, Equatable {
         case .profileRequired: "Select a profile and enter its PIN if required."
         case .incorrectPIN: "The profile PIN was incorrect."
         case .incompatibleServer: "This address did not advertise a compatible Silo native API v2."
+        case .playbackRefused(let reason):
+            switch reason {
+            case "transcoding_disabled", "audio_transcoding_disabled", "local_transcode_disabled":
+                "Conversion is turned off on your Silo server, and this version needs it."
+            case "source_unavailable", "source_unreadable":
+                "Silo can't read this file."
+            case "source_metadata_incomplete":
+                "Silo hasn't finished analyzing this file. Try again later."
+            case "stream_limit_reached", "transcode_limit_reached":
+                "Your Silo account is at its stream limit. Stop another stream and try again."
+            case "capacity_unavailable", "route_capacity_unavailable", "transcode_node_unavailable":
+                "Your Silo server is busy. Try again shortly."
+            case "policy_denied", "bitrate_policy_unavailable", "routing_policy_unsatisfied":
+                "Your Silo server's settings don't allow playing this version."
+            default:
+                "Silo can't play this version on this device."
+            }
         }
     }
 }
@@ -191,7 +210,8 @@ struct SiloNativeCollectionsClient: Sendable {
         let item: ItemDetailRow
         if !includeVersions, let cache, let scope {
             item = try await cache.items.read(.init(scope: scope, item: itemID), ttl: .seconds(30), cacheable: { row in
-                ![row.posterUrl, row.backdropUrl, row.thumbUrl].compactMap { $0 }.contains { value in
+                !([row.posterUrl, row.backdropUrl, row.thumbUrl, row.seriesBackdropUrl, row.bannerUrl]
+                    + (row.backdropUrls ?? [])).compactMap { $0 }.contains { value in
                     let exp = URLComponents(string: value)?.queryItems?.first { $0.name == "exp" }?.value.flatMap(Double.init)
                     return exp.map { $0 > 1_000_000_000 && $0 <= Date().timeIntervalSince1970 + 10 } ?? false
                 }
@@ -210,7 +230,8 @@ struct SiloNativeCollectionsClient: Sendable {
                           container: $0.container ?? "—", videoCodec: $0.codecVideo ?? "—",
                           audioCodec: $0.codecAudio ?? "—")
         }, lastFileID: item.userData?.lastFileId, resumeSeconds: item.userData?.positionSeconds,
-            poster: artworkURL(item.posterUrl), backdrop: artworkURL(item.backdropUrl), thumb: artworkURL(item.thumbUrl))
+            poster: artworkURL(item.posterUrl), backdrop: ([item.backdropUrl, item.seriesBackdropUrl] + (item.backdropUrls ?? []) + [item.bannerUrl])
+                .lazy.compactMap(artworkURL).first, thumb: artworkURL(item.thumbUrl))
     }
 
     struct PlaybackPlan: Sendable {
@@ -220,6 +241,8 @@ struct SiloNativeCollectionsClient: Sendable {
         let headers: [String: String]
         let container: String
         let delivery: String
+        /// Source second of the HLS playlist's first segment (a resumed remux); nil for a whole timeline.
+        let timelineOrigin: Double?
     }
 
     func playbackInstallationID(bearer: String, identity: SiloNativeIdentity) async throws -> String {
@@ -263,12 +286,15 @@ struct SiloNativeCollectionsClient: Sendable {
         let delivery: [String: Any] = ["enabled": true, "supported_on_device": true,
             "containers": containers, "video_codecs": video, "audio_decode_codecs": audio,
             "audio_passthrough_codecs": [], "subtitles": subtitles, "features": [],
-            "auth_header_refresh": true, "validated_claims": [], "transformations": []]
+            "auth_header_refresh": false, "validated_claims": [], "transformations": []]
+        // AetherEngine presents HDR10/HDR10+/HLG/DV itself from the original bytes (protocol §3).
+        let original = delivery.merging(["validated_claims": ["client_managed_dynamic_range_v1"]]) { _, new in new }
+        // Progressive remux has no byte ranges (§4) and our probe load needs seeking, so ask for HLS.
+        let progressive = delivery.merging(["enabled": false]) { _, new in new }
         let context: [String: Any] = ["protocol_version": 3, "form_factor": "phone",
             "app_version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0",
             "device": ["platform": "ios", "manufacturer": "Apple"], "output": [:] as [String: String],
-            "deliveries": ["original_http": delivery, "server_remux_progressive": delivery,
-                           "server_remux_hls": delivery, "server_transcode_hls": delivery]]
+            "deliveries": ["original_http": original, "progressive": progressive, "hls": delivery]]
         var body: [String: Any] = ["installation_id": resolvedInstallationID,
             "protocol_version": 3, "client_features": ["playback_plan_v3", "neutral_playback_v3_contract_v1"],
             "file_id": fileID, "profile_id": profileID,
@@ -289,7 +315,13 @@ struct SiloNativeCollectionsClient: Sendable {
             Self.playbackLogger.error("route=silo_native_v2 stage=playback_start app_version=\(appVersion, privacy: .public) result=failed error=\(Self.playbackErrorToken(error), privacy: .public)")
             throw error
         }
-        let proposedURL = response.playbackPlan.flatMap { URL(string: $0.stream.url, relativeTo: serverURL)?.absoluteURL }
+        if response.outcome == "adaptation_unavailable", let terminal = response.terminal {
+            let reason = SiloNativePlaybackDiagnostics.terminalReason(terminal.reason)
+            PlaybackRouteReport.shared.recordPlanRefused(reason: reason)
+            Self.playbackLogger.error("route=silo_native_v2 stage=playback_start app_version=\(appVersion, privacy: .public) result=refused reason=\(reason, privacy: .public)")
+            throw SiloNativeCollectionsError.playbackRefused(reason: reason)
+        }
+        let proposedURL = response.playbackPlan.flatMap { streamURL($0.stream.url) }
         let validURL = proposedURL.map { ["https", "http"].contains($0.scheme?.lowercased() ?? "") } ?? false
         let missingPlan = SiloNativePlaybackDiagnostics.missingPlanInputs(
             outcome: response.outcome, hasPlan: response.playbackPlan != nil,
@@ -297,13 +329,26 @@ struct SiloNativeCollectionsClient: Sendable {
             validStreamURL: validURL)
         guard missingPlan.isEmpty, let plan = response.playbackPlan,
               let sessionID = response.sessionId ?? plan.sessionId, let url = proposedURL else {
+            PlaybackRouteReport.shared.recordPlanMissing(missingPlan)
             Self.playbackLogger.error("route=silo_native_v2 stage=playback_start app_version=\(appVersion, privacy: .public) result=invalid_plan missing=\(missingPlan.joined(separator: ","), privacy: .public)")
             throw SiloNativeCollectionsError.invalidResponse
         }
+        PlaybackRouteReport.shared.recordPlanAccepted(delivery: plan.delivery)
         Self.playbackLogger.info("route=silo_native_v2 stage=playback_start app_version=\(appVersion, privacy: .public) result=playable")
+        let isHLS = plan.stream.protocol == "hls"
         return PlaybackPlan(sessionID: sessionID, installationID: resolvedInstallationID,
-            url: url, headers: plan.stream.headers, container: plan.stream.container ?? "—",
-            delivery: plan.delivery)
+            url: url, headers: plan.stream.headers, container: isHLS ? "hls" : plan.stream.container ?? "—",
+            delivery: plan.delivery, timelineOrigin: isHLS ? plan.timeline?.timelineOffsetSeconds.flatMap { $0 > 0 ? $0 : nil } : nil)
+    }
+
+    /// `stream.url` is relative to the API root (`<server>/api/v2`), including any server path prefix.
+    private func streamURL(_ raw: String) -> URL? {
+        guard raw.hasPrefix("/"), !raw.hasPrefix("//") else { return URL(string: raw, relativeTo: serverURL)?.absoluteURL }
+        let prefix = serverURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var path = raw
+        if !prefix.isEmpty, path.hasPrefix("/\(prefix)/") { path.removeFirst(prefix.count + 1) }
+        if !path.hasPrefix("/api/") { path = "/api/v2" + path }
+        return URL(string: (prefix.isEmpty ? "" : "/" + prefix) + path, relativeTo: serverURL)?.absoluteURL
     }
 
     private static func playbackErrorToken(_ error: Error) -> String {
@@ -313,6 +358,7 @@ struct SiloNativeCollectionsClient: Sendable {
         case SiloNativeCollectionsError.invalidResponse: "invalid_response"
         case SiloNativeCollectionsError.invalidEndpoint: "invalid_endpoint"
         case SiloNativeCollectionsError.incompletePage: "incomplete_response"
+        case SiloNativeCollectionsError.playbackRefused: "playback_refused"
         default: "decode_or_transport"
         }
     }
@@ -324,9 +370,18 @@ struct SiloNativeCollectionsClient: Sendable {
         catch DecodingError.keyNotFound(let key, _) {
             let field = PlaybackTransportDiagnosticToken.fieldName(key.stringValue)
             Self.playbackLogger.error("route=silo_native_v2 stage=\(stage, privacy: .public) result=decode_failed missing=\(field, privacy: .public)")
+            PlaybackRouteReport.shared.recordPlanDecodeFailure(field: field)
             throw SiloNativeCollectionsError.invalidResponse
         }
-        catch { throw SiloNativeCollectionsError.invalidResponse }
+        catch {
+            let path: [CodingKey] = switch error as? DecodingError {
+            case .typeMismatch(_, let context), .valueNotFound(_, let context): context.codingPath
+            default: []
+            }
+            PlaybackRouteReport.shared.recordPlanDecodeFailure(
+                field: PlaybackTransportDiagnosticToken.fieldName(path.last?.stringValue ?? ""))
+            throw SiloNativeCollectionsError.invalidResponse
+        }
     }
 
     func progress(sessionID: String, installationID: String, sequence: Int,
@@ -755,7 +810,7 @@ struct SiloNativeCollectionsClient: Sendable {
     private func member(_ row: MemberRow) -> SiloNativeMember {
         SiloNativeMember(contentID: row.contentId, title: row.title, type: row.type,
             poster: artworkURL(row.posterUrl), overview: row.overview,
-            backdrop: artworkURL(row.backdropUrl), still: artworkURL(row.stillUrl ?? row.thumbUrl),
+            backdrop: artworkURL(row.backdropUrl) ?? artworkURL(row.seriesBackdropUrl), still: artworkURL(row.stillUrl ?? row.thumbUrl),
             year: row.year, dateAdded: row.addedAt ?? row.dateAdded ?? row.dateCreated, seriesID: row.seriesId,
             seriesName: row.seriesTitle, season: row.seasonNumber, episode: row.episodeNumber,
             seconds: row.userData?.positionSeconds ?? row.userState?.positionSeconds ?? row.positionSeconds,
@@ -779,7 +834,7 @@ struct SiloNativeCollectionsClient: Sendable {
     }
 
     private func artworkURL(_ raw: String?) -> URL? {
-        guard let raw, let url = URL(string: raw, relativeTo: serverURL)?.absoluteURL,
+        guard let raw, !raw.isEmpty, let url = URL(string: raw, relativeTo: serverURL)?.absoluteURL,
               url.user == nil, url.password == nil,
               url.scheme == "https" || (url.scheme == "http" && url.host == serverURL.host && url.port == serverURL.port)
         else { return nil }
@@ -839,6 +894,7 @@ struct SiloNativeCollectionsClient: Sendable {
         let versions: [VersionRow]?
         let userData: UserDataRow?
         let posterUrl: String?; let backdropUrl: String?; let thumbUrl: String?
+        let seriesBackdropUrl: String?; let backdropUrls: [String]?; let bannerUrl: String?
     }
     fileprivate struct UserDataRow: Decodable, Sendable {
         let positionSeconds: Double?; let lastFileId: String?; let played: Bool?; let isFavorite: Bool?
@@ -849,16 +905,19 @@ struct SiloNativeCollectionsClient: Sendable {
     }
     private struct PlaybackDecision: Decodable {
         let outcome: String?; let sessionId: String?; let playbackPlan: PlaybackPlanRow?
+        let terminal: TerminalRow?
     }
+    private struct TerminalRow: Decodable { let reason: String }
+    private struct TimelineRow: Decodable { let timelineOffsetSeconds: Double? }
     private struct PlaybackPlanRow: Decodable {
-        let sessionId: String?; let delivery: String; let stream: PlaybackStreamRow
+        let sessionId: String?; let delivery: String; let stream: PlaybackStreamRow; let timeline: TimelineRow?
     }
     private struct PlaybackStreamRow: Decodable {
-        let url: String; let container: String?; let headers: [String: String]
+        let url: String; let `protocol`: String?; let container: String?; let headers: [String: String]
     }
     private struct MemberRow: Decodable {
         let contentId: String; let title: String; let type: String; let posterUrl: String?; let overview: String?
-        let backdropUrl: String?; let stillUrl: String?; let thumbUrl: String?
+        let backdropUrl: String?; let seriesBackdropUrl: String?; let stillUrl: String?; let thumbUrl: String?
         let year: Int?; let addedAt: String?; let dateAdded: String?; let dateCreated: String?
         let seriesId: String?; let seriesTitle: String?
         let seasonNumber: Int?; let episodeNumber: Int?; let runtime: Int?

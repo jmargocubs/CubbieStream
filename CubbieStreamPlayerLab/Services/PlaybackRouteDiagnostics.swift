@@ -6,7 +6,7 @@ final class PlaybackRouteReport: @unchecked Sendable {
     enum Stage: String {
         case source_resolution, native_session, native_item_detail, native_version_selection
         case capabilities_response, playback_start_response, playback_info_response
-        case stream_load_hls, stream_load_probe, engine_state
+        case playback_plan, stream_load_hls, stream_load_probe, engine_state
         case startup_timing
     }
     enum Result: String { case started, ready, cancelled, no_playable_version }
@@ -49,6 +49,25 @@ final class PlaybackRouteReport: @unchecked Sendable {
         append("route=\(route.rawValue) stage=\(stage.rawValue) result=\(result.rawValue)")
     }
 
+    func recordPlanRefused(reason: String) {
+        appendPlan("result=refused reason=\(SiloNativePlaybackDiagnostics.terminalReason(reason))")
+    }
+
+    func recordPlanAccepted(delivery: String) {
+        let token = Self.allowlisted(delivery, values: ["original_http", "server_remux_progressive", "server_remux_hls", "server_transcode_hls"])
+        appendPlan("result=playable delivery=\(token)")
+    }
+
+    /// Takes only the fixed tokens from `missingPlanInputs`.
+    func recordPlanMissing(_ tokens: [String]) { appendPlan("result=invalid_plan missing=\(tokens.joined(separator: ","))") }
+
+    /// Takes only a `PlaybackTransportDiagnosticToken.fieldName` result.
+    func recordPlanDecodeFailure(field: String) { appendPlan("result=decode_failed missing=\(field)") }
+
+    private func appendPlan(_ detail: String) {
+        append("route=\(Route.silo_native_v2.rawValue) stage=\(Stage.playback_plan.rawValue) \(detail)")
+    }
+
     func recordStreamLoad(_ stage: Stage, source: PlaybackSource) {
         let container = Self.allowlisted(source.container, values: ["mkv", "mp4", "m4v", "mov", "webm", "mpegts", "ts", "hls", "m3u8", "avi"])
         let video = Self.allowlisted(source.videoCodec, values: ["h264", "h265", "hevc", "av1", "vp9", "mpeg2video", "vc1"])
@@ -83,6 +102,8 @@ final class PlaybackRouteReport: @unchecked Sendable {
             detail = "problem=invalid_endpoint"
         case SiloNativeCollectionsError.profileRequired:
             detail = "problem=profile_required"
+        case SiloNativeCollectionsError.playbackRefused:
+            detail = "problem=playback_refused"
         case JellyfinAPIError.forbidden:
             detail = "status=403"
         case is DecodingError, SiloNativeCollectionsError.invalidResponse, JellyfinAPIError.decodingFailed:
@@ -153,7 +174,8 @@ enum PlaybackTransportDiagnosticToken {
         "stream", "url", "container", "headers", "delivery", "file_id", "profile_id",
         "protocol_version", "start_position", "client_playback_context", "MediaSources",
         "ErrorCode", "PlaySessionId", "UserId", "DeviceProfile", "Id",
-        "SupportsDirectPlay", "SupportsDirectStream", "SupportsTranscoding"
+        "SupportsDirectPlay", "SupportsDirectStream", "SupportsTranscoding",
+        "protocol", "terminal", "reason", "timeline"
     ]
 
     static func errorCode(_ value: String?) -> String {
@@ -193,6 +215,25 @@ enum PlaybackTransportDiagnosticToken {
 }
 
 enum SiloNativePlaybackDiagnostics {
+    /// Silo playback protocol v3 §7.3 terminal reasons.
+    private static let terminalReasons: Set<String> = [
+        "adaptation_exhausted", "adaptation_unavailable", "client_hls_unsupported", "conversion_tool_unavailable",
+        "hdr_transcode_unsupported", "no_alternate_version", "source_metadata_incomplete", "source_unavailable",
+        "source_unreadable", "audio_conversion_unsupported", "video_conversion_unsupported",
+        "dv_conversion_unsupported", "transcoding_disabled", "audio_transcoding_disabled",
+        "subtitle_conversion_unsupported", "bitrate_policy_unavailable", "subtitle_burn_in_source_unsupported",
+        "subtitle_codec_unsupported", "subtitle_track_invalid", "subtitle_track_unavailable",
+        "subtitle_unavailable_in_version", "internal_error", "session_expired", "subtitle_artifact_unavailable",
+        "capacity_unavailable", "local_transcode_disabled", "stream_limit_reached", "transcode_limit_reached",
+        "transcode_start_failed", "transcode_node_unavailable", "transcode_node_capability_unavailable",
+        "track_unavailable", "invalid_seek_position", "invalid_replan", "replacement_required",
+        "seek_reanchor_route_changed", "seek_reanchor_recipe_unavailable", "seek_reanchor_intent_mismatch",
+        "seek_failure_recovery_intent_mismatch", "policy_denied", "routing_policy_unsatisfied",
+        "route_capacity_unavailable", "route_capability_unavailable", "route_preparation_failed"
+    ]
+
+    static func terminalReason(_ value: String) -> String { terminalReasons.contains(value) ? value : "other" }
+
     static func missingCapabilityInputs(allowed: Bool, protocolV3: Bool, feature: Bool) -> [String] {
         var missing: [String] = []
         if !allowed { missing.append("allowed") }

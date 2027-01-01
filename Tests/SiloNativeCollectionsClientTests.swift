@@ -134,6 +134,12 @@ struct SiloNativeCollectionsClientTests {
                 precondition(body["file_id"] as? String == "42")
                 precondition(body["profile_id"] as? String == "child")
                 precondition(body["installation_id"] as? String == "install-1")
+                let deliveries = (body["client_playback_context"] as! [String: Any])["deliveries"] as! [String: [String: Any]]
+                precondition(Set(deliveries.keys) == ["original_http", "progressive", "hls"])
+                precondition(deliveries["original_http"]?["validated_claims"] as? [String] == ["client_managed_dynamic_range_v1"])
+                precondition(deliveries["hls"]?["validated_claims"] as? [String] == [])
+                precondition(deliveries["progressive"]?["validated_claims"] as? [String] == [])
+                precondition(deliveries["progressive"]?["enabled"] as? Bool == false)
                 return (201, #"{"outcome":"playable","session_id":"session-1","playback_plan":{"delivery":"original_http","stream":{"url":"/api/v2/stream/session-1","container":"mkv","headers":{"Authorization":"Bearer stream"}}}}"#)
             }
             preconditionFailure("Unexpected native playback path: \(path)")
@@ -142,7 +148,20 @@ struct SiloNativeCollectionsClientTests {
         precondition(detail.versions.first?.fileID == "42" && detail.poster?.path == "/poster/1")
         let plan = try await client.startPlayback(fileID: "42", profileID: "child", bearer: "bearer",
                                                    identity: identity, startSeconds: nil)
-        precondition(plan.sessionID == "session-1" && plan.url.path == "/api/v2/stream/session-1")
+        precondition(plan.sessionID == "session-1" && plan.url.path == "/silo/api/v2/stream/session-1")
+        FixtureProtocol.handler = { request in
+            if request.url!.path.hasSuffix("/playback/capabilities") {
+                return (200, #"{"installation_id":"install-1","allowed":true,"protocol_versions":[3],"features":["playback_plan_v3"]}"#)
+            }
+            return (201, #"{"protocol_version":3,"server_features":[],"outcome":"playable","session_id":"s2","playback_plan":{"delivery":"server_remux_hls","stream":{"url":"/playback/transcode/s2/st/token/master.m3u8","protocol":"hls","headers":{},"header_refresh":"none"},"timeline":{"timeline_offset_seconds":598.5}}}"#)
+        }
+        let hls = try await client.startPlayback(fileID: "42", profileID: "child", bearer: "bearer",
+                                                 identity: identity, startSeconds: 600)
+        precondition(hls.container == "hls" && hls.timelineOrigin == 598.5)
+        precondition(hls.url.path == "/silo/api/v2/playback/transcode/s2/st/token/master.m3u8")
+        FixtureProtocol.handler = { _ in (200, #"{"backdrop_url":"","series_backdrop_url":"/series/1","versions":[]}"#) }
+        let episodeDetail = try await client.detail(itemID: "ep-1", bearer: "bearer", identity: identity)
+        precondition(episodeDetail.backdrop?.path == "/series/1")
         var detailReads = 0
         FixtureProtocol.handler = { request in
             precondition(request.url!.path.hasSuffix("/catalog/items/movie-1"))

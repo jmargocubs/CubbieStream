@@ -1,6 +1,7 @@
 import Foundation
 
 private final class PlaybackHTTPFixture: URLProtocol {
+    nonisolated(unsafe) static var terminalReason: String?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
@@ -13,6 +14,9 @@ private final class PlaybackHTTPFixture: URLProtocol {
         case ("GET", "/api/v2/playback/capabilities"):
             status = 200
             body = #"{"installation_id":"fixture-install","allowed":true,"protocol_versions":[3],"features":["playback_plan_v3"]}"#
+        case ("POST", "/api/v2/playback/start") where Self.terminalReason != nil:
+            status = 201
+            body = #"{"protocol_version":3,"server_features":[],"outcome":"adaptation_unavailable","terminal":{"reason":"\#(Self.terminalReason!)","message":"private server text","retryable":false}}"#
         case ("POST", "/api/v2/playback/start"), ("POST", "/Items/episode-fixture/PlaybackInfo"):
             status = 422
             body = #"{"errors":{"file_id":["opaqueCredential"],"opaqueCredential":["wrong"]}}"#
@@ -103,6 +107,17 @@ struct SiloNativePlaybackDiagnosticsTests {
             "route=aether stage=stream_load_probe result=started",
             "route=aether stage=engine_state result=failed code=-1 ffmpeg_code=-2"
         ])
+        for (sent, token) in [("transcoding_disabled", "transcoding_disabled"), ("private server text", "other")] {
+            PlaybackHTTPFixture.terminalReason = sent
+            PlaybackRouteReport.shared.clear()
+            do {
+                _ = try await native.startPlayback(fileID: "movie-fixture", profileID: "fixture-profile",
+                                                    bearer: "fixture-token", identity: identity, startSeconds: nil)
+                preconditionFailure("Expected a refusal")
+            } catch SiloNativeCollectionsError.playbackRefused(let reason) { precondition(reason == token) }
+            precondition(PlaybackRouteReport.shared.snapshot().last
+                == "route=silo_native_v2 stage=playback_plan result=refused reason=\(token)")
+        }
         let journal = FileManager.default.temporaryDirectory
             .appendingPathComponent("HayReelPlaybackRoutes-\(UUID()).json")
         defer { try? FileManager.default.removeItem(at: journal) }

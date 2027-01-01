@@ -33,7 +33,7 @@ struct HayReelUIPresentationTests {
         precondition(HayReelArtworkPlan.candidates(for: movie, style: .still) == [u("b"), u("t"), u("p")],
                      "wide art first, poster last")
         precondition(HayReelArtworkPlan.candidates(for: movie, style: .hero) == [u("b"), u("t"), u("p")])
-        precondition(HayReelArtworkPlan.backdropCandidates(for: movie) == [u("b"), u("t")], "splash never uses the poster")
+        precondition(HayReelArtworkPlan.backdropCandidates(for: movie) == [u("b"), u("t"), u("p")], "splash uses the poster last")
         // IPTV VOD: one poster only — still and hero fall back to it.
         let vod = item("v", poster: "only")
         precondition(HayReelArtworkPlan.candidates(for: vod, style: .still) == [u("only")])

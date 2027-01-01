@@ -42,6 +42,9 @@ struct PlaybackSource {
     let isLive: Bool
     let reporting: (any PlaybackReportTransport)?
     var startupTiming: PlaybackStartupTiming?
+    /// Source second where a resumed server HLS playlist begins; the engine keeps item time.
+    /// shortcut: a seek before it is ignored, reopen the stream there if users need that.
+    var timelineOrigin: Double? = nil
 
     init(url: URL, httpHeaders: [String: String], mode: PlaybackMode, container: String,
          videoCodec: String, audioCodec: String, resolution: String, isLive: Bool = false,

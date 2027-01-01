@@ -1402,9 +1402,11 @@ final class UnifiedLibraryRuntime {
             let reporter = NativeSiloPlaybackReporter(providerID: availability.providerID,
                 sessionID: plan.sessionID, installationID: plan.installationID)
             let mode = SiloPlaybackDelivery.mode(for: plan.delivery)
-            return PlaybackSource(url: plan.url, httpHeaders: plan.headers, mode: mode,
+            var source = PlaybackSource(url: plan.url, httpHeaders: plan.headers, mode: mode,
                 container: plan.container, videoCodec: version.videoCodec,
                 audioCodec: version.audioCodec, resolution: version.resolution, reporting: reporter)
+            source.timelineOrigin = plan.timelineOrigin
+            return source
         }
         guard let iptvService,
               let parsed = IPTVVODItemID.parse(availability.providerItemID),

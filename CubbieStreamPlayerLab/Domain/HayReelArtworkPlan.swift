@@ -36,10 +36,10 @@ enum HayReelArtworkPlan {
         return urls.compactMap { $0 }.filter { seen.insert($0).inserted }
     }
 
-    /// Playback splash backdrop: landscape art only, never the poster.
+    /// Playback splash backdrop: landscape art first, the poster only when there is nothing wider.
     static func backdropCandidates(for item: MediaItem) -> [URL] {
         var seen = Set<URL>()
-        return [item.backdropURL, item.thumbURL].compactMap { $0 }.filter { seen.insert($0).inserted }
+        return [item.backdropURL, item.thumbURL, item.imageURL].compactMap { $0 }.filter { seen.insert($0).inserted }
     }
 
     /// Wide series art offered to episode stills when the episode has none.

@@ -89,7 +89,8 @@ struct CinematicLoadingOverlay: View {
             backdropSettled = false
             artworkPaths = nil
             let decoded = decodedBackdrop
-            if let decoded { painted = (item.id, decoded.image) }
+            // Never downgrade art already on screen for this item.
+            if let decoded, painted?.itemID != item.id { painted = (item.id, decoded.image) }
             if let providerLoader {
                 for url in providerURLs {
                     if let key = providerLoader.key(at: url, width: 1200) {
@@ -145,6 +146,7 @@ struct CinematicLoadingOverlay: View {
                 Color.clear
                     .overlay { Image(uiImage: backdrop).resizable().scaledToFill() }
                     .clipped()
+                    .id(ObjectIdentifier(backdrop))
                     .transition(.opacity)
             }
             if shownBackdrop != nil {
@@ -179,6 +181,7 @@ struct CinematicLoadingOverlay: View {
             }
         }
         .animation(reduceMotion ? nil : KyroTheme.Motion.artworkFade, value: hasArtwork)
+        .animation(reduceMotion ? nil : KyroTheme.Motion.artworkFade, value: shownBackdrop.map(ObjectIdentifier.init))
         .clipped()
         .ignoresSafeArea()
     }

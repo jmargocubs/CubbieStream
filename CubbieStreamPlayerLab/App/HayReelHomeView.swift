@@ -798,7 +798,8 @@ struct HomeView: View {
             let source = try await playback.prepareSource(
                 for: media, artwork: runtime.seededMediaItem(item, availability: availability),
                 loader: .home(runtime, item: item,
-                              snapshotNativeProvider: model.nativeSilo.session.map(nativeSiloProviderID))) {
+                              snapshotNativeProvider: model.nativeSilo.session.map(nativeSiloProviderID)),
+                resolveArtwork: { await runtime.displayMediaItem(item, availability: availability) }) {
                 try await runtime.playbackSource(for: availability)
             }
             playback.start(source: source, itemID: media.id, title: media.title, item: media) {

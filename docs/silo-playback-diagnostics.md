@@ -27,6 +27,28 @@ instead of the required `refresh_token` in the
 The repair changes only that outbound JSON field; it does not log the token or
 change profile selection, retry behavior, or the MediaBrowser path.
 
+### Native Silo startup and sign-in
+
+- Existing valid sessions are reused. Callers sharing a native session join an
+  outstanding renewal; a late response cannot replace a disconnected or newer
+  saved session. Opening a native, single-source movie detail can start renewal
+  and metadata lookup before the Play tap.
+- The native capabilities and movie/episode detail GETs can run concurrently.
+  Identical outstanding GETs share work within the same provider and credential
+  scope. Completed results are not reused as a positive permission cache; the
+  server requires capability revalidation. Every playback start gets its own
+  fresh server plan. No start POST is sent by detail prewarming.
+- HayReel accepts the server's delivery decision (original, remux, or transcode)
+  and passes the returned stream to the existing player. It does not bypass
+  server playback policy. `startup_timing` measures monotonic elapsed time
+  from app source preparation to source ready and the engine's first playing
+  state. First playing is a proxy, not proof of the exact first rendered frame.
+- For code sign-in, enter the HTTPS Silo address and select **Test connection**.
+  If the server supports native pairing, select **Sign in with a code**, approve
+  the matching code on the Silo activation page, then pick the profile. The
+  password path remains available. This is not a temporary playback handoff;
+  the separate tvOS shell does not gain a native Silo adapter from this change.
+
 For a user-observed failure, filter the existing unified log to category
 `PlaybackTransport` (subsystem `com.cubbiestream.app`). Record one failed movie
 attempt and one failed episode attempt separately, matching the lines by time.

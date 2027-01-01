@@ -94,6 +94,7 @@ struct MovieCinematicDetailView: View {
         .toolbarBackground(showsNavigationBar ? .visible : .hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .task(id: "\(movie.id)|\(runtime.catalogGeneration)|\(revision)") { await loadMetadata() }
+        .task(id: "\(movie.id)|\(runtime.catalogGeneration)") { await runtime.prewarmNativeMovieDetail(movie) }
         .task(id: movie.externalIDs.tmdb) { await loadCreditsAndRelated() }
         .task {
             guard autoplayResume, !attemptedAutoplay else { return }

@@ -170,7 +170,7 @@ private actor UnifiedNativeSiloSource: UnifiedLibraryProviderSource {
             page = try await client.catalogPage(type: kind == .movie ? "movie" : "series",
                 cursor: cursors[kind], bearer: current.accessToken, identity: identity)
         } catch SiloNativeCollectionsError.unauthorized {
-            guard let renewed = try await connection.refreshAfterRejection(),
+            guard let renewed = try await connection.refreshAfterRejection(rejectedAccessToken: current.accessToken),
                   nativeSiloProviderID(renewed) == providerID else { throw MediaServerError.unauthorized }
             page = try await client.catalogPage(type: kind == .movie ? "movie" : "series",
                 cursor: cursors[kind], bearer: renewed.accessToken, identity: identity)
@@ -279,6 +279,7 @@ final class UnifiedLibraryRuntime {
     @ObservationIgnored private let snapshotIO: UnifiedLibraryIndex
     @ObservationIgnored private let artworkSeeds = UnifiedArtworkSeeds()
     @ObservationIgnored private let nativeDetailCache = SiloNativeCollectionsClient.DetailCache()
+    @ObservationIgnored private let nativePlaybackReads = SiloNativeCollectionsClient.PlaybackReads()
     @ObservationIgnored private let homeActivityReads = ScopedReadCache<HomeActivityReadKey, HomeActivityRead>(limit: 8)
     private var serverSessions: [UnifiedProviderID: (any MediaServerAdapter, MediaServerSession)] = [:]
     private var nativeSilo: SiloNativeSession?
@@ -1340,6 +1341,22 @@ final class UnifiedLibraryRuntime {
             ?? item.availability.first
     }
 
+    /// Movie detail can begin an authenticated metadata read before Play.
+    /// Only a single known native source is eligible; this never creates a play session.
+    func prewarmNativeMovieDetail(_ movie: UnifiedLibraryItem) async {
+        guard movie.kind == .movie, movie.availability.count == 1, let source = movie.availability.first,
+              nativeSilo.map(nativeSiloProviderID) == source.providerID,
+              let native = await nativeArtworkSession(for: source.providerID),
+              !Task.isCancelled,
+              let url = URL(string: native.serverURL),
+              let client = try? SiloNativeCollectionsClient(serverURL: url),
+              let identity = try? SiloNativeIdentity(accountID: native.accountID, profileID: native.profileID,
+                                                      profileToken: native.profileToken) else { return }
+        _ = try? await client.playbackDetail(itemID: source.providerItemID, bearer: native.accessToken,
+                                             identity: identity, providerID: source.providerID,
+                                             reads: nativePlaybackReads)
+    }
+
     func playbackSource(for availability: UnifiedAvailability) async throws -> PlaybackSource {
         if let (adapter, session) = serverSessions[availability.providerID] {
             return try await adapter.playbackSource(session: session, itemID: availability.providerItemID)
@@ -1363,10 +1380,13 @@ final class UnifiedLibraryRuntime {
                 report.recordFailure(.silo_native_v2, .native_session, error: error)
                 throw error
             }
+            let reads = nativePlaybackReads
+            async let installationID = client.playbackInstallationID(bearer: native.accessToken, identity: identity,
+                providerID: availability.providerID, reads: reads)
             let detail: SiloNativeCollectionsClient.NativeDetail
             do {
-                detail = try await client.detail(itemID: availability.providerItemID,
-                                                 bearer: native.accessToken, identity: identity)
+                detail = try await client.playbackDetail(itemID: availability.providerItemID,
+                    bearer: native.accessToken, identity: identity, providerID: availability.providerID, reads: reads)
             } catch {
                 report.recordFailure(.silo_native_v2, .native_item_detail, error: error)
                 throw error
@@ -1377,11 +1397,11 @@ final class UnifiedLibraryRuntime {
                 throw MediaServerError.unsupportedOperation
             }
             let plan = try await client.startPlayback(fileID: version.fileID, profileID: native.profileID,
-                bearer: native.accessToken, identity: identity, startSeconds: detail.resumeSeconds)
+                bearer: native.accessToken, identity: identity, startSeconds: detail.resumeSeconds,
+                installationID: try await installationID)
             let reporter = NativeSiloPlaybackReporter(providerID: availability.providerID,
                 sessionID: plan.sessionID, installationID: plan.installationID)
-            let mode: PlaybackMode = plan.delivery.contains("transcode") ? .transcoding :
-                (plan.delivery.contains("remux") ? .directStream : .directPlay)
+            let mode = SiloPlaybackDelivery.mode(for: plan.delivery)
             return PlaybackSource(url: plan.url, httpHeaders: plan.headers, mode: mode,
                 container: plan.container, videoCodec: version.videoCodec,
                 audioCodec: version.audioCodec, resolution: version.resolution, reporting: reporter)

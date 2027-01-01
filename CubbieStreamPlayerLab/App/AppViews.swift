@@ -3332,6 +3332,11 @@ final class PlaybackViewModel: MediaCommandTarget {
         if case .playing = updated.state, !didTraceFirstPlaying {
             didTraceFirstPlaying = true
             PlaybackStartupTrace.event("first_playing_state")
+            if let timing = source.startupTiming {
+                PlaybackRouteReport.shared.recordStartupTiming(
+                    sourceReadyMilliseconds: timing.sourceReadyMilliseconds,
+                    firstPlayingMilliseconds: timing.firstPlayingMilliseconds())
+            }
         }
         switch updated.state {
         case .playing, .paused:

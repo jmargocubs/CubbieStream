@@ -7,6 +7,7 @@ final class PlaybackRouteReport: @unchecked Sendable {
         case source_resolution, native_session, native_item_detail, native_version_selection
         case capabilities_response, playback_start_response, playback_info_response
         case stream_load_hls, stream_load_probe, engine_state
+        case startup_timing
     }
     enum Result: String { case started, ready, cancelled, no_playable_version }
 
@@ -26,6 +27,13 @@ final class PlaybackRouteReport: @unchecked Sendable {
 
     func record(_ route: Route, _ stage: Stage, _ result: Result) {
         append("route=\(route.rawValue) stage=\(stage.rawValue) result=\(result.rawValue)")
+    }
+
+    /// One sanitized aggregate per tap attempt. Timings are monotonic elapsed milliseconds;
+    /// this deliberately carries no media, account, session, or URL identifiers.
+    func recordStartupTiming(sourceReadyMilliseconds: Int?, firstPlayingMilliseconds: Int) {
+        let sourceReady = sourceReadyMilliseconds.map(String.init) ?? "unobserved"
+        append("route=app stage=startup_timing result=ready source_ready_ms=\(sourceReady) first_playing_ms=\(firstPlayingMilliseconds)")
     }
 
     func recordFailure(_ route: Route, _ stage: Stage, error: Error) {

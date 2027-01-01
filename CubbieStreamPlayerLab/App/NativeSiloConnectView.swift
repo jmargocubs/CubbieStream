@@ -19,6 +19,10 @@ struct NativeSiloConnectView: View {
     @State private var busy = false
     @State private var busyLabel = "Connecting…"
     @State private var serverVerified = false
+    @State private var pairingClient: SiloNativeDevicePairingClient?
+    @State private var devicePairing: SiloNativeDevicePairingClient.Pairing?
+    @State private var pairingTask: Task<Void, Never>?
+    @State private var pairingGeneration = UUID()
     @State private var connectedProfileName: String?
     @FocusState private var focusedField: Field?
 
@@ -42,7 +46,9 @@ struct NativeSiloConnectView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         header
-                        if login == nil {
+                        if let devicePairing {
+                            devicePairingCard(devicePairing)
+                        } else if login == nil {
                             credentialsCard
                         } else {
                             profileCard
@@ -73,6 +79,7 @@ struct NativeSiloConnectView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: connectedProfileName)
         .animation(.easeInOut(duration: 0.25), value: login != nil)
+        .onDisappear { cancelDevicePairing() }
     }
 
     private var header: some View {
@@ -98,7 +105,7 @@ struct NativeSiloConnectView: View {
                     .keyboardType(.URL)
                     .textContentType(.URL)
                     .focused($focusedField, equals: .address)
-                    .onChange(of: address) { serverVerified = false }
+                    .onChange(of: address) { serverVerified = false; pairingClient = nil }
                 if serverVerified {
                     Label("Server found", systemImage: "checkmark.circle.fill")
                         .font(.caption.weight(.semibold))
@@ -129,10 +136,96 @@ struct NativeSiloConnectView: View {
                     .foregroundStyle(KyroTheme.highlight)
             }
             .disabled(busy || url == nil)
+            if let pairingClient {
+                Button("Sign in with a code") { beginDevicePairing(pairingClient) }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(KyroTheme.highlight)
+                    .disabled(busy)
+            }
         }
         .padding(20)
         .background(KyroTheme.surface.opacity(0.85), in: RoundedRectangle(cornerRadius: 24))
         .overlay(RoundedRectangle(cornerRadius: 24).stroke(KyroTheme.surfaceBorder))
+    }
+
+    private func devicePairingCard(_ pairing: SiloNativeDevicePairingClient.Pairing) -> some View {
+        VStack(spacing: 16) {
+            Text("Approve on a signed-in device").font(.headline)
+            Text("Open Silo’s activation page on a device where you’re signed in. Check that the code matches before approving.")
+                .font(.subheadline)
+                .foregroundStyle(KyroTheme.textSecondary)
+                .multilineTextAlignment(.center)
+            Text(pairing.userCode)
+                .font(.system(size: 34, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .textSelection(.enabled)
+            Link("Open activation page", destination: pairing.verificationURL)
+                .foregroundStyle(KyroTheme.highlight)
+            ShareLink(item: pairing.verificationURL) { Text("Share activation link") }
+            ProgressView("Waiting for approval…")
+            Button("Cancel pairing", role: .cancel) { cancelDevicePairing() }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity)
+        .background(KyroTheme.surface.opacity(0.85), in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private func beginDevicePairing(_ client: SiloNativeDevicePairingClient) {
+        guard let url, pairingTask == nil else { return }
+        let generation = UUID()
+        pairingGeneration = generation
+        focusedField = nil
+        password = ""
+        busy = true
+        busyLabel = "Starting pairing…"
+        error = nil
+        pairingTask = Task { @MainActor in
+            defer {
+                if pairingGeneration == generation {
+                    pairingTask = nil
+                    devicePairing = nil
+                    busy = false
+                }
+            }
+            do {
+                let pairing = try await client.start()
+                guard !Task.isCancelled, pairingGeneration == generation else {
+                    await client.cancel(pairing)
+                    return
+                }
+                devicePairing = pairing
+                let pairedLogin = try await client.collect(pairing)
+                try Task.checkCancellation()
+                let pairedProfiles = try await SiloNativeCollectionsClient(serverURL: url)
+                    .profiles(bearer: pairedLogin.accessToken)
+                guard !Task.isCancelled, pairingGeneration == generation, !pairedProfiles.isEmpty else {
+                    if pairingGeneration == generation, !Task.isCancelled {
+                        error = "No profiles are available for this account."
+                    }
+                    return
+                }
+                profiles = pairedProfiles
+                selectedProfile = pairedProfiles.first?.id ?? ""
+                pin = ""
+                login = pairedLogin
+            } catch {
+                guard pairingGeneration == generation, !Task.isCancelled else { return }
+                self.error = (error as? SiloNativeDevicePairingClient.PairingError)?.errorDescription
+                    ?? "Couldn’t complete code sign-in. Try again or sign in with your password."
+            }
+        }
+    }
+
+    private func cancelDevicePairing() {
+        guard pairingTask != nil else { return }
+        let pairing = devicePairing
+        let client = pairingClient
+        pairingGeneration = UUID()
+        pairingTask?.cancel()
+        pairingTask = nil
+        devicePairing = nil
+        busy = false
+        if let pairing, let client { Task { await client.cancel(pairing) } }
     }
 
     private var profileCard: some View {
@@ -246,9 +339,15 @@ struct NativeSiloConnectView: View {
         busy = true; busyLabel = "Checking server…"; error = nil
         defer { busy = false }
         if await SiloNativeAPIProbe.detect(serverURL: url) != nil {
+            let client = try? SiloNativeDevicePairingClient(baseURL: url)
+            let canPair = await client?.isAvailable() == true
+            guard self.url == url else { return }
             serverVerified = true
+            pairingClient = canPair ? client : nil
         } else {
+            guard self.url == url else { return }
             serverVerified = false
+            pairingClient = nil
             error = "We couldn't find a Silo server at that address. Check the URL and try again."
         }
     }

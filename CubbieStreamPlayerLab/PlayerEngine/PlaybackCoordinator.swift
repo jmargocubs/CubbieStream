@@ -150,10 +150,13 @@ final class PlaybackCoordinator {
     /// on a failed/cancelled lookup; on success it stays until `start` transfers to the player.
     func prepareSource(for item: MediaItem,
                        resolve: @MainActor () async throws -> PlaybackSource) async throws -> PlaybackSource {
+        let startedAt = DispatchTime.now().uptimeNanoseconds
         beginSourcePreparation(for: item)
         PlaybackStartupTrace.begin(itemKind: item.kind.rawValue)
         do {
-            return try await PlaybackRouteReport.shared.resolveSource(kind: item.kind, resolve)
+            var source = try await PlaybackRouteReport.shared.resolveSource(kind: item.kind, resolve)
+            source.startupTiming = PlaybackStartupTiming(startedAt: startedAt)
+            return source
         } catch {
             if !(error is CancellationError), !Task.isCancelled {
                 PlaybackStartupTrace.event("source_resolution_failed")

@@ -144,6 +144,41 @@ struct SiloNativeCollectionsClient: Sendable {
         fileprivate let items = ScopedReadCache<Key, ItemDetailRow>(limit: 256)
     }
 
+    /// Shares only outstanding GETs. Completed reads never substitute for a fresh
+    /// permissions or resume/version check, and no playback plan is cached here.
+    struct PlaybackReads: Sendable {
+        fileprivate struct Key: Hashable, Sendable {
+            let providerID: UnifiedProviderID
+            let item: String?
+            let credentialScope: String
+        }
+        fileprivate let details = ScopedReadCache<Key, NativeDetail>(limit: 64)
+        fileprivate let capabilities = ScopedReadCache<Key, String>(limit: 16)
+
+        fileprivate func key(itemID: String?, bearer: String, identity: SiloNativeIdentity,
+                             providerID: UnifiedProviderID) -> Key {
+            let fields = [identity.accountID, identity.profileID, identity.profileToken ?? "", bearer]
+            let framed = fields.map { "\($0.utf8.count):\($0)" }.joined()
+            return Key(providerID: providerID, item: itemID, credentialScope: ArtworkRequestKey.digest(framed))
+        }
+    }
+
+    func playbackDetail(itemID: String, bearer: String, identity: SiloNativeIdentity,
+                        providerID: UnifiedProviderID, reads: PlaybackReads) async throws -> NativeDetail {
+        let key = reads.key(itemID: itemID, bearer: bearer, identity: identity, providerID: providerID)
+        return try await reads.details.read(key, ttl: .zero, cacheable: { _ in false }) {
+            try await self.detail(itemID: itemID, bearer: bearer, identity: identity)
+        }
+    }
+
+    func playbackInstallationID(bearer: String, identity: SiloNativeIdentity,
+                                providerID: UnifiedProviderID, reads: PlaybackReads) async throws -> String {
+        let key = reads.key(itemID: nil, bearer: bearer, identity: identity, providerID: providerID)
+        return try await reads.capabilities.read(key, ttl: .zero, cacheable: { _ in false }) {
+            try await self.playbackInstallationID(bearer: bearer, identity: identity)
+        }
+    }
+
     func detail(itemID: String, bearer: String, identity: SiloNativeIdentity,
                 includeVersions: Bool = true, cache: DetailCache? = nil,
                 scope: UnifiedProviderID? = nil) async throws -> NativeDetail {
@@ -187,8 +222,7 @@ struct SiloNativeCollectionsClient: Sendable {
         let delivery: String
     }
 
-    func startPlayback(fileID: String, profileID: String, bearer: String,
-                       identity: SiloNativeIdentity, startSeconds: Double?) async throws -> PlaybackPlan {
+    func playbackInstallationID(bearer: String, identity: SiloNativeIdentity) async throws -> String {
         let appVersion = PlaybackTransportDiagnosticToken.version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
         let capabilities: PlaybackCapabilities
         do {
@@ -207,6 +241,19 @@ struct SiloNativeCollectionsClient: Sendable {
             throw SiloNativeCollectionsError.invalidResponse
         }
         Self.playbackLogger.info("route=silo_native_v2 stage=capabilities app_version=\(appVersion, privacy: .public) result=accepted protocol_v3=true feature=playback_plan_v3")
+        return capabilities.installationId
+    }
+
+    func startPlayback(fileID: String, profileID: String, bearer: String,
+                       identity: SiloNativeIdentity, startSeconds: Double?,
+                       installationID: String? = nil) async throws -> PlaybackPlan {
+        let appVersion = PlaybackTransportDiagnosticToken.version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        let resolvedInstallationID: String
+        if let installationID {
+            resolvedInstallationID = installationID
+        } else {
+            resolvedInstallationID = try await playbackInstallationID(bearer: bearer, identity: identity)
+        }
         let subtitles: [String: Any] = ["embedded_text": true, "sidecar_text": true,
             "ass_styling": true, "embedded_bitmap": true, "sidecar_bitmap": false,
             "font_attachments": true]
@@ -222,7 +269,7 @@ struct SiloNativeCollectionsClient: Sendable {
             "device": ["platform": "ios", "manufacturer": "Apple"], "output": [:] as [String: String],
             "deliveries": ["original_http": delivery, "server_remux_progressive": delivery,
                            "server_remux_hls": delivery, "server_transcode_hls": delivery]]
-        var body: [String: Any] = ["installation_id": capabilities.installationId,
+        var body: [String: Any] = ["installation_id": resolvedInstallationID,
             "protocol_version": 3, "client_features": ["playback_plan_v3", "neutral_playback_v3_contract_v1"],
             "file_id": fileID, "profile_id": profileID,
             "playback_attempt_id": UUID().uuidString.lowercased(), "quality_preference": "auto",
@@ -254,7 +301,7 @@ struct SiloNativeCollectionsClient: Sendable {
             throw SiloNativeCollectionsError.invalidResponse
         }
         Self.playbackLogger.info("route=silo_native_v2 stage=playback_start app_version=\(appVersion, privacy: .public) result=playable")
-        return PlaybackPlan(sessionID: sessionID, installationID: capabilities.installationId,
+        return PlaybackPlan(sessionID: sessionID, installationID: resolvedInstallationID,
             url: url, headers: plan.stream.headers, container: plan.stream.container ?? "—",
             delivery: plan.delivery)
     }

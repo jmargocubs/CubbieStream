@@ -16,6 +16,21 @@ enum PlaybackMode: String {
     case transcoding = "Transcoding / HLS"
 }
 
+/// Kept on the resolved source so an older player cannot record a newer tap's timing.
+struct PlaybackStartupTiming {
+    let startedAt: UInt64
+    let sourceReadyMilliseconds: Int
+
+    init(startedAt: UInt64) {
+        self.startedAt = startedAt
+        sourceReadyMilliseconds = Int((DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000)
+    }
+
+    func firstPlayingMilliseconds() -> Int {
+        Int((DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000)
+    }
+}
+
 struct PlaybackSource {
     let url: URL
     let httpHeaders: [String: String]
@@ -26,6 +41,7 @@ struct PlaybackSource {
     let resolution: String
     let isLive: Bool
     let reporting: (any PlaybackReportTransport)?
+    var startupTiming: PlaybackStartupTiming?
 
     init(url: URL, httpHeaders: [String: String], mode: PlaybackMode, container: String,
          videoCodec: String, audioCodec: String, resolution: String, isLive: Bool = false,

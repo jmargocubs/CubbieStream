@@ -3,6 +3,11 @@ import Foundation
 @main
 struct PlaybackContractTests {
     static func main() throws {
+        precondition(SiloPlaybackDelivery.mode(for: "original_http") == .directPlay)
+        precondition(SiloPlaybackDelivery.mode(for: "server_remux_hls") == .directStream)
+        precondition(SiloPlaybackDelivery.mode(for: "server_remux_progressive") == .directStream)
+        precondition(SiloPlaybackDelivery.mode(for: "server_transcode_hls") == .transcoding)
+        precondition(SiloPlaybackDelivery.mode(for: "unknown") == .directPlay)
         let server = URL(string: "https://jellyfin.example.test")!
         let client = JellyfinAPIClient(serverURL: server, accessToken: "private-test-token")
         let directJSON = """

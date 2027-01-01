@@ -1,5 +1,35 @@
 # HayReel build-input provenance
 
+## Upstream engine migration (2027-01-01)
+
+The inventory below records the **pre-migration** baseline. Both app projects
+now select [`superuser404notfound/AetherEngine` 8.0.0](https://github.com/superuser404notfound/AetherEngine/releases/tag/8.0.0)
+at `ce54e63fe1f8ac9b57044c18e47682ed03d74140`, not the modified fork. The tag's
+manifest supports iOS and tvOS 17.4+. Its public HLS bypass, `videoRoute`, playback
+backend and software/native PiP APIs remain available; no separate player or
+downstream engine patches are added. Default traits remain off, so optional
+object-audio and Dolby Vision trait features are not claimed. 8.0.0 adds FFmpeg
+software VVC and updates its video, audio and subtitle stack; the codec list is
+not evidence of playback on a particular device or a performance result.
+
+- [FFmpegBuild-SPM 4.5.0](https://github.com/superuser404notfound/FFmpegBuild-SPM/tree/804de5f59c7eb51a49aeb2e1188919974cbc7b05)
+  replaces FFmpegBuild 3.12.1 as the binary package. It supplies LGPL dynamic
+  FFmpeg n9.1 with the accompanying dav1d, zimg, and trimmed libzvbi. Its pinned
+  `BUILD-INFO.txt` records configure lines, patch hashes and per-slice hashes.
+- [LibDovi 2.4.0](https://github.com/superuser404notfound/LibDovi/tree/3d77238a9be6d07d1a27c1b6bc8080e10bb3cbf7)
+  supplies the static library under the MIT option. Its license and the engine's
+  LGPL-3.0 license with exception match the existing bundled license texts.
+- No `AetherEngineSMB` product or optional decoder trait is selected. A transitive
+  package being listed or resolved does not make it a linked component.
+- iOS config excludes the two app-owned debug fixture MP4s from Release. The
+  upstream engine declares a separate silent Atmos activation fixture. A new
+  cache identity implementation strips rotating signature fields only for the
+  recognized versioned native API route; unrecognized CDN URLs remain opaque.
+- The historical Build 111 ports, artwork behaviors, assets, and previous-build
+  obligations still require review. Updated notices and upstream pins are not
+  release clearance: verify exact linked inputs, complete third-party notices,
+  corresponding source, asset rights and relinking terms before public release.
+
 Engineering inventory, not legal clearance (2027-01-01). Scope: iOS Build 24 baseline
 `0d81b18`, working base `d1205a4` and this iOS workstream; tvOS `bcdac99` baseline plus
 the lead's notice-resource follow-up `60c971c`. Evidence is target membership, checked-out

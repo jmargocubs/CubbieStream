@@ -152,7 +152,7 @@ final class AetherPlaybackEngine: StreamPlaybackEngine {
     }
 
     init() throws {
-        let player = try AetherEngine()
+        let player = AetherEngine()
         self.player = player
         cachedSurface = AnyView(AetherPlayerSurface(engine: player))
         player.$playbackPhase.sink { [weak self] phase in

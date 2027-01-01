@@ -1,22 +1,23 @@
-HayReel links the modified AetherEngine fork at Git revision
-420ceccb877aea0b8f01a62d814c5afa9af989bf (LGPL-3.0 with Apple Store / DRM
-Exception). This is not an unmodified upstream release. The engine license
-and exception are retained in Legal/AetherEngine/LICENSE.
+HayReel links the original upstream AetherEngine 8.0.0 at Git revision
+ce54e63fe1f8ac9b57044c18e47682ed03d74140 (LGPL-3.0 with Apple Store / DRM
+Exception). Source: https://github.com/superuser404notfound/AetherEngine/tree/ce54e63fe1f8ac9b57044c18e47682ed03d74140
+The engine license and exception are retained in Legal/AetherEngine/LICENSE.
 
-FFmpegBuild 3.12.1 (9c87af0231fd1403654c14a0e867fe8aa43c5bea) supplies
+FFmpegBuild-SPM 4.5.0 (804de5f59c7eb51a49aeb2e1188919974cbc7b05) supplies
 dynamic frameworks for libavcodec, libavformat, libavutil, libavfilter,
 libswresample, libswscale, dav1d, zimg and the trimmed libzvbi.
-Source and build information: https://github.com/superuser404notfound/FFmpegBuild/tree/3.12.1
+Package: https://github.com/superuser404notfound/FFmpegBuild-SPM/tree/804de5f59c7eb51a49aeb2e1188919974cbc7b05
+Producing source and build information: https://github.com/superuser404notfound/FFmpegBuild/tree/d9f4c57787f3a1283a306ae31b60cbfaaffe26d6
 Component license texts are retained in Legal/FFmpegBuild/LICENSES/.
 
-LibDovi 2.1.0 (MIT option) is linked statically through AetherEngine.
-Source: https://github.com/superuser404notfound/LibDovi/tree/2.1.0
+LibDovi 2.4.0 (MIT option) is linked statically through AetherEngine.
+Source: https://github.com/superuser404notfound/LibDovi/tree/3d77238a9be6d07d1a27c1b6bc8080e10bb3cbf7
 Its license is retained in Legal/LibDovi/LICENSE.
 
-Historical records: earlier notices referenced upstream AetherEngine
-7.38.1 and FFmpegBuild 3.7.1. Notices for LibTrueHD 2.3.1 and LibDTSX
-2.0.0 are retained in their folders; neither library is active in the
-current package configuration.
+Historical records: earlier builds used a modified AetherEngine fork.
+Historical LibTrueHD and LibDTSX notices are retained; neither optional
+decoder is linked with the default traits. LibTrueHD 3.3.0 may appear in
+the lockfile without being linked. The AetherEngineSMB product is not selected.
 
 The revision and upstream links above identify build inputs; they do
 not replace the corresponding-source materials for this build.
@@ -31,7 +32,6 @@ see Legal/Silo/ for the included license and source-availability notice.
 Silo Apple client: AGPL-3.0-or-later with the Silo App Store / DRM additional
 permission. Copyright (C) 2026 Silo Media L.L.C. and contributors. The license,
 additional permission and historical adaptation notice are retained in Legal/Silo/.
-Current iOS source still includes an attributed artwork cache-key adaptation;
-historical Home and Movies / TV Shows ports must not be assumed to match the
-current production input set. Corresponding-source obligations continue to apply
-to previously distributed builds and to remaining adaptations.
+Historical artwork, Home and Movies / TV Shows ports must not be assumed to
+match the current production input set. Corresponding-source obligations
+continue to apply to previously distributed builds and to remaining adaptations.

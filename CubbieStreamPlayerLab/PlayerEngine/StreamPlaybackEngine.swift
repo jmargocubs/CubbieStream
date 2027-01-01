@@ -235,7 +235,7 @@ final class AetherPlaybackEngine: StreamPlaybackEngine {
             || source.mode == .transcoding
         let stage: PlaybackRouteReport.Stage = isHLS ? .stream_load_hls : .stream_load_probe
         PlaybackStartupTrace.event(isHLS ? "aether_load_route_native_hls" : "aether_load_route_probe")
-        PlaybackRouteReport.shared.record(.aether, stage, .started)
+        PlaybackRouteReport.shared.recordStreamLoad(stage, source: source)
         do {
             try await player.load(url: source.url, startPosition: startPosition,
                                   options: .init(httpHeaders: source.httpHeaders,

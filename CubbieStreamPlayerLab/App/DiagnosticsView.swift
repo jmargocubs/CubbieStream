@@ -15,7 +15,7 @@ struct DiagnosticsView: View {
         let version = PlaybackTransportDiagnosticToken.version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
         let build = PlaybackTransportDiagnosticToken.version(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
         let os = ProcessInfo.processInfo.operatingSystemVersion
-        let events = playbackRoutes.isEmpty ? ["No playback events recorded in this app session."] : playbackRoutes
+        let events = playbackRoutes.isEmpty ? ["No playback events recorded yet."] : playbackRoutes
         return (["HayReel Playback Route Report · \(version) (\(build)) · iOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"] + events)
             .joined(separator: "\n")
     }
@@ -39,7 +39,7 @@ struct DiagnosticsView: View {
             }
             Section {
                 if playbackRoutes.isEmpty {
-                    Text("No playback events recorded in this app session.")
+                    Text("No playback events recorded yet.")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(playbackRoutes.indices, id: \.self) { index in
@@ -62,7 +62,7 @@ struct DiagnosticsView: View {
             } header: {
                 Text("Playback Routes")
             } footer: {
-                Text("Playback recording is always on and separate from the capture switch below. Try one title, then copy this report without quitting the app. Reports exclude titles, URLs, IDs, and credentials.")
+                Text("The latest playback events are saved on this device, including across relaunches. Clear before a new test. Reports exclude titles, URLs, IDs, and credentials.")
             }
             Section {
                 Toggle("Capture Diagnostics", isOn: $enabled)

@@ -105,13 +105,22 @@ struct NativeSiloConnectView: View {
                     .keyboardType(.URL)
                     .textContentType(.URL)
                     .focused($focusedField, equals: .address)
-                    .onChange(of: address) { serverVerified = false; pairingClient = nil }
+                    .onChange(of: address) { serverVerified = false; cancelDevicePairing() }
                 if serverVerified {
                     Label("Server found", systemImage: "checkmark.circle.fill")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.green)
                 }
             }
+            Button("Sign in with a code") { beginDevicePairing() }
+                .buttonStyle(.borderedProminent)
+                .tint(KyroTheme.accent)
+                .disabled(busy || url == nil)
+            Text("Enter your server address to sign in with a code. No username or password needed here.")
+                .font(.caption)
+                .foregroundStyle(KyroTheme.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
             field(icon: "person.fill", title: "Username") {
                 TextField("Username", text: $username)
                     .textInputAutocapitalization(.never)
@@ -136,12 +145,6 @@ struct NativeSiloConnectView: View {
                     .foregroundStyle(KyroTheme.highlight)
             }
             .disabled(busy || url == nil)
-            if let pairingClient {
-                Button("Sign in with a code") { beginDevicePairing(pairingClient) }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(KyroTheme.highlight)
-                    .disabled(busy)
-            }
         }
         .padding(20)
         .background(KyroTheme.surface.opacity(0.85), in: RoundedRectangle(cornerRadius: 24))
@@ -170,8 +173,16 @@ struct NativeSiloConnectView: View {
         .background(KyroTheme.surface.opacity(0.85), in: RoundedRectangle(cornerRadius: 24))
     }
 
-    private func beginDevicePairing(_ client: SiloNativeDevicePairingClient) {
+    private func beginDevicePairing() {
         guard let url, pairingTask == nil else { return }
+        let client: SiloNativeDevicePairingClient
+        do {
+            client = try SiloNativeDevicePairingClient(baseURL: url)
+        } catch {
+            self.error = error.localizedDescription
+            return
+        }
+        pairingClient = client
         let generation = UUID()
         pairingGeneration = generation
         focusedField = nil
@@ -183,11 +194,18 @@ struct NativeSiloConnectView: View {
             defer {
                 if pairingGeneration == generation {
                     pairingTask = nil
+                    pairingClient = nil
                     devicePairing = nil
                     busy = false
                 }
             }
             do {
+                let canPair = await client.isAvailable()
+                guard !Task.isCancelled, pairingGeneration == generation, self.url == url else { return }
+                guard canPair else {
+                    self.error = "Code sign-in isn’t available at this address. Check the HTTPS Silo address or use password sign-in."
+                    return
+                }
                 let pairing = try await client.start()
                 guard !Task.isCancelled, pairingGeneration == generation else {
                     await client.cancel(pairing)
@@ -223,6 +241,7 @@ struct NativeSiloConnectView: View {
         pairingGeneration = UUID()
         pairingTask?.cancel()
         pairingTask = nil
+        pairingClient = nil
         devicePairing = nil
         busy = false
         if let pairing, let client { Task { await client.cancel(pairing) } }
@@ -339,15 +358,11 @@ struct NativeSiloConnectView: View {
         busy = true; busyLabel = "Checking server…"; error = nil
         defer { busy = false }
         if await SiloNativeAPIProbe.detect(serverURL: url) != nil {
-            let client = try? SiloNativeDevicePairingClient(baseURL: url)
-            let canPair = await client?.isAvailable() == true
             guard self.url == url else { return }
             serverVerified = true
-            pairingClient = canPair ? client : nil
         } else {
             guard self.url == url else { return }
             serverVerified = false
-            pairingClient = nil
             error = "We couldn't find a Silo server at that address. Check the URL and try again."
         }
     }

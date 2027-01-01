@@ -1,6 +1,6 @@
 import Foundation
 
-/// A separate, session-only export. No raw log lines or server-supplied strings enter it.
+/// A separate, bounded local export. No raw log lines or server-supplied strings enter it.
 final class PlaybackRouteReport: @unchecked Sendable {
     enum Route: String { case app, silo_native_v2, mediabrowser_silo_compat, mediabrowser_jellyfin, aether }
     enum Stage: String {
@@ -11,10 +11,30 @@ final class PlaybackRouteReport: @unchecked Sendable {
     }
     enum Result: String { case started, ready, cancelled, no_playable_version }
 
-    static let shared = PlaybackRouteReport()
+    static let shared = PlaybackRouteReport(
+        persistenceURL: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("HayReelPlaybackRoutes-v1.json")
+    )
+    private static let limit = 32
+    private static let maximumBytes = 16_384
     private let lock = NSLock()
-    private var events: [String] = []
-    private let limit = 32
+    private let persistenceURL: URL?
+    private var events: [String]
+
+    init(persistenceURL: URL? = nil) {
+        self.persistenceURL = persistenceURL
+        if let persistenceURL,
+           let file = try? FileHandle(forReadingFrom: persistenceURL) {
+            defer { try? file.close() }
+            if let data = try? file.read(upToCount: Self.maximumBytes + 1),
+               data.count <= Self.maximumBytes,
+               let saved = try? JSONDecoder().decode([String].self, from: data) {
+                events = Array(saved.suffix(Self.limit))
+                return
+            }
+        }
+        events = []
+    }
 
     func recordHTTP(_ route: Route, _ stage: Stage, status: Int, body: Data) {
         let fields = PlaybackTransportDiagnosticToken.validationFields(status: status, data: body)
@@ -27,6 +47,18 @@ final class PlaybackRouteReport: @unchecked Sendable {
 
     func record(_ route: Route, _ stage: Stage, _ result: Result) {
         append("route=\(route.rawValue) stage=\(stage.rawValue) result=\(result.rawValue)")
+    }
+
+    func recordStreamLoad(_ stage: Stage, source: PlaybackSource) {
+        let container = Self.allowlisted(source.container, values: ["mkv", "mp4", "m4v", "mov", "webm", "mpegts", "ts", "hls", "m3u8", "avi"])
+        let video = Self.allowlisted(source.videoCodec, values: ["h264", "h265", "hevc", "av1", "vp9", "mpeg2video", "vc1"])
+        let audio = Self.allowlisted(source.audioCodec, values: ["aac", "ac3", "eac3", "dts", "truehd", "flac", "opus", "mp3"])
+        append("route=aether stage=\(stage.rawValue) result=started container=\(container) video=\(video) audio=\(audio)")
+    }
+
+    private static func allowlisted(_ value: String, values: Set<String>) -> String {
+        let token = value.lowercased()
+        return values.contains(token) ? token : "other"
     }
 
     /// One sanitized aggregate per tap attempt. Timings are monotonic elapsed milliseconds;
@@ -93,13 +125,23 @@ final class PlaybackRouteReport: @unchecked Sendable {
     private func append(_ event: String) {
         lock.withLock {
             events.append(event)
-            if events.count > limit { events.removeFirst(events.count - limit) }
+            if events.count > Self.limit { events.removeFirst(events.count - Self.limit) }
+            persist()
         }
     }
 
     func snapshot() -> [String] { lock.withLock { events } }
 
-    func clear() { lock.withLock { events.removeAll() } }
+    func clear() { lock.withLock { events.removeAll(); persist() } }
+
+    /// Write synchronously before returning so a native trap during engine load
+    /// cannot discard the startup breadcrumb. Atomic replacement preserves the
+    /// preceding report if iOS interrupts a write.
+    private func persist() {
+        guard let persistenceURL, let bytes = try? JSONEncoder().encode(events),
+              bytes.count <= Self.maximumBytes else { return }
+        try? bytes.write(to: persistenceURL, options: .atomic)
+    }
 }
 
 /// Keeps playback diagnostics to a small allowlist. Never pass URLs, IDs, headers, or response

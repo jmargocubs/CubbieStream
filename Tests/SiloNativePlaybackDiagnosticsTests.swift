@@ -103,6 +103,22 @@ struct SiloNativePlaybackDiagnosticsTests {
             "route=aether stage=stream_load_probe result=started",
             "route=aether stage=engine_state result=failed code=-1 ffmpeg_code=-2"
         ])
+        let journal = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HayReelPlaybackRoutes-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: journal) }
+        let persistent = PlaybackRouteReport(persistenceURL: journal)
+        persistent.recordStreamLoad(.stream_load_probe, source: PlaybackSource(
+            url: URL(string: "https://fixture.invalid/video?token=private-value")!,
+            httpHeaders: ["Authorization": "private-token"], mode: .directPlay,
+            container: "mkv", videoCodec: "private-codec", audioCodec: "aac", resolution: "1080p"))
+        let relaunched = PlaybackRouteReport(persistenceURL: journal)
+        precondition(relaunched.snapshot() == [
+            "route=aether stage=stream_load_probe result=started container=mkv video=other audio=aac"
+        ])
+        for status in 400..<440 { relaunched.recordHTTP(.silo_native_v2, .native_item_detail, status: status, body: validation) }
+        precondition(PlaybackRouteReport(persistenceURL: journal).snapshot().count == 32)
+        relaunched.clear()
+        precondition(PlaybackRouteReport(persistenceURL: journal).snapshot().isEmpty)
         print("Silo native playback diagnostic tests passed")
     }
 }

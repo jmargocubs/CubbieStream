@@ -11,9 +11,11 @@ On iPhone, clear **Settings → Diagnostics → Playback Routes**, attempt one
 movie or episode, then return and choose **Copy Playback Route Report** or
 **Share Playback Route Report**. Label the report movie or episode; do not include
 the title. Repeat separately for the other kind. This is the playback-only export,
-not the general diagnostic report. It stores only the latest 32 events in memory.
-The **Capture Diagnostics** switch does not control Playback Routes. Keep the
-app running between the attempt and the export. Build 25 logged only selected
+not the general diagnostic report. It stores only the latest 32 events locally.
+Clear before a new attempt. If the app exits, relaunch and copy the report;
+the local journal is written before the stream probe. If there is an iOS
+crash report, its backtrace is still needed to pinpoint the crash.
+The **Capture Diagnostics** switch does not control Playback Routes. Build 25 logged only selected
 provider HTTP responses; an empty report therefore does not rule out a failure.
 The expanded report marks source lookup and stream loading, and distinguishes
 native session, item-detail, and version-selection failures before Playback Start.
@@ -43,9 +45,9 @@ change profile selection, retry behavior, or the MediaBrowser path.
   server playback policy. `startup_timing` measures monotonic elapsed time
   from app source preparation to source ready and the engine's first playing
   state. First playing is a proxy, not proof of the exact first rendered frame.
-- For code sign-in, enter the HTTPS Silo address and select **Test connection**.
-  If the server supports native pairing, select **Sign in with a code**, approve
-  the matching code on the Silo activation page, then pick the profile. The
+- For code sign-in, enter the HTTPS Silo address and select **Sign in with a code**.
+  HayReel checks the capability and explains if it is unavailable. If supported,
+  approve the matching code on the Silo activation page, then pick the profile. The
   password path remains available. This is not a temporary playback handoff;
   the separate tvOS shell does not gain a native Silo adapter from this change.
 

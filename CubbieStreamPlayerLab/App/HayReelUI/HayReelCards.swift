@@ -475,9 +475,12 @@ struct HayReelErrorView: View {
         VStack(spacing: HayReelMetrics.padding) {
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 40))
                 .foregroundStyle(HayReelColor.onSurface.opacity(0.55))
-            Text(title).font(.hayHeadline).foregroundStyle(HayReelColor.onSurface).multilineTextAlignment(.center)
-            Text(message).font(.hayBody).foregroundStyle(HayReelColor.secondaryText)
-                .multilineTextAlignment(.center).padding(.horizontal, HayReelMetrics.largePadding)
+            Group {
+                Text(title).font(.hayHeadline).foregroundStyle(HayReelColor.onSurface)
+                Text(message).font(.hayBody).foregroundStyle(HayReelColor.secondaryText)
+                    .padding(.horizontal, HayReelMetrics.largePadding)
+            }
+            .multilineTextAlignment(.center)
             if let onRetry {
                 Button(retryTitle, action: onRetry).buttonStyle(HayReelPrimaryButtonStyle()).frame(width: 200)
                     .padding(.top, HayReelMetrics.smallPadding)

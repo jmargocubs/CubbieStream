@@ -122,9 +122,27 @@ Live TV channel zap HUD peek: drag progress + adjacent-channel card (NEXT/PREVIO
 ## Current audit and scoped replacement
 
 The old `Adapted from Silo` header count is not evidence of independence. iOS still compiles
-the explicitly attributed Build 111/Silo artwork identity adaptation in
-`Domain/ArtworkRequestKey.swift` and direct Build 111 Live TV ports. The pinned playback
-engine also descends from the Silo AetherEngine fork.
+direct Build 111 Live TV ports. The linked AetherEngine is the upstream 8.0.0 release, not the
+Silo fork (see `Legal/THIRD_PARTY_NOTICES.txt`).
+
+### Silo text comparison and rewrite — 2027-01-01 (iOS)
+
+Every iOS Swift source was compared, comments stripped, with public `Silo-Server/silo-apple`
+at `b4e4855`. Correction: `HayReelDetailComponents.swift` carried a "not adapted from Silo"
+header that was wrong; it held renamed Silo passages. Replaced:
+
+- `HayReelDetailComponents.swift`: action row and its layout, section header, facts list.
+- `HayReelTokens.swift` scaled font; `HayReelSeriesDetailViews.swift` season chips.
+- `HayReelDetailPresentation.swift`: credit, title-split and episode-number text.
+- `ArtworkRequestKey.swift` identity rules; `ArtworkDecoding.swift` decoded-size lookup.
+
+The old code was cut out first, then written from behaviour descriptions by an agent told not to
+open the old code, Git history or any donor tree. The scaled font, the Jellyfin query sort and the
+`HayReelCards.swift` error view were finished by the reviewing agent, who had seen both versions.
+The remaining matches are short runs (under 50 tokens) judged to be ordinary Swift or Apple API use.
+
+This is a text comparison, not legal clearance. It does not cover structural similarity, tvOS,
+code written in the AGPL-licensed Kyro repository (Live TV), or earlier commits and builds.
 
 iOS replaced the channel-search control and embedded guide list row with HayReel views using
 the existing binding and row contracts. This did not replace the surrounding Home, guide grid,

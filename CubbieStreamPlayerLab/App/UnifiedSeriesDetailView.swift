@@ -1,7 +1,5 @@
 import SwiftUI
 
-// Uses the existing Silo-derived hero, PhoneSeasonChips and episode rail; see
-// SeriesDetailViews.swift and docs/silo-agpl-compliance.md for donor attribution.
 struct UnifiedSeriesDetailView: View {
     let series: UnifiedLibraryItem
     let runtime: UnifiedLibraryRuntime

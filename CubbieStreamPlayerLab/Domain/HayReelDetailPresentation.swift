@@ -74,25 +74,21 @@ enum HayReelDetailPresentation {
     }
 
     static func creditText(for kind: MediaKind, credits: HayReelCreditNames) -> String? {
+        let prefix: String, names: ArraySlice<String>
         switch kind {
-        case .movie:
-            guard !credits.directors.isEmpty else { return nil }
-            return "Directed by " + credits.directors.prefix(2).joined(separator: ", ")
-        case .series:
-            guard !credits.cast.isEmpty else { return nil }
-            return "Starring " + credits.cast.prefix(3).joined(separator: ", ")
-        default:
-            return nil
+        case .movie: (prefix, names) = ("Directed by ", credits.directors.prefix(2))
+        case .series: (prefix, names) = ("Starring ", credits.cast.prefix(3))
+        default: return nil
         }
+        return names.isEmpty ? nil : prefix + names.joined(separator: ", ")
     }
 
     static func splitTitle(_ raw: String) -> (primary: String, subtitle: String?) {
         for separator in [": ", " — ", " – ", " - "] {
-            if let range = raw.range(of: separator) {
-                let head = String(raw[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
-                let tail = String(raw[range.upperBound...]).trimmingCharacters(in: .whitespaces)
-                if !head.isEmpty, !tail.isEmpty { return (head, tail) }
-            }
+            guard let range = raw.range(of: separator) else { continue }
+            let primary = raw[..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            let subtitle = raw[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !primary.isEmpty, !subtitle.isEmpty { return (primary, subtitle) }
         }
         return (raw, nil)
     }
@@ -135,14 +131,10 @@ enum HayReelDetailPresentation {
     }
 
     static func episodeNumberLabel(season: Int?, episode: Int?) -> String? {
-        let seasonPart = season.map { $0 == 0 ? "Specials" : "Season \($0)" }
-        let episodePart = episode.flatMap { $0 > 0 ? "Episode \($0)" : nil }
-        switch (seasonPart, episodePart) {
-        case let (.some(s), .some(e)): return "\(s) \u{00B7} \(e)"
-        case let (.some(s), .none): return s
-        case let (.none, .some(e)): return e
-        case (.none, .none): return nil
-        }
+        var parts: [String] = []
+        if let season, season >= 0 { parts.append(season == 0 ? "Specials" : "Season \(season)") }
+        if let episode, episode > 0 { parts.append("Episode \(episode)") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 

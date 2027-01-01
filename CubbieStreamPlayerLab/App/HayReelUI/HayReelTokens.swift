@@ -54,25 +54,26 @@ extension Font {
 extension View {
     func hayScaledFont(size: CGFloat, weight: Font.Weight = .regular, design: Font.Design? = nil,
                        relativeTo textStyle: Font.TextStyle) -> some View {
-        modifier(HayReelScaledSystemFont(size: size, weight: weight, design: design, textStyle: textStyle))
+        modifier(HayReelDynamicFont(size, weight, design, follows: textStyle))
     }
 
     func hayGlassCapsule() -> some View { modifier(HayReelGlassCapsule()) }
 }
 
-private struct HayReelScaledSystemFont: ViewModifier {
-    @ScaledMetric private var size: CGFloat
-    private let weight: Font.Weight
-    private let design: Font.Design?
+/// Applies a system font multiplied by the current Dynamic Type factor for one text style.
+private struct HayReelDynamicFont: ViewModifier {
+    let baseSize: CGFloat
+    let font: (weight: Font.Weight, design: Font.Design?)
+    @ScaledMetric private var percent: CGFloat
 
-    init(size: CGFloat, weight: Font.Weight, design: Font.Design?, textStyle: Font.TextStyle) {
-        _size = ScaledMetric(wrappedValue: size, relativeTo: textStyle)
-        self.weight = weight
-        self.design = design
+    init(_ baseSize: CGFloat, _ weight: Font.Weight, _ design: Font.Design?, follows style: Font.TextStyle) {
+        self.baseSize = baseSize
+        font = (weight, design)
+        _percent = ScaledMetric(wrappedValue: 100, relativeTo: style)
     }
 
     func body(content: Content) -> some View {
-        content.font(.system(size: size, weight: weight, design: design))
+        content.font(.system(size: baseSize * percent / 100, weight: font.weight, design: font.design))
     }
 }
 

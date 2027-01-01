@@ -116,12 +116,9 @@ the fallback iOS target's older Kyro X artwork does not supply a release tvOS ic
   geometry in `IPTVGuideLayout.swift` were not replaced. See
   [the restoration mapping](live-tv-restoration.md). Retained watch/player-adjacent code
   needs separate scope and focused acceptance checks; no protected player work was undertaken.
-- **Silo-derived code still in iOS:** `Domain/ArtworkRequestKey.swift` explicitly attributes
-  the revisioned artwork identity function to Build 111's Silo `ArtworkCacheKey.swift` (AGPL).
-  `PlayerEngine/ArtworkDecoding.swift` also references Build 111 artwork cache behaviors.
-  `UnifiedSeriesDetailView.swift` still has a Silo-derived presentation header even after
-  the shared component replacements; check its surviving implementation against the donor
-  rather than counting comments. [Historical adaptation records](silo-agpl-compliance.md)
+- **Silo-derived passages in iOS:** the identified ones, including the artwork identity function
+  and detail-page components, were rewritten on 2027-01-01; method and limits are in
+  [PROVENANCE.md](../PROVENANCE.md). [Historical adaptation records](silo-agpl-compliance.md)
   are not a per-current-target clearance list.
 - **tvOS:** the explicit shared Build 111 domain ports above remain compiled even though the
   iOS Build 111 view files are not. The tvOS UI source set is separate; this audit does not
@@ -197,7 +194,7 @@ against this build record on the next authorized release verification.
    iOS artwork attribution separately. The tvOS Legal resource correction was verified
    in a generic Release build. These corrections are not a complete release notice or a
    corresponding-source offer.
-2. Resolve rights/source attribution for the remaining Silo artwork adaptation, Build 111
+2. Resolve rights/source attribution for the Build 111
    ports, AetherEngine fork modifications, images/fixtures and other inherited code. Verify
    notices, corresponding source (including exact forks, vendored binaries' producing source,
    patches and build scripts), access for recipients, and where applicable the installation /

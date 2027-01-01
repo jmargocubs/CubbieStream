@@ -13,7 +13,7 @@ enum HayReelSeriesEpisodeMetrics {
     static let stillRadius: CGFloat = 12
 }
 
-/// Season picker: soft pills with an underline on the selection.
+/// Horizontal text season picker that keeps the selection centred.
 struct HayReelSeriesSeasonChips: View {
     let seasons: [MediaItem]
     let selectedID: String?
@@ -25,47 +25,41 @@ struct HayReelSeriesSeasonChips: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
+                HStack(spacing: 20) {
                     ForEach(seasons) { season in
                         chip(season).id(season.id)
                     }
                 }
                 .padding(.horizontal, horizontalPadding)
-                .padding(.vertical, 2)
             }
-            .onAppear { scroll(to: selectedID, proxy, animated: false) }
+            .onAppear {
+                if let selectedID { proxy.scrollTo(selectedID, anchor: .center) }
+            }
             .onChange(of: selectedID) { _, id in
-                scroll(to: id, proxy, animated: !reduceMotion)
+                guard let id else { return }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: HayReelMetrics.fastDuration)) {
+                    proxy.scrollTo(id, anchor: .center)
+                }
             }
-        }
-    }
-
-    private func scroll(to id: String?, _ proxy: ScrollViewProxy, animated: Bool) {
-        guard let id else { return }
-        if animated {
-            withAnimation(.easeOut(duration: HayReelMetrics.fastDuration)) {
-                proxy.scrollTo(id, anchor: .center)
-            }
-        } else {
-            proxy.scrollTo(id, anchor: .center)
         }
     }
 
     private func chip(_ season: MediaItem) -> some View {
         let selected = season.id == selectedID
-        return Button { onSelect(season) } label: {
-            VStack(spacing: 7) {
-                Text(SeriesSeasonPresentation.label(for: season))
-                    .font(.subheadline.weight(selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? HayReelColor.onSurface : HayReelColor.secondaryText)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 36)
-                Capsule()
-                    .fill(selected ? HayReelColor.onSurface : Color.clear)
-                    .frame(height: 2)
-                    .padding(.horizontal, 6)
-            }
-            .contentShape(Rectangle())
+        return Button {
+            onSelect(season)
+        } label: {
+            Text(SeriesSeasonPresentation.label(for: season))
+                .font(.subheadline.weight(selected ? .bold : .regular))
+                .foregroundStyle(selected ? HayReelColor.onSurface : HayReelColor.secondaryText)
+                .padding(.bottom, 4)
+                .overlay(alignment: .bottom) {
+                    if selected {
+                        Rectangle().fill(HayReelColor.onSurface).frame(height: 1.5)
+                    }
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])

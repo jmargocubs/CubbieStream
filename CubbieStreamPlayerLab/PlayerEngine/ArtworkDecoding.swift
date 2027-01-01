@@ -120,8 +120,7 @@ enum ArtworkDecoding {
         return cache.image(for: key)
     }
 
-    // Build 111 PosterImageCache.cachedVariant: immediately paint the smallest
-    // sufficient decode (or the best smaller one while the new decode runs).
+    /// Any decoded size of the same source, so a cell can paint while its own size loads.
     static func cachedVariant(for key: ArtworkRequestKey) -> (image: UIImage, sufficient: Bool, key: ArtworkRequestKey)? {
         installMemoryWarningHandler()
         return cache.variant(for: key)
@@ -349,12 +348,13 @@ private final class DecodedArtworkCache {
 
     func contains(_ key: ArtworkRequestKey) -> Bool { images[key] != nil }
 
-    func variant(for key: ArtworkRequestKey) -> (UIImage, Bool, ArtworkRequestKey)? {
-        guard let variants = sizes[key.sourceID],
-              let best = variants.filter({ $0.pixelWidth >= key.pixelWidth }).min(by: { $0.pixelWidth < $1.pixelWidth })
-                    ?? variants.max(by: { $0.pixelWidth < $1.pixelWidth }),
-              let image = image(for: best) else { return nil }
-        return (image, best.pixelWidth >= key.pixelWidth, best)
+    /// The narrowest decoded size that covers the request, otherwise the widest one.
+    func variant(for key: ArtworkRequestKey) -> (image: UIImage, sufficient: Bool, key: ArtworkRequestKey)? {
+        let stored = sizes[key.sourceID] ?? []
+        let covering = stored.filter { $0.pixelWidth >= key.pixelWidth }.min { $0.pixelWidth < $1.pixelWidth }
+        guard let chosen = covering ?? stored.max(by: { $0.pixelWidth < $1.pixelWidth }),
+              let image = image(for: chosen) else { return nil }
+        return (image, covering != nil, chosen)
     }
 
     func image(for key: ArtworkRequestKey) -> UIImage? {

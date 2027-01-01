@@ -14,19 +14,24 @@ struct ArtworkRequestKey: Hashable, Sendable {
         self.scope = scope
         self.url = url
         self.pixelWidth = pixelWidth
-        var identity = scope.hasPrefix("silo-native:") ? Self.nativeArtworkIdentity(url) : url.absoluteString
-        // Only canonicalize known server image routes. Arbitrary signed URLs may
-        // use any query parameter to select a different image.
-        if serverArtwork, url.path.range(of: "/Items/[^/]+/Images/[^/]+(?:/[0-9]+)?$", options: .regularExpression) != nil,
-           var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-            components.queryItems = components.queryItems?.filter {
-                !["api_key", "apikey", "access_token", "token", "x-emby-token", "x-silo-token"].contains($0.name.lowercased())
-            }.sorted { ($0.name, $0.value ?? "") < ($1.name, $1.value ?? "") }
-            if components.queryItems?.isEmpty == true { components.queryItems = nil }
-            components.user = nil
-            components.password = nil
-            components.fragment = nil
-            identity = components.string ?? identity
+        let identity: String
+        if scope.hasPrefix("silo-native:") {
+            identity = Self.nativeArtworkIdentity(url)
+        } else if serverArtwork,
+                  url.path.range(of: "/Items/[^/]+/Images/[^/]+(?:/[0-9]+)?$", options: .regularExpression) != nil,
+                  var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            let auth: Set = ["api_key", "apikey", "access_token", "token", "x-emby-token", "x-silo-token"]
+            let query = (parts.percentEncodedQueryItems ?? [])
+                .filter { !auth.contains(($0.name.removingPercentEncoding ?? $0.name).lowercased()) }
+                .map { "\($0.name)=\($0.value ?? "")" }
+                .sorted()
+            parts.percentEncodedQuery = query.isEmpty ? nil : query.joined(separator: "&")
+            parts.user = nil
+            parts.password = nil
+            parts.fragment = nil
+            identity = parts.string ?? url.absoluteString
+        } else {
+            identity = url.absoluteString
         }
         asset = Self.cachedSiloAsset(url) ?? Self.digest(identity)
     }
@@ -66,19 +71,24 @@ struct ArtworkRequestKey: Hashable, Sendable {
 
     var sourceID: String { Self.digest("\(scope.utf8.count):\(scope)\(asset)") }
 
-    /// Only the native API's explicitly versioned route has a known stable
-    /// identity. External CDN paths and unversioned artwork remain opaque.
+    /// Drops the expiring signature from native artwork URLs whose filename pins the revision.
     private static func nativeArtworkIdentity(_ url: URL) -> String {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.user == nil, parts.password == nil,
-              parts.percentEncodedPath.hasPrefix("/api/v2/artwork/"),
-              url.lastPathComponent.range(of: #"^(?:original|w[0-9]+)\.[A-Za-z0-9_-]+\.[A-Za-z0-9]+$"#,
-                                          options: .regularExpression) != nil
-        else { return url.absoluteString }
-        let signatureParameters: Set<String> = ["sig", "exp", "verify"]
-        let selectors = (parts.percentEncodedQueryItems ?? []).filter { !signatureParameters.contains($0.name.lowercased()) }
-        // Duplicate selectors may be order-sensitive; keep their original order.
-        parts.percentEncodedQueryItems = selectors.isEmpty ? nil : selectors
+              parts.percentEncodedPath.hasPrefix("/api/v2/artwork/") else { return url.absoluteString }
+        let file = parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false).last ?? ""
+        let name = file.split(separator: ".", omittingEmptySubsequences: false)
+        func isWord(_ text: Substring, also extra: String = "") -> Bool {
+            !text.isEmpty && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || extra.contains($0)) }
+        }
+        guard name.count == 3,
+              name[0] == "original" || (name[0].first == "w" && name[0].count > 1
+                && name[0].dropFirst().allSatisfy { $0.isASCII && $0.isNumber }),
+              isWord(name[1], also: "_-"), isWord(name[2]) else { return url.absoluteString }
+        let query = (parts.percentEncodedQueryItems ?? []).filter {
+            !["sig", "exp", "verify"].contains(($0.name.removingPercentEncoding ?? $0.name).lowercased())
+        }
+        parts.percentEncodedQueryItems = query.isEmpty ? nil : query
         parts.fragment = nil
         return parts.string ?? url.absoluteString
     }

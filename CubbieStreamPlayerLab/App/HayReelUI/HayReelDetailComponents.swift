@@ -3,7 +3,7 @@ import UIKit
 
 // HayReel detail chrome: hero, actions, cast, facts.
 // Product behavior: cinematic title page, play/resume, secondary actions, expandable overview,
-// cast portraits, key/value facts. Original HayReel layout — not adapted from Silo.
+// cast portraits, key/value facts.
 
 // MARK: - Scroll space
 
@@ -312,7 +312,6 @@ struct HayReelPrimaryPillButton: View {
     let icon: String
     let title: String
     let action: () -> Void
-    var fullWidth = true
     var progress: Double? = nil
 
     var body: some View {
@@ -327,7 +326,7 @@ struct HayReelPrimaryPillButton: View {
                     progressTrack(progress)
                 }
             }
-            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, 22)
             .padding(.vertical, 14)
             .frame(minHeight: 52)
@@ -384,7 +383,7 @@ struct HayReelLabeledAction: View {
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(HayReelColor.secondaryText)
                     .lineLimit(1)
-                    .minimumScaleFactor(HayReelLabeledActionColumns.minimumCaptionScale)
+                    .minimumScaleFactor(0.75)
                     .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity, minHeight: 64)
@@ -395,14 +394,13 @@ struct HayReelLabeledAction: View {
     }
 }
 
-/// Even row of secondary actions with a soft divider beneath.
+/// Equal-width actions, wrapped into balanced centred lines when captions would get too small.
 struct HayReelLabeledActionRow<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(spacing: 14) {
-            HayReelLabeledActionLayout { content() }
-                .frame(maxWidth: .infinity)
+            HayReelBalancedRows { content() }
             Rectangle()
                 .fill(HayReelColor.outline.opacity(0.7))
                 .frame(height: 1)
@@ -410,122 +408,91 @@ struct HayReelLabeledActionRow<Content: View>: View {
     }
 }
 
-enum HayReelLabeledActionColumns {
-    static let minimumCaptionScale: CGFloat = 0.75
-
-    static func count(itemCount: Int, widestItemWidth: CGFloat, availableWidth: CGFloat) -> Int {
-        guard itemCount > 0 else { return 0 }
-        guard availableWidth.isFinite, availableWidth > 0 else { return itemCount }
-        let required = widestItemWidth * minimumCaptionScale
-        var columns = itemCount
-        while columns > 1, availableWidth / CGFloat(columns) < required { columns -= 1 }
-        let lines = (itemCount + columns - 1) / columns
-        return (itemCount + lines - 1) / lines
-    }
-}
-
-struct HayReelLabeledActionLayout: Layout {
-    var lineSpacing: CGFloat = 12
+private struct HayReelBalancedRows: Layout {
+    private let spacing: CGFloat = 4
+    private let lineSpacing: CGFloat = 12
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard !subviews.isEmpty else { return .zero }
-        let widest = widestIdealWidth(subviews)
-        let width = proposal.width ?? widest * CGFloat(subviews.count)
-        let lines = lines(subviews: subviews, width: width, widest: widest)
-        let height = lines.reduce(0) { $0 + $1.height } + lineSpacing * CGFloat(max(0, lines.count - 1))
-        return CGSize(width: width, height: height)
+        let grid = grid(width: proposal.width, subviews: subviews)
+        let gaps = lineSpacing * CGFloat(max(grid.heights.count - 1, 0))
+        return CGSize(width: grid.width, height: grid.heights.reduce(0, +) + gaps)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard !subviews.isEmpty else { return }
-        let widest = widestIdealWidth(subviews)
+        let grid = grid(width: bounds.width, subviews: subviews)
+        var next = 0
         var y = bounds.minY
-        for line in lines(subviews: subviews, width: bounds.width, widest: widest) {
-            let lineWidth = line.columnWidth * CGFloat(line.indices.count)
+        for (count, height) in zip(grid.counts, grid.heights) {
+            let lineWidth = CGFloat(count) * (grid.tile + spacing) - spacing
             var x = bounds.minX + (bounds.width - lineWidth) / 2
-            for index in line.indices {
-                subviews[index].place(
-                    at: CGPoint(x: x, y: y),
-                    anchor: .topLeading,
-                    proposal: ProposedViewSize(width: line.columnWidth, height: nil)
-                )
-                x += line.columnWidth
+            for subview in subviews[next..<next + count] {
+                subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: grid.tile, height: height))
+                x += grid.tile + spacing
             }
-            y += line.height + lineSpacing
+            next += count
+            y += height + lineSpacing
         }
     }
 
-    private struct Line {
-        var indices: Range<Int>
-        var columnWidth: CGFloat
-        var height: CGFloat
-    }
-
-    private func widestIdealWidth(_ subviews: Subviews) -> CGFloat {
-        subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
-    }
-
-    private func lines(subviews: Subviews, width: CGFloat, widest: CGFloat) -> [Line] {
-        let columns = HayReelLabeledActionColumns.count(
-            itemCount: subviews.count,
-            widestItemWidth: widest,
-            availableWidth: width
-        )
-        let columnWidth = width / CGFloat(max(columns, 1))
-        return stride(from: 0, to: subviews.count, by: max(columns, 1)).map { start in
-            let indices = start..<min(start + max(columns, 1), subviews.count)
-            let height = indices.map {
-                subviews[$0].sizeThatFits(ProposedViewSize(width: columnWidth, height: nil)).height
-            }.max() ?? 0
-            return Line(indices: indices, columnWidth: columnWidth, height: height)
+    private func grid(width proposed: CGFloat?, subviews: Subviews)
+        -> (width: CGFloat, tile: CGFloat, counts: [Int], heights: [CGFloat]) {
+        let total = subviews.count
+        guard total > 0 else { return (0, 0, [], []) }
+        // 46 is the icon square; 0.75 matches the caption's minimumScaleFactor.
+        let needed = subviews.reduce(CGFloat(46)) { max($0, $1.sizeThatFits(.unspecified).width * 0.75) }
+        let oneLine = CGFloat(total) * (needed + spacing) - spacing
+        let width = proposed.flatMap { $0.isFinite ? $0 : nil } ?? oneLine
+        let fitting = max(1, Int((width + spacing) / (needed + spacing)))
+        let lines = (total + fitting - 1) / fitting
+        let counts = (0..<lines).map { total / lines + ($0 < total % lines ? 1 : 0) }
+        let longest = CGFloat(counts[0])
+        let tile = max(0, (width - spacing * (longest - 1)) / longest)
+        var next = 0
+        let heights = counts.map { count in
+            defer { next += count }
+            return subviews[next..<next + count].reduce(CGFloat(0)) {
+                max($0, $1.sizeThatFits(ProposedViewSize(width: tile, height: nil)).height)
+            }
         }
+        return (width, tile, counts, heights)
     }
 }
 
 // MARK: - Sections
 
-/// Section title with optional trailing count; stacks when space is tight.
 struct HayReelDetailSectionHeader: View {
     let title: String
     var trailingText: String? = nil
 
     var body: some View {
-        Group {
-            if let trailingText, !trailingText.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline) {
-                        titleText
-                        Spacer(minLength: 8)
-                        trailing(trailingText)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        titleText
-                        trailing(trailingText)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            } else {
-                HStack(alignment: .firstTextBaseline) {
-                    titleText
-                    Spacer(minLength: 8)
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                heading
+                Spacer(minLength: 0)
+                trailing
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                heading
+                trailing
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
 
-    private var titleText: some View {
+    private var heading: some View {
         Text(title)
             .hayScaledFont(size: 18, weight: .bold, relativeTo: .title3)
             .foregroundStyle(HayReelColor.onSurface)
-            .tracking(-0.2)
     }
 
-    private func trailing(_ text: String) -> some View {
-        Text(text)
-            .hayScaledFont(size: 12, weight: .medium, relativeTo: .caption)
-            .foregroundStyle(HayReelColor.secondaryText)
+    @ViewBuilder private var trailing: some View {
+        if let trailingText, !trailingText.isEmpty {
+            Text(trailingText)
+                .hayScaledFont(size: 12, weight: .medium, relativeTo: .caption)
+                .foregroundStyle(HayReelColor.secondaryText)
+        }
     }
 }
 
@@ -640,54 +607,34 @@ private struct HayReelCastCard: View {
     }
 }
 
-/// Soft card list of detail facts.
 struct HayReelDetailFactsList: View {
     let facts: [HayReelDetailFact]
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption) private var labelWidth: CGFloat = 92
 
     var body: some View {
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
         VStack(spacing: 8) {
-            ForEach(Array(facts.enumerated()), id: \.element.label) { _, fact in
-                row(fact)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(HayReelColor.surfaceElevated.opacity(0.72))
-                    )
+            ForEach(facts, id: \.self) { fact in
+                layout {
+                    Text(fact.label)
+                        .hayScaledFont(size: 12, weight: .semibold, relativeTo: .caption)
+                        .foregroundStyle(HayReelColor.secondaryText)
+                        .frame(width: stacked ? nil : labelWidth, alignment: .leading)
+                    Text(fact.value)
+                        .hayScaledFont(size: 14, relativeTo: .subheadline)
+                        .foregroundStyle(HayReelColor.onSurface)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(12)
+                .background(HayReelColor.surfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityElement(children: .combine)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder private func row(_ fact: HayReelDetailFact) -> some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                label(fact)
-                value(fact)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            HStack(alignment: .top, spacing: 12) {
-                label(fact)
-                    .frame(width: 96, alignment: .leading)
-                value(fact)
-            }
-            .accessibilityElement(children: .combine)
-        }
-    }
-
-    private func label(_ fact: HayReelDetailFact) -> some View {
-        Text(fact.label)
-            .hayScaledFont(size: 12, weight: .semibold, relativeTo: .caption)
-            .foregroundStyle(HayReelColor.secondaryText)
-    }
-
-    private func value(_ fact: HayReelDetailFact) -> some View {
-        Text(fact.value)
-            .hayScaledFont(size: 14, relativeTo: .subheadline)
-            .foregroundStyle(HayReelColor.onSurface)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity)
     }
 }
-

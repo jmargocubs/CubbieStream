@@ -17,6 +17,28 @@ private final class FixtureProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
+private func refreshJSON(_ request: URLRequest) throws -> [String: String]? {
+    let body: Data
+    if let buffered = request.httpBody {
+        body = buffered
+    } else if let stream = request.httpBodyStream {
+        stream.open()
+        defer { stream.close() }
+        var bytes = [UInt8](repeating: 0, count: 256)
+        var data = Data()
+        while true {
+            let count = stream.read(&bytes, maxLength: bytes.count)
+            if count < 0 { throw stream.streamError ?? URLError(.cannotDecodeContentData) }
+            if count == 0 { break }
+            data.append(contentsOf: bytes.prefix(count))
+        }
+        body = data
+    } else {
+        return nil
+    }
+    return try JSONDecoder().decode([String: String].self, from: body)
+}
+
 @main
 struct SiloNativeCollectionsClientTests {
     static func main() async throws {
@@ -185,11 +207,17 @@ struct SiloNativeCollectionsClientTests {
         precondition(auth.expiresIn == 3600)
         FixtureProtocol.handler = { request in
             precondition(request.url!.path.hasSuffix("/auth/refresh"))
+            precondition(request.httpMethod == "POST")
+            precondition(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
             precondition(request.value(forHTTPHeaderField: "Authorization") == nil)
+            guard try refreshJSON(request) == ["refresh_token": "refresh"] else {
+                return (422, #"{"code":"validation_failed"}"#)
+            }
             return (200, #"{"user":{"id":"owner"},"access_token":"new-bearer","refresh_token":"new-refresh","expires_in":1800}"#)
         }
         let renewed = try await client.refresh(refreshToken: auth.refreshToken)
-        precondition(renewed.accountID == auth.accountID && renewed.expiresIn == 1800)
+        precondition(renewed.accountID == auth.accountID && renewed.expiresIn == 1800
+                     && renewed.accessToken == "new-bearer" && renewed.refreshToken == "new-refresh")
         FixtureProtocol.handler = { request in
             precondition(request.url!.path.hasSuffix("/profiles/child/verify-pin"))
             precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer bearer")

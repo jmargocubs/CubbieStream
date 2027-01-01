@@ -18,6 +18,15 @@ provider HTTP responses; an empty report therefore does not rule out a failure.
 The expanded report marks source lookup and stream loading, and distinguishes
 native session, item-detail, and version-selection failures before Playback Start.
 
+### Build 26 finding: native session renewal
+
+Three on-device movie attempts returned HTTP 422 at `native_session`, before
+item detail or stream loading. The refresh request encoded `refreshToken`
+instead of the required `refresh_token` in the
+[Silo v2 OpenAPI contract](https://github.com/Silo-Server/silo-server/blob/main/contracts/api/v2/openapi.json).
+The repair changes only that outbound JSON field; it does not log the token or
+change profile selection, retry behavior, or the MediaBrowser path.
+
 For a user-observed failure, filter the existing unified log to category
 `PlaybackTransport` (subsystem `com.cubbiestream.app`). Record one failed movie
 attempt and one failed episode attempt separately, matching the lines by time.

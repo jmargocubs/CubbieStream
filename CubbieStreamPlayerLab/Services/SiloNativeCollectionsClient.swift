@@ -740,7 +740,12 @@ struct SiloNativeCollectionsClient: Sendable {
     }
 
     private struct LoginBody: Encodable { let username: String; let password: String }
-    private struct RefreshBody: Encodable { let refreshToken: String }
+    private struct RefreshBody: Encodable {
+        let refreshToken: String
+        enum CodingKeys: String, CodingKey {
+            case refreshToken = "refresh_token"
+        }
+    }
     private struct PINBody: Encodable { let pin: String }
     private struct PINResponse: Decodable { let valid: Bool; let profileToken: String? }
     private struct LoginResponse: Decodable { let accessToken: String; let refreshToken: String; let expiresIn: Int64; let user: Account }

@@ -51,4 +51,4 @@ jobs:
           name: hayreel-ios-ipa
           path: ${{ runner.temp }}/HayReel-ios-unsigned.ipa
           retention-days: 7
-# trigger IPA rebuild build 24
+# trigger IPA rebuild build 25

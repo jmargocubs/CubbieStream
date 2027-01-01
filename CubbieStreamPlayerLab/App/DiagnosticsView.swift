@@ -8,6 +8,16 @@ struct DiagnosticsView: View {
     @State private var copied = false
     @State private var probing = false
     @State private var probeLines: [String] = []
+    @State private var playbackRoutes: [String] = []
+    @State private var copiedPlaybackRoutes = false
+
+    private var playbackReport: String {
+        let version = PlaybackTransportDiagnosticToken.version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        let build = PlaybackTransportDiagnosticToken.version(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        return (["HayReel Playback Route Report · \(version) (\(build)) · iOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"] + playbackRoutes)
+            .joined(separator: "\n")
+    }
 
     private var report: String {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
@@ -25,6 +35,32 @@ struct DiagnosticsView: View {
             Section("Last Playback") {
                 Text(PlaybackStartupTrace.lastPhase ?? "No playback attempt recorded yet.")
                     .font(.caption.monospaced()).textSelection(.enabled)
+            }
+            Section {
+                if playbackRoutes.isEmpty {
+                    Text("No provider playback responses recorded yet.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(playbackRoutes.indices, id: \.self) { index in
+                        Text(playbackRoutes[index]).font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                    Button(copiedPlaybackRoutes ? "Playback Report Copied" : "Copy Playback Route Report") {
+                        UIPasteboard.general.string = playbackReport
+                        copiedPlaybackRoutes = true
+                    }
+                    ShareLink(item: playbackReport) {
+                        Label("Share Playback Route Report", systemImage: "square.and.arrow.up")
+                    }
+                    Button("Clear Playback Routes", role: .destructive) {
+                        PlaybackRouteReport.shared.clear()
+                        playbackRoutes = []
+                        copiedPlaybackRoutes = false
+                    }
+                }
+            } header: {
+                Text("Playback Routes")
+            } footer: {
+                Text("For a playback error, try one movie or episode, then copy this report and say which kind you tried. Clear between attempts. Reports stay in memory and exclude titles, URLs, IDs, and credentials.")
             }
             Section {
                 Toggle("Capture Diagnostics", isOn: $enabled)
@@ -95,6 +131,8 @@ struct DiagnosticsView: View {
         .onAppear {
             sections = ArtworkDiagnostics.reportSections()
             copied = false
+            playbackRoutes = PlaybackRouteReport.shared.snapshot()
+            copiedPlaybackRoutes = false
         }
     }
 }

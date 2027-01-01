@@ -7,6 +7,12 @@ Do not substitute IDs between them or probe a production server to diagnose play
 
 ## Safe report
 
+On iPhone, clear **Settings → Diagnostics → Playback Routes**, attempt one
+movie or episode, then return and choose **Copy Playback Route Report** or
+**Share Playback Route Report**. Label the report movie or episode; do not include
+the title. Repeat separately for the other kind. This is the playback-only export,
+not the general diagnostic report. It stores only the latest 32 events in memory.
+
 For a user-observed failure, filter the existing unified log to category
 `PlaybackTransport` (subsystem `com.cubbiestream.app`). Record one failed movie
 attempt and one failed episode attempt separately, matching the lines by time.

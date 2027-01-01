@@ -449,6 +449,7 @@ struct JellyfinAPIClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(JellyfinPlaybackInfoRequest(userID: userID, deviceProfile: profile))
         let route = clientIdentity == nil ? "silo_compat" : "jellyfin"
+        let reportRoute: PlaybackRouteReport.Route = clientIdentity == nil ? .mediabrowser_silo_compat : .mediabrowser_jellyfin
         let appVersion = PlaybackTransportDiagnosticToken.version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
         let (data, response): (Data, URLResponse)
         do {
@@ -457,14 +458,19 @@ struct JellyfinAPIClient {
             Self.playbackLogger.info("route=mediabrowser_\(route, privacy: .public) stage=playback_info_transport app_version=\(appVersion, privacy: .public) result=cancelled")
             throw CancellationError()
         } catch {
+            if !Task.isCancelled {
+                PlaybackRouteReport.shared.recordNoResponse(reportRoute, .playback_info_response)
+            }
             Self.playbackLogger.error("route=mediabrowser_\(route, privacy: .public) stage=playback_info_transport app_version=\(appVersion, privacy: .public) result=transport_failed")
             throw error
         }
         let endpoint = "POST /Items/\(itemID)/PlaybackInfo"
         guard let http = response as? HTTPURLResponse else {
+            PlaybackRouteReport.shared.recordNoResponse(reportRoute, .playback_info_response)
             Self.playbackLogger.error("route=mediabrowser_\(route, privacy: .public) stage=playback_info_response app_version=\(appVersion, privacy: .public) status=0 missing=http_response")
             throw JellyfinAPIError.decodingFailed(endpoint: endpoint, details: "Missing HTTP response.")
         }
+        PlaybackRouteReport.shared.recordHTTP(reportRoute, .playback_info_response, status: http.statusCode, body: data)
         guard (200..<300).contains(http.statusCode) else {
             let fields = PlaybackTransportDiagnosticToken.validationFields(status: http.statusCode, data: data)
             Self.playbackLogger.error("route=mediabrowser_\(route, privacy: .public) stage=playback_info_response app_version=\(appVersion, privacy: .public) status=\(http.statusCode, privacy: .public) validation_fields=\(fields, privacy: .public)")

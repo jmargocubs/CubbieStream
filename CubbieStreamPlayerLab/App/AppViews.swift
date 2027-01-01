@@ -781,7 +781,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Label("Diagnostics", systemImage: "waveform.badge.magnifyingglass")
                             .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
-                        Text("Capture and export Home, artwork, collections, and provider connection activity.")
+                        Text("Copy redacted playback routes or capture Home, artwork, collections, and provider connection activity.")
                             .font(.subheadline).foregroundStyle(.white.opacity(0.65))
                             .multilineTextAlignment(.leading)
                     }

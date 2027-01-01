@@ -1,5 +1,36 @@
 import Foundation
 
+/// A separate, session-only export. No raw log lines or server-supplied strings enter it.
+final class PlaybackRouteReport: @unchecked Sendable {
+    enum Route: String { case silo_native_v2, mediabrowser_silo_compat, mediabrowser_jellyfin }
+    enum Stage: String { case capabilities_response, playback_start_response, playback_info_response }
+
+    static let shared = PlaybackRouteReport()
+    private let lock = NSLock()
+    private var events: [String] = []
+    private let limit = 32
+
+    func recordHTTP(_ route: Route, _ stage: Stage, status: Int, body: Data) {
+        let fields = PlaybackTransportDiagnosticToken.validationFields(status: status, data: body)
+        append("route=\(route.rawValue) stage=\(stage.rawValue) status=\(status) validation_fields=\(fields)")
+    }
+
+    func recordNoResponse(_ route: Route, _ stage: Stage) {
+        append("route=\(route.rawValue) stage=\(stage.rawValue) result=no_http_response")
+    }
+
+    private func append(_ event: String) {
+        lock.withLock {
+            events.append(event)
+            if events.count > limit { events.removeFirst(events.count - limit) }
+        }
+    }
+
+    func snapshot() -> [String] { lock.withLock { events } }
+
+    func clear() { lock.withLock { events.removeAll() } }
+}
+
 /// Keeps playback diagnostics to a small allowlist. Never pass URLs, IDs, headers, or response
 /// text through this formatter.
 enum PlaybackTransportDiagnosticToken {

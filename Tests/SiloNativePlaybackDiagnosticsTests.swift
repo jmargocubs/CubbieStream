@@ -57,6 +57,7 @@ struct SiloNativePlaybackDiagnosticsTests {
             == ["session_id"])
 
         let configuration = URLSessionConfiguration.ephemeral
+        PlaybackRouteReport.shared.clear()
         configuration.protocolClasses = [PlaybackHTTPFixture.self]
         let session = URLSession(configuration: configuration)
         let server = URL(string: "https://fixture.invalid")!
@@ -72,6 +73,17 @@ struct SiloNativePlaybackDiagnosticsTests {
             _ = try await compatibility.playbackInfo(itemID: "episode-fixture", userID: "fixture-account")
             preconditionFailure("Expected compatibility HTTP 422")
         } catch JellyfinAPIError.requestFailed(422) {}
+        precondition(PlaybackRouteReport.shared.snapshot() == [
+            "route=silo_native_v2 stage=capabilities_response status=200 validation_fields=none",
+            "route=silo_native_v2 stage=playback_start_response status=422 validation_fields=file_id",
+            "route=mediabrowser_silo_compat stage=playback_info_response status=422 validation_fields=file_id"
+        ])
+        let report = PlaybackRouteReport()
+        for status in 400..<440 { report.recordHTTP(.silo_native_v2, .playback_start_response, status: status, body: validation) }
+        precondition(report.snapshot().count == 32)
+        precondition(report.snapshot().first?.contains("status=408") == true)
+        report.clear()
+        precondition(report.snapshot().isEmpty)
         print("Silo native playback diagnostic tests passed")
     }
 }

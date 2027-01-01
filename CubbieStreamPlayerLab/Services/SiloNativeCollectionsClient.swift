@@ -651,11 +651,28 @@ struct SiloNativeCollectionsClient: Sendable {
         else if path.hasSuffix("/verify-pin") { operation = "verify-profile" }
         else if path.hasPrefix("/api/v2/catalog/items/") { operation = "item-detail" }
         else { operation = "" }
-        let (data, response) = try await measured(request, redirectOrigin: serverURL, operation: operation)
+        let playbackStage: PlaybackRouteReport.Stage? = switch path {
+        case "/api/v2/playback/capabilities": .capabilities_response
+        case "/api/v2/playback/start": .playback_start_response
+        default: nil
+        }
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await measured(request, redirectOrigin: serverURL, operation: operation)
+        } catch {
+            if let playbackStage, !Task.isCancelled {
+                PlaybackRouteReport.shared.recordNoResponse(.silo_native_v2, playbackStage)
+            }
+            throw error
+        }
         guard let http = response as? HTTPURLResponse,
               http.url?.scheme == serverURL.scheme, http.url?.host == serverURL.host,
-              http.url?.port == serverURL.port else { throw SiloNativeCollectionsError.invalidResponse }
-        if path == "/api/v2/playback/capabilities" || path == "/api/v2/playback/start" {
+              http.url?.port == serverURL.port else {
+            if let playbackStage { PlaybackRouteReport.shared.recordNoResponse(.silo_native_v2, playbackStage) }
+            throw SiloNativeCollectionsError.invalidResponse
+        }
+        if let playbackStage {
+            PlaybackRouteReport.shared.recordHTTP(.silo_native_v2, playbackStage, status: http.statusCode, body: data)
             let fields = PlaybackTransportDiagnosticToken.validationFields(status: http.statusCode, data: data)
             Self.playbackLogger.log(level: http.statusCode < 400 ? .info : .error, "route=silo_native_v2 stage=\(path.hasSuffix("/start") ? "playback_start_response" : "capabilities_response", privacy: .public) status=\(http.statusCode, privacy: .public) validation_fields=\(fields, privacy: .public)")
         }

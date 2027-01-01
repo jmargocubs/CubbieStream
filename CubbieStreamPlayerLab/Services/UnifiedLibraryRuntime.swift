@@ -400,7 +400,7 @@ final class UnifiedLibraryRuntime {
         }
         var current = Set<UnifiedProviderID>()
         var restored: [UnifiedProviderID: (any MediaServerAdapter, MediaServerSession)] = [:]
-        var jellyfin: [(SavedConnection, String, SiloMediaServerAdapter, MediaServerSession)] = []
+        var jellyfin: [(SavedConnection, String, JellyfinMediaServerAdapter, MediaServerSession)] = []
         var emby: [(SavedConnection, String, EmbyMediaServerAdapter, MediaServerSession)] = []
         for connection in connectionStore?.connections ?? [] {
             guard connection.provider.isAvailable,
@@ -408,7 +408,7 @@ final class UnifiedLibraryRuntime {
                   let adapter = MediaServerAdapterFactory.adapter(for: connection.provider),
                   let session = adapter.restoreSession(from: credential) else { continue }
             if connection.provider == .jellyfin {
-                guard let adapter = adapter as? SiloMediaServerAdapter,
+                guard let adapter = adapter as? JellyfinMediaServerAdapter,
                       connection.serverURL == session.serverURL.absoluteString,
                       connection.userID == session.userID else { continue }
                 jellyfin.append((connection, credential, adapter, session))

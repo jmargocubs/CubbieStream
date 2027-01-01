@@ -1,6 +1,9 @@
-# HayReel provenance (iOS clean-room)
+# HayReel provenance
 
-Status: Silo-adapted UI Swift sources replaced with original HayReel components. Behavior/API contracts only — no Silo or Kyro X fork code copied.
+This is a historical replacement log, not a clearance report. Several previously adapted
+browse/detail components were replaced, but current builds still have known donor lineage
+and third-party inputs. See [build-input provenance](docs/build-input-provenance.md) for
+active and excluded sources, the exact playback/codec pins, and release blockers.
 
 ## Done
 
@@ -116,11 +119,18 @@ Live TV guide Then cues: `thenProgram` / `thenCaption` + `GuideNowCue.then`; On 
 
 Live TV channel zap HUD peek: drag progress + adjacent-channel card (NEXT/PREVIOUS + On Now) on inline watch; settle card after swipe or prev/next; fullscreen live vertical swipe zaps with the same peek (brightness gesture stays on VOD). Sports Hub league news: favorite-team name extract + mention match, prioritize favorites, All / My teams filter chips, YOUR TEAM card badge. Feature parity moved: Live TV zap chrome; Sports favorite-team headlines.
 
-## Remaining adapted (`Adapted from Silo`)
+## Current audit and scoped replacement
 
-0 Swift files. 0 temporary `Silo*` UI typealiases.
+The old `Adapted from Silo` header count is not evidence of independence. iOS still compiles
+the explicitly attributed Build 111/Silo artwork identity adaptation in
+`Domain/ArtworkRequestKey.swift` and direct Build 111 Live TV ports. The pinned playback
+engine also descends from the Silo AetherEngine fork.
 
-`Legal/Silo/` notices retained for prior-build AGPL obligations until counsel clears removal. Optional Silo media-server adapter APIs keep `Silo*` names by design.
+iOS replaced the channel-search control and embedded guide list row with HayReel views using
+the existing binding and row contracts. This did not replace the surrounding Home, guide grid,
+watch views, or domain model ports. Jellyfin and Silo compatibility are now separate provider
+types sharing one MediaBrowser implementation, not separate playback engines or catalogs.
+Keep `Legal/Silo/` for the historical builds and unresolved current obligations.
 
 ## Next
 

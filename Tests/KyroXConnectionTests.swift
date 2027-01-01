@@ -1,4 +1,9 @@
 // host-test-extra: CubbieStreamPlayerLab/App/AppViewModel.swift
+// host-test-extra: CubbieStreamPlayerLab/Sports/SportsHubCatalog.swift
+// host-test-extra: CubbieStreamPlayerLab/Sports/SportsHubPresentation.swift
+// host-test-extra: CubbieStreamPlayerLab/Sports/SportsHubStore.swift
+// host-test-extra: CubbieStreamPlayerLab/Sports/SportsNetworkFeed.swift
+// host-test-extra: CubbieStreamPlayerLab/Sports/SportsSoccerRegistry.swift
 import Foundation
 
 /// First launch without any server, independent saved connections (including two of one type),
@@ -30,7 +35,8 @@ struct KyroXConnectionTests {
 
     @MainActor static func firstLaunchWithoutAnyServer() throws {
         let store = try ConnectionStore(metadata: MemoryMetadata(), credentials: MemoryCredentials())
-        let model = AppViewModel(connectionStore: store)
+        let model = AppViewModel(connectionStore: store, credentialStorage: MemoryCredentials(),
+                                 notificationScheduler: HayReelMemoryNotificationScheduler())
         precondition(!model.hasConnections && model.activeConnection == nil)
         precondition(!model.libraryService.isAuthenticated, "No server is required or assumed at launch")
         precondition(AppTab.live.needsMediaServer == false && AppTab.settings.needsMediaServer == false)
@@ -92,7 +98,7 @@ struct KyroXConnectionTests {
     @MainActor static func sessionsRestorePerProvider() throws {
         let credentials = MemoryCredentials()
         let store = try ConnectionStore(metadata: MemoryMetadata(), credentials: credentials)
-        let jellyfin = SiloMediaServerAdapter(flavor: .jellyfin(identity))
+        let jellyfin = JellyfinMediaServerAdapter(identity: identity)
         let session = MediaServerSession(serverURL: URL(string: "https://den.example.test/jellyfin")!,
                                          userID: "u1", userName: "Jon", credential: "tok")
         let connection = try store.saveSession(try jellyfin.storedCredential(for: session), provider: .jellyfin,
@@ -137,7 +143,7 @@ struct KyroXConnectionTests {
                 serverURL: URL(string: "https://silo.example.test")!, userID: "s1", userName: "S", credential: "st")),
             provider: .silo, connectionID: nil, displayName: "Silo", serverURL: "https://silo.example.test",
             serverID: nil, userID: "s1")
-        let jellyfinAdapter = SiloMediaServerAdapter(flavor: .jellyfin(identity))
+        let jellyfinAdapter = JellyfinMediaServerAdapter(identity: identity)
         let jellyfin = try store.saveSession(
             try jellyfinAdapter.storedCredential(for: MediaServerSession(
                 serverURL: URL(string: "https://den.example.test")!, userID: "u1", userName: "J", credential: "jt")),
@@ -149,7 +155,8 @@ struct KyroXConnectionTests {
                 serverURL: URL(string: "https://vault.example.test")!, userID: "e1", userName: "E", credential: "et")),
             provider: .emby, connectionID: nil, displayName: "Vault", serverURL: "https://vault.example.test",
             serverID: nil, userID: "e1")
-        let model = AppViewModel(connectionStore: store)
+        let model = AppViewModel(connectionStore: store, credentialStorage: MemoryCredentials(),
+                                 notificationScheduler: HayReelMemoryNotificationScheduler())
         precondition(model.activeConnectionID == emby.id && model.libraryService.provider == .emby)
         precondition(model.libraryService.isAuthenticated)
         let generation = model.serviceGeneration

@@ -284,7 +284,7 @@ final class LibraryService {
     func restoreSavedSessionIfNeeded() async {
         guard pendingSessionRestore else { return }
         if provider == .jellyfin {
-            guard !isLoading, let context = storedSession, let jellyfin = adapter as? SiloMediaServerAdapter else { return }
+            guard !isLoading, let context = storedSession, let jellyfin = adapter as? JellyfinMediaServerAdapter else { return }
             let generation = sessionGeneration
             isLoading = true
             defer { if generation == sessionGeneration { isLoading = false } }
@@ -353,7 +353,7 @@ final class LibraryService {
     }
 
     func loginJellyfinQuickConnect(shouldCommit: () -> Bool, onCode: @MainActor (String) -> Void) async {
-        guard let jellyfin = adapter as? SiloMediaServerAdapter, provider == .jellyfin else { return }
+        guard let jellyfin = adapter as? JellyfinMediaServerAdapter, provider == .jellyfin else { return }
         let server = serverURL
         await loginJellyfin(shouldCommit: shouldCommit) {
             try await jellyfin.authenticateJellyfinQuickConnect(serverURL: server, onCode: onCode)
@@ -362,7 +362,7 @@ final class LibraryService {
 
     private func loginJellyfin(shouldCommit: () -> Bool = { true },
                               authenticate: () async throws -> MediaServerSession) async {
-        guard !isLoading, let jellyfin = adapter as? SiloMediaServerAdapter else { return }
+        guard !isLoading, let jellyfin = adapter as? JellyfinMediaServerAdapter else { return }
         isLoading = true; errorMessage = nil
         defer { isLoading = false }
         do {
@@ -676,7 +676,7 @@ final class LibraryService {
                     if errorMessage == nil { errorMessage = message }
                 case .unauthorized:
                     group.cancelAll()
-                    if let jellyfin = adapter as? SiloMediaServerAdapter, adapter.provider == .jellyfin {
+                    if let jellyfin = adapter as? JellyfinMediaServerAdapter, adapter.provider == .jellyfin {
                         // Proxies and individual routes can return 401. Only a direct,
                         // uncached validation rejection may invalidate the saved session.
                         do { _ = try await jellyfin.validateJellyfinSession(context) }

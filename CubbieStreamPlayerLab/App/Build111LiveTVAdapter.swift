@@ -10,69 +10,57 @@ enum IPTVPalette {
     static var burgundy: Color { KyroTheme.burgundy }
 }
 
+/// HayReel's inline search keeps the caller's stored query and active state; the system
+/// text field owns editing and keyboard focus.
 struct Build111LiveTVChannelSearchField: View {
-    private static let edgeFade: CGFloat = 16
-
     @Binding var text: String
     @Binding var isActive: Bool
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(IPTVPalette.textSecondary)
-                    .accessibilityHidden(true)
-                TextField("Search channels", text: $text)
-                    .focused($isFocused)
-                    .submitLabel(.search)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .foregroundStyle(IPTVPalette.textPrimary)
-                    .accessibilityIdentifier("liveTVChannelSearch")
-                if !text.isEmpty {
-                    Button { text = "" } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(IPTVPalette.textSecondary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear search")
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(IPTVPalette.textSecondary)
+                .accessibilityHidden(true)
+            TextField("Search channels", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .focused($isFocused)
+                .submitLabel(.search)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("liveTVChannelSearch")
+            if !text.isEmpty {
+                Button {
+                    text.removeAll()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(IPTVPalette.textSecondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
             }
-            .padding(.horizontal, 12)
-            .frame(height: 44)
-            .background(Color.white.opacity(0.09), in: Capsule())
             if isActive {
-                Button("Cancel") {
-                    text = ""
+                Button {
+                    text.removeAll()
                     isActive = false
+                } label: {
+                    Text("Cancel").frame(minHeight: 44)
                 }
-                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .frame(minHeight: 44)
         .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        // Flat canvas over the scrolling rows, fading out below the strip so it meets
-        // the page's soft wash without an edge.
-        .background {
-            Build111LiveTVSurface.canvas
-                .mask {
-                    VStack(spacing: 0) {
-                        Color.black
-                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                            .frame(height: Self.edgeFade)
-                    }
-                }
-                .padding(.bottom, -Self.edgeFade)
-                .allowsHitTesting(false)
-        }
-        .animation(.easeOut(duration: 0.2), value: isActive)
-        .onChange(of: isActive, initial: true) { _, active in
-            if isFocused != active { isFocused = active }
+        .padding(.vertical, 4)
+        .background(IPTVPalette.background)
+        .onChange(of: isActive, initial: true) { _, requested in
+            guard isFocused != requested else { return }
+            isFocused = requested
         }
         .onChange(of: isFocused) { _, focused in
-            if focused != isActive { isActive = focused }
+            guard isActive != focused else { return }
+            isActive = focused
         }
     }
 }

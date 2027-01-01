@@ -22,6 +22,7 @@ final class AppViewModel {
     /// Reported after any successful sign-in (used to link the active profile).
     @ObservationIgnored var onAuthenticated: ((SavedConnection, MediaServerUser) -> Void)?
     @ObservationIgnored let connectionStore: ConnectionStore?
+    @ObservationIgnored private let credentialStorage: any SessionStorage
     let unifiedLibrary: UnifiedLibraryRuntime
     let homeAvailability = HomeAvailabilityCache()
     let sports = SportsHubStore()
@@ -31,9 +32,9 @@ final class AppViewModel {
     let requests = HayReelRequestStore()
     let listen = HayReelListenStore()
     let understory = HayReelUnderstoryStore()
-    let notifications = HayReelNotificationStore()
+    let notifications: HayReelNotificationStore
     let rooms = HayReelRoomsStore()
-    let nativeSilo = SiloNativeConnection()
+    let nativeSilo: SiloNativeConnection
 
     /// Opens Sports focused on a Home shelf game (exact id from the shared Sports Hub feed).
     func openSports(gameID: String) {
@@ -79,12 +80,17 @@ final class AppViewModel {
         await notifications.syncLiveTVReminders(liveCandidates, now: now)
     }
 
-    init(connectionStore suppliedStore: ConnectionStore? = nil) {
-        let store = suppliedStore ?? (try? ConnectionStore())
+    init(connectionStore suppliedStore: ConnectionStore? = nil,
+         credentialStorage: any SessionStorage = KeychainStore(),
+         notificationScheduler: (any HayReelNotificationScheduling)? = nil) {
+        let store = suppliedStore ?? (try? ConnectionStore(credentials: credentialStorage))
         connectionStore = store
+        self.credentialStorage = credentialStorage
+        notifications = HayReelNotificationStore(scheduler: notificationScheduler)
+        nativeSilo = SiloNativeConnection(storage: credentialStorage)
         unifiedLibrary = UnifiedLibraryRuntime(connectionStore: store)
         let provider = store?.activeConnection?.provider ?? .silo
-        libraryService = Self.makeService(provider: provider, store: store)
+        libraryService = Self.makeService(provider: provider, store: store, credentialStorage: credentialStorage)
 #if DEBUG
         if KyroFixtureMode.isEnabled {
             libraryService = LibraryService(adapter: KyroFixtureMediaServerAdapter())
@@ -128,7 +134,7 @@ final class AppViewModel {
         -> LibraryService? {
         guard provider != .jellyfin || jellyfinSignOutPending.isEmpty else { return nil }
         guard provider.isAvailable, MediaServerAdapterFactory.adapter(for: provider) != nil else { return nil }
-        let service = Self.makeService(provider: provider, store: connectionStore, restoresActive: false)
+        let service = Self.makeService(provider: provider, store: connectionStore, credentialStorage: credentialStorage, restoresActive: false)
         if let connection, let url = URL(string: connection.serverURL) {
             service.serverURL = url
             service.pendingConnectionName = connection.displayName
@@ -160,7 +166,7 @@ final class AppViewModel {
         guard id != activeConnectionID || !libraryService.isAuthenticated,
               let store = connectionStore, let connection = store.connections.first(where: { $0.id == id }),
               (try? store.select(id: id)) != nil else { return }
-        let service = Self.makeService(provider: connection.provider, store: store)
+        let service = Self.makeService(provider: connection.provider, store: store, credentialStorage: credentialStorage)
         adopt(service)
         Task { await service.restoreSavedSessionIfNeeded() }
     }
@@ -169,7 +175,7 @@ final class AppViewModel {
         if connection.provider == .jellyfin {
             guard let store = connectionStore, let credential = store.credential(for: connection.id),
                   !jellyfinSignOutPending.contains(connection.id) else { return }
-            let adapter = MediaServerAdapterFactory.adapter(for: .jellyfin) as? SiloMediaServerAdapter
+            let adapter = MediaServerAdapterFactory.adapter(for: .jellyfin) as? JellyfinMediaServerAdapter
             let session = adapter?.restoreSession(from: credential)
             if connection.id == activeConnectionID { libraryService.logout() }
             else { store.clearCredential(id: connection.id) }
@@ -221,7 +227,7 @@ final class AppViewModel {
         try? connectionStore?.delete(id: connection.id)
         if wasActive {
             let provider = connectionStore?.activeConnection?.provider ?? .silo
-            let service = Self.makeService(provider: provider, store: connectionStore)
+            let service = Self.makeService(provider: provider, store: connectionStore, credentialStorage: credentialStorage)
             adopt(service)
             Task { await service.restoreSavedSessionIfNeeded() }
         } else {
@@ -246,13 +252,14 @@ final class AppViewModel {
     }
 
     static func makeService(provider: MediaServerProvider, store: ConnectionStore?,
+                                    credentialStorage: any SessionStorage = KeychainStore(),
                                     restoresActive: Bool = true) -> LibraryService {
         let adapter = MediaServerAdapterFactory.adapter(for: provider) ?? SiloMediaServerAdapter()
         if restoresActive {
-            return LibraryService(connectionStore: store, adapter: adapter)
+            return LibraryService(keychain: credentialStorage, connectionStore: store, adapter: adapter)
         }
         // A connect-screen service must not restore the currently active session.
-        return LibraryService(connectionStore: store, adapter: adapter, restoresActiveSession: false)
+        return LibraryService(keychain: credentialStorage, connectionStore: store, adapter: adapter, restoresActiveSession: false)
     }
 }
 

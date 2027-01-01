@@ -121,6 +121,7 @@ struct KyroXJellyfinTests {
         try await mp4DemuxerListDirectPlays()
         try await selectionDiagnosticsAreSanitized()
         try await silosWireFormatIsUnchanged()
+        try legacyCredentialCompatibility()
         factoryAndProbeRules()
         print("Kyro X Jellyfin tests passed")
     }
@@ -156,7 +157,7 @@ struct KyroXJellyfinTests {
         precondition(requests.allSatisfy { $0.headers["Authorization"]?.contains("Token=") == false })
         precondition(requests.allSatisfy { $0.headers["Cache-Control"] == "no-store" })
 
-        let adapter = SiloMediaServerAdapter(session: stubbedSession(), flavor: .jellyfin(identity))
+        let adapter = JellyfinMediaServerAdapter(session: stubbedSession(), identity: identity)
         let context = MediaServerSession(serverURL: proxy, userID: result.user.id,
                                          userName: result.user.name, credential: result.accessToken)
         let verified = try await adapter.validateJellyfinSession(context)
@@ -221,7 +222,7 @@ struct KyroXJellyfinTests {
     static func savedSessionLifecycle() async throws {
         let credentials = JellyfinFixtureCredentials()
         let store = try ConnectionStore(metadata: JellyfinFixtureMetadata(), credentials: credentials)
-        let adapter = SiloMediaServerAdapter(session: stubbedSession(), flavor: .jellyfin(identity))
+        let adapter = JellyfinMediaServerAdapter(session: stubbedSession(), identity: identity)
         func service(restore: Bool = true) -> LibraryService {
             LibraryService(keychain: credentials, connectionStore: store, adapter: adapter,
                            introDB: nil, restoresActiveSession: restore)
@@ -277,7 +278,7 @@ struct KyroXJellyfinTests {
         let old = #"{"serverURL":"https://fixture.invalid:8443/media/jellyfin/","token":"previous-fixture-token","userID":"user-1","userName":"Jon"}"#
         let connection = try store.saveSession(old, provider: .jellyfin, connectionID: nil, displayName: "Fixture",
                                                serverURL: proxy.absoluteString, serverID: "fixture-server", userID: "user-1")
-        let adapter = SiloMediaServerAdapter(session: stubbedSession(), flavor: .jellyfin(identity))
+        let adapter = JellyfinMediaServerAdapter(session: stubbedSession(), identity: identity)
         let service = LibraryService(keychain: credentials, connectionStore: store, adapter: adapter,
                                      introDB: nil, restoresActiveSession: false)
         service.serverURL = proxy
@@ -308,8 +309,11 @@ struct KyroXJellyfinTests {
 
     /// Sign-in: 401 and 403 are both a refused sign-in, for Jellyfin and Silo flavors alike.
     static func rejectedCredentialsAreNormalized() async throws {
-        for flavor in [MediaBrowserFlavor.jellyfin(identity), .silo] {
-            let adapter = SiloMediaServerAdapter(session: stubbedSession(), flavor: flavor)
+        let adapters: [any MediaServerAdapter] = [
+            JellyfinMediaServerAdapter(session: stubbedSession(), identity: identity),
+            SiloMediaServerAdapter(session: stubbedSession())
+        ]
+        for adapter in adapters {
             for status in [401, 403] {
                 JellyfinStub.reset(playbackInfo: "{}", statusOverrides: ["/Users/AuthenticateByName": status])
                 do {
@@ -328,7 +332,7 @@ struct KyroXJellyfinTests {
     /// Signed in: only 401 ends the session. A 403 (account may not play/transcode) stays a
     /// visible error and must not send the user back to sign-in.
     static func signedInFailuresKeepTheSession() async throws {
-        let adapter = SiloMediaServerAdapter(session: stubbedSession(), flavor: .jellyfin(identity))
+        let adapter = JellyfinMediaServerAdapter(session: stubbedSession(), identity: identity)
         JellyfinStub.reset(playbackInfo: "{}", statusOverrides: ["/PlaybackInfo": 401])
         do { _ = try await adapter.playbackSource(session: jellyfinSession, itemID: "item-1"); preconditionFailure("401") }
         catch { precondition(adapter.isAuthenticationFailure(error)) }
@@ -337,7 +341,7 @@ struct KyroXJellyfinTests {
         do { _ = try await adapter.playbackSource(session: jellyfinSession, itemID: "item-1"); preconditionFailure("403") }
         catch {
             precondition(!adapter.isAuthenticationFailure(error), "403 after sign-in must not sign the user out")
-            precondition(SiloMediaServerAdapter.errorKind(error) == "forbidden")
+            precondition(JellyfinMediaServerAdapter.errorKind(error) == "forbidden")
             precondition(error.localizedDescription.contains("403") && !error.localizedDescription.contains("jf-token"))
         }
 
@@ -345,7 +349,7 @@ struct KyroXJellyfinTests {
         do { _ = try await adapter.playbackSource(session: jellyfinSession, itemID: "item-1"); preconditionFailure("500") }
         catch {
             precondition(!adapter.isAuthenticationFailure(error))
-            precondition(SiloMediaServerAdapter.errorKind(error) == "http_500")
+            precondition(JellyfinMediaServerAdapter.errorKind(error) == "http_500")
         }
     }
 
@@ -377,7 +381,7 @@ struct KyroXJellyfinTests {
     /// Jellyfin reports many MP4 files with ffprobe's demuxer list as the container. Those must
     /// direct play through Aether rather than fall through to a server transcode.
     static func mp4DemuxerListDirectPlays() async throws {
-        let adapter = SiloMediaServerAdapter(session: stubbedSession(), flavor: .jellyfin(identity))
+        let adapter = JellyfinMediaServerAdapter(session: stubbedSession(), identity: identity)
         JellyfinStub.reset(playbackInfo: """
         {"PlaySessionId":"ps-9","MediaSources":[{"Id":"ms-9","Container":"mov,mp4,m4a,3gp,3g2,mj2",
          "SupportsDirectPlay":true,"SupportsDirectStream":false,"SupportsTranscoding":true,
@@ -466,7 +470,7 @@ struct KyroXJellyfinTests {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [JellyfinStub.self]
         let http = URLSession(configuration: configuration)
-        let adapter = SiloMediaServerAdapter(session: http, flavor: .jellyfin(identity))
+        let adapter = JellyfinMediaServerAdapter(session: http, identity: identity)
         precondition(adapter.provider == .jellyfin)
         let server = URL(string: "https://host.example.test/jellyfin")!
 
@@ -554,8 +558,11 @@ struct KyroXJellyfinTests {
     }
 
     static func factoryAndProbeRules() {
-        precondition(MediaServerAdapterFactory.adapter(for: .silo, identity: identity)?.provider == .silo)
-        precondition(MediaServerAdapterFactory.adapter(for: .jellyfin, identity: identity)?.provider == .jellyfin)
+        let silo = MediaServerAdapterFactory.adapter(for: .silo, identity: { preconditionFailure("Silo must not initialize Jellyfin identity") }())
+        let jellyfin = MediaServerAdapterFactory.adapter(for: .jellyfin, identity: identity)
+        precondition(silo is SiloMediaServerAdapter && silo?.provider == .silo)
+        precondition(jellyfin is JellyfinMediaServerAdapter && jellyfin?.provider == .jellyfin)
+        precondition(!(silo is JellyfinMediaServerAdapter) && !(jellyfin is SiloMediaServerAdapter))
         precondition(MediaServerAdapterFactory.adapter(for: .plex, identity: identity) == nil)
         precondition(MediaServerAdapterFactory.adapter(for: .emby, identity: identity)?.provider == .emby)
         precondition(MediaServerProvider.allCases.filter(\.isAvailable) == [.silo, .jellyfin, .emby])
@@ -579,6 +586,18 @@ struct KyroXJellyfinTests {
         let first = KyroXClientIdentity.current(defaults: defaults)
         let second = KyroXClientIdentity.current(defaults: defaults)
         precondition(first.deviceID == second.deviceID && !first.deviceID.isEmpty, "Device ID is stable per install")
-        precondition(first.client == "Kyro X")
+        precondition(first.client == "HayReel")
+    }
+
+    static func legacyCredentialCompatibility() throws {
+        let legacy = #"{"serverURL":"https://fixture.invalid/media","token":"fixture-token","userID":"1","userName":"Fixture"}"#
+        let fields = try JSONDecoder().decode([String: String].self, from: Data(legacy.utf8))
+        for provider in [MediaServerProvider.jellyfin, .silo] {
+            let adapter = try unwrap(MediaServerAdapterFactory.adapter(for: provider, identity: identity))
+            let restored = try unwrap(adapter.restoreSession(from: legacy))
+            let saved = try adapter.storedCredential(for: restored)
+            let roundTrip = try JSONDecoder().decode([String: String].self, from: Data(saved.utf8))
+            precondition(roundTrip == fields)
+        }
     }
 }

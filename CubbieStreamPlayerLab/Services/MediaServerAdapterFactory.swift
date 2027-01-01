@@ -21,7 +21,7 @@ enum KyroXClientIdentity {
     }
 }
 
-/// Builds the adapter for a saved connection's provider. Planned providers (Emby, Plex) have no
+/// Builds the adapter for a saved connection's provider. Planned providers such as Plex have no
 /// adapter yet and return nil, so they can never appear connected.
 enum MediaServerAdapterFactory {
     static func adapter(for provider: MediaServerProvider, session: URLSession = .shared,
@@ -29,7 +29,7 @@ enum MediaServerAdapterFactory {
         -> (any MediaServerAdapter)? {
         switch provider {
         case .silo: SiloMediaServerAdapter(session: session)
-        case .jellyfin: SiloMediaServerAdapter(session: session, flavor: .jellyfin(identity()))
+        case .jellyfin: JellyfinMediaServerAdapter(session: session, identity: identity())
         case .emby: EmbyMediaServerAdapter(session: session, identity: identity())
         case .plex: nil
         }

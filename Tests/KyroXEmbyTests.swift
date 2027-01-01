@@ -113,7 +113,7 @@ struct KyroXEmbyTests {
         let auth = EmbyAPIClient(serverURL: URL(string: "https://emby.example.test")!, accessToken: "secret-token", clientIdentity: identity)
         precondition(auth.headers["X-Emby-Token"] == "secret-token")
         precondition(auth.headers["X-Emby-Authorization"]?.contains("DeviceId=\"dev-emby-1\"") == true)
-        precondition(auth.headers["X-Application"] == "KyroX/1.0")
+        precondition(auth.headers["X-Application"] == "HayReel/1.0")
     }
 
     static func subpathResolution() {

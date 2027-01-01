@@ -46,6 +46,10 @@ struct ArtworkRequestKeyTests {
         precondition(signed != native("w480.rev2.webp", "variant=card&sig=first"))
         precondition(signed != native("w480.rev1.webp", "variant=card&sig=first", scope: "silo-native:adult"))
         precondition(native("w480.webp", "sig=first") != native("w480.webp", "sig=second"))
+        precondition(native("w480.rev1.webp", "variant=a&variant=b") != native("w480.rev1.webp", "variant=b&variant=a"))
+        let opaqueCDN = URL(string: "https://fixture.invalid/poster/w480.rev1.webp?sig=one")!
+        let otherCDN = URL(string: "https://fixture.invalid/poster/w480.rev1.webp?sig=two")!
+        precondition(ArtworkRequestKey.siloCacheLocator(opaqueCDN) != ArtworkRequestKey.siloCacheLocator(otherCDN))
         precondition(ArtworkRequestKey.accountScope(provider: "silo", server: url, userID: "u")
                      != ArtworkRequestKey.accountScope(provider: "jellyfin", server: url, userID: "u"))
         precondition(ArtworkPresentationIdentity(media: "account-a|42", candidates: []).retains(original, for: "account-a|42"))

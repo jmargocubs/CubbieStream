@@ -60,37 +60,20 @@ struct Build111LiveTVWatchGuide: View {
     }
 }
 
-// Direct Build 111 tab indicator layout from LiveTVWatchView.swift. Only the underline
-// animates; opaque Details/Guide panes never cross-fade through each other.
 struct Build111LiveTVWatchTabBar: View {
     @Binding var tab: Build111LiveTVWatchTab
-    @Namespace private var tabIndicator
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 0) {
+        Picker("Live TV watch panel", selection: $tab) {
             ForEach(Build111LiveTVWatchTab.allCases) { item in
-                Button { tab = item } label: {
-                    VStack(spacing: 8) {
-                        Text(item.title).font(.subheadline.weight(.semibold))
-                            .foregroundStyle(tab == item ? Build111LiveTVAccent.primaryText : IPTVPalette.textSecondary)
-                        ZStack {
-                            Capsule().fill(Color.clear).frame(height: 3)
-                            if tab == item {
-                                Capsule().fill(Build111LiveTVAccent.primaryText).frame(height: 3)
-                                    .matchedGeometryEffect(id: "indicator", in: tabIndicator)
-                            }
-                        }
-                    }
-                    .padding(.top, 12).frame(maxWidth: .infinity).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(tab == item ? .isSelected : [])
-                .accessibilityIdentifier("liveTVWatchTab.\(item.rawValue)")
+                Text(item.title)
+                    .tag(item)
+                    .accessibilityIdentifier("liveTVWatchTab.\(item.rawValue)")
             }
         }
-        .background(Build111LiveTVSurface.canvas)
-        .overlay(alignment: .bottom) { Divider() }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: tab)
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(IPTVPalette.surface)
     }
 }

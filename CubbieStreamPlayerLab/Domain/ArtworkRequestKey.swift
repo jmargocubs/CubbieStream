@@ -14,7 +14,7 @@ struct ArtworkRequestKey: Hashable, Sendable {
         self.scope = scope
         self.url = url
         self.pixelWidth = pixelWidth
-        var identity = scope.hasPrefix("silo-native:") ? Self.revisionedSiloIdentity(url) ?? url.absoluteString : url.absoluteString
+        var identity = scope.hasPrefix("silo-native:") ? Self.nativeArtworkIdentity(url) : url.absoluteString
         // Only canonicalize known server image routes. Arbitrary signed URLs may
         // use any query parameter to select a different image.
         if serverArtwork, url.path.range(of: "/Items/[^/]+/Images/[^/]+(?:/[0-9]+)?$", options: .regularExpression) != nil,
@@ -34,7 +34,7 @@ struct ArtworkRequestKey: Hashable, Sendable {
     /// A cache locator, not a request URL. Never serialize Silo's expiring artwork URLs.
     static func siloCacheLocator(_ url: URL?) -> URL? {
         guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
-        let identity = revisionedSiloIdentity(url) ?? url.absoluteString
+        let identity = nativeArtworkIdentity(url)
         return URL(string: "kyro-artwork://silo/\(digest(identity))")
     }
 
@@ -66,26 +66,21 @@ struct ArtworkRequestKey: Hashable, Sendable {
 
     var sourceID: String { Self.digest("\(scope.utf8.count):\(scope)\(asset)") }
 
-    // Build 111 ArtworkCacheKey.swift (Silo, AGPL-3.0-or-later), adapted to a
-    // profile-scoped hash. Never strip authorization from mutable artwork.
-    private static func revisionedSiloIdentity(_ url: URL) -> String? {
+    /// Only the native API's explicitly versioned route has a known stable
+    /// identity. External CDN paths and unversioned artwork remain opaque.
+    private static func nativeArtworkIdentity(_ url: URL) -> String {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let name = url.pathComponents.last else { return nil }
-        let fields = name.split(separator: ".", omittingEmptySubsequences: false)
-        guard fields.count >= 3, !fields[fields.count - 2].isEmpty else { return nil }
-        let kind = url.deletingLastPathComponent().lastPathComponent
-        let variant = fields[0]
-        guard url.path.contains("/api/v2/artwork/") ||
-            (["poster", "backdrop", "still", "logo", "profile", "banner", "thumb", "clearart", "disc"].contains(kind)
-             && (variant == "original" || (variant.hasPrefix("w") && !variant.dropFirst().isEmpty
-                    && variant.dropFirst().allSatisfy { $0.isASCII && $0.isNumber }))) else { return nil }
-        let kept = (parts.percentEncodedQueryItems ?? []).filter {
-            let name = $0.name.lowercased()
-            return !["exp", "sig", "verify"].contains(name) && !name.hasPrefix("x-amz-")
-        }.sorted { ($0.name, $0.value ?? "") < ($1.name, $1.value ?? "") }
-        parts.percentEncodedQueryItems = kept.isEmpty ? nil : kept
+              parts.user == nil, parts.password == nil,
+              parts.percentEncodedPath.hasPrefix("/api/v2/artwork/"),
+              url.lastPathComponent.range(of: #"^(?:original|w[0-9]+)\.[A-Za-z0-9_-]+\.[A-Za-z0-9]+$"#,
+                                          options: .regularExpression) != nil
+        else { return url.absoluteString }
+        let signatureParameters: Set<String> = ["sig", "exp", "verify"]
+        let selectors = (parts.percentEncodedQueryItems ?? []).filter { !signatureParameters.contains($0.name.lowercased()) }
+        // Duplicate selectors may be order-sensitive; keep their original order.
+        parts.percentEncodedQueryItems = selectors.isEmpty ? nil : selectors
         parts.fragment = nil
-        return parts.string
+        return parts.string ?? url.absoluteString
     }
 
     static func serverURL(_ url: URL, provider: String, pixelWidth: Int) -> URL {

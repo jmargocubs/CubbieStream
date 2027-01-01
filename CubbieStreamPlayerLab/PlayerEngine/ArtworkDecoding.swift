@@ -127,9 +127,6 @@ enum ArtworkDecoding {
         return cache.variant(for: key)
     }
 
-    // Build 111's third-octave decode ladder, expressed in width for this
-    // pipeline (our ImageIO thumbnail decoder accounts for source aspect).
-    private static let cardWidths = (0...12).map { Int((128 * pow(2.0, Double($0) / 3)).rounded()) }
     static func cardPixelWidth(_ width: CGFloat) -> Int {
         pixelWidth(width)
     }

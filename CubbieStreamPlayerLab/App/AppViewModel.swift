@@ -31,7 +31,6 @@ final class AppViewModel {
     let watchTogether = HayReelWatchTogetherStore()
     let requests = HayReelRequestStore()
     let listen = HayReelListenStore()
-    let understory = HayReelUnderstoryStore()
     let notifications: HayReelNotificationStore
     let rooms = HayReelRoomsStore()
     let nativeSilo: SiloNativeConnection

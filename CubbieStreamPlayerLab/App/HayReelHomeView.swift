@@ -182,6 +182,7 @@ struct HomeView: View {
                         }
                     }
             }
+            .haySheetChrome()
         }
         .sheet(isPresented: $managesRooms) {
             NavigationStack {
@@ -192,6 +193,7 @@ struct HomeView: View {
                         }
                     }
             }
+            .haySheetChrome()
         }
         .sheet(item: $selectedService) { service in
             if let region = metadataKey.region?.uppercased(), region.utf8.count == 2,
@@ -199,10 +201,11 @@ struct HomeView: View {
                 HomeServiceBrowse(service: service, region: region, items: services[service.id]?.items ?? [],
                                   runtime: runtime, cache: model.homeAvailability)
                     .id(HomeTaskKey(metadataKey.region, snapshotKey))
+                    .haySheetChrome()
             }
         }
-        .sheet(item: $selectedUnified) { item in
-            UnifiedDetailSheet(item: item, runtime: runtime)
+        .navigationDestination(item: $selectedUnified) { item in
+            HayReelUnifiedDetail(item: item, runtime: runtime)
         }
         .alert("Couldn’t start playback", isPresented: Binding(get: { playError != nil },
                                                              set: { if !$0 { playError = nil } })) {

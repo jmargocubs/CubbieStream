@@ -20,6 +20,7 @@ struct LiveTVView: View {
     @State private var mode = LiveTVMode.home
     @Environment(PlaybackCoordinator.self) private var playback
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var model = IPTVGuideModel()
     @State private var tracker = IPTVGuideScrollTracker()
     // Build 111's pushed Guide is the timeline; List remains available and is the
@@ -606,23 +607,26 @@ struct LiveTVView: View {
             presentation: playback.presentation,
             hasLiveChannel: channel != nil,
             watchCoverPresented: route != nil)
-        if visible, let channel {
-            TimelineView(.everyMinute) { context in
-                let now = context.date
-                let cue = HayReelLiveTVPresentation.guideNowCue(
-                    programs: service.programs(for: channel, from: now), at: now)
-                let isPlaying = playback.session?.isPlaying == true
-                nowPlayingStripContent(
-                    channel: channel,
-                    programTitle: cue.current?.title,
-                    remaining: cue.remaining(at: now),
-                    progress: cue.progress(at: now),
-                    upNextCaption: cue.upNextCaption,
-                    thenCaption: cue.thenCaption,
-                    isPlaying: isPlaying)
+        Group {
+            if visible, let channel {
+                TimelineView(.everyMinute) { context in
+                    let now = context.date
+                    let cue = HayReelLiveTVPresentation.guideNowCue(
+                        programs: service.programs(for: channel, from: now), at: now)
+                    let isPlaying = playback.session?.isPlaying == true
+                    nowPlayingStripContent(
+                        channel: channel,
+                        programTitle: cue.current?.title,
+                        remaining: cue.remaining(at: now),
+                        progress: cue.progress(at: now),
+                        upNextCaption: cue.upNextCaption,
+                        thenCaption: cue.thenCaption,
+                        isPlaying: isPlaying)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
+        .animation(HayReelMetrics.Motion.allowed(reduceMotion), value: visible)
     }
 
     private func nowPlayingStripContent(

@@ -103,7 +103,7 @@ struct SportsHubView: View {
             .padding(.vertical, 16)
         }
         .background(HayReelColor.background)
-        .navigationTitle("Sports")
+        .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $manualGame) { game in
             NavigationStack {
                 List {
@@ -126,6 +126,7 @@ struct SportsHubView: View {
                 .navigationTitle("Choose channel")
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { manualGame = nil } } }
             }
+            .haySheetChrome()
         }
         .task(id: catalogRevision) { refresh() }
         .task(id: "\(catalogRevision)|\(store.selectedLeague?.rawValue ?? "all")|\(store.selectedSoccerKey)|\(store.selectedDay)") {

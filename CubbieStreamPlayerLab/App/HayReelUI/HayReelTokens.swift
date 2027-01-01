@@ -39,6 +39,18 @@ enum HayReelMetrics {
     static let normalDuration: Double = 0.22
     static let slowDuration: Double = 0.34
     static let springAnimation = Animation.spring(response: 0.38, dampingFraction: 0.86)
+
+    /// One ease language for chrome. The cinematic loader keeps its own clock.
+    enum Motion {
+        static let standard = Animation.easeInOut(duration: normalDuration)
+        static let selection = Animation.easeInOut(duration: 0.2)
+        static let artwork = Animation.easeOut(duration: ArtworkReveal.duration)
+        static let reveal = Animation.easeOut(duration: 0.32)
+
+        static func allowed(_ reduceMotion: Bool, _ animation: Animation = standard) -> Animation? {
+            reduceMotion ? nil : animation
+        }
+    }
 }
 
 extension Font {
@@ -121,6 +133,40 @@ struct HayReelSecondaryButtonStyle: ButtonStyle {
             .padding(.horizontal, 20).padding(.vertical, 13)
             .frame(maxWidth: .infinity)
             .background(Capsule().fill(Color.white.opacity(configuration.isPressed ? 0.16 : 0.09)))
+    }
+}
+
+/// Settings rows that push another HayReel screen, matching hub cards instead of a bordered control.
+struct HayReelSettingsLinkStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 12) {
+            configuration.label
+                .font(.hayHeadline)
+                .foregroundStyle(HayReelColor.onSurface)
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(HayReelColor.secondaryText)
+                .accessibilityHidden(true)
+        }
+        .padding(HayReelMetrics.padding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            HayReelColor.surface,
+            in: RoundedRectangle(cornerRadius: HayReelMetrics.cardCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: HayReelMetrics.cardCornerRadius, style: .continuous)
+                .stroke(HayReelColor.outline, lineWidth: 1))
+        .opacity(configuration.isPressed ? 0.72 : 1)
+    }
+}
+
+extension View {
+    /// Sheet surface, drag indicator, and corner so a modal reads as HayReel, not a system card.
+    func haySheetChrome() -> some View {
+        presentationDragIndicator(.visible)
+            .presentationBackground(HayReelColor.background)
+            .presentationCornerRadius(HayReelMetrics.cardCornerRadius)
     }
 }
 

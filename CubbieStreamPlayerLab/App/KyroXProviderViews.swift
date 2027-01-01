@@ -132,8 +132,8 @@ struct ProviderCardView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
-        .background(KyroTheme.surface.opacity(card.isAvailable ? 1 : 0.55), in: RoundedRectangle(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22).stroke(KyroTheme.surfaceBorder))
+        .background(KyroTheme.surface.opacity(card.isAvailable ? 1 : 0.55), in: RoundedRectangle(cornerRadius: HayReelMetrics.cardCornerRadius))
+        .overlay(RoundedRectangle(cornerRadius: HayReelMetrics.cardCornerRadius).stroke(KyroTheme.surfaceBorder))
         .opacity(card.isAvailable ? 1 : 0.7)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(card.title). \(card.detail)\(card.isAvailable ? "" : ". Planned, not available yet")")
@@ -574,7 +574,7 @@ struct ProfileSettingsSection: View {
             }
         }
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: HayReelMetrics.cardCornerRadius))
         .sheet(isPresented: $isEditing) {
             if let profile = profiles.activeProfile {
                 ProfileEditSheet(profile: profile) { isEditing = false }
@@ -679,7 +679,7 @@ struct MediaSourcesSettingsSection: View {
             .buttonStyle(.borderedProminent).tint(AppPalette.accent)
         }
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: HayReelMetrics.cardCornerRadius))
         .task(id: model.connections.map(\.id)) {
             if let profile = profiles.activeProfile {
                 linkedIDs = await profiles.linkedConnectionIDs(for: profile, among: model.connections)

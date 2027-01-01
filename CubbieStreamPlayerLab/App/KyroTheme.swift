@@ -106,14 +106,16 @@ enum KyroTheme {
               blue: Double(hex & 0xFF) / 255)
     }
 
-    static var background: Color { color(Hex.background) }
-    static var surface: Color { color(Hex.surface) }
+    // Screens share HayReel’s dark chrome. The selected theme still supplies accent,
+    // highlight, and burgundy (buttons, wordmark, player). Hex values stay for tests.
+    static var background: Color { HayReelColor.background }
+    static var surface: Color { HayReelColor.surface }
     static var accent: Color { color(Hex.accent) }
     static var highlight: Color { color(Hex.highlight) }
     static var burgundy: Color { color(Hex.burgundy) }
-    static var textPrimary: Color { color(Hex.textPrimary) }
-    static var textSecondary: Color { color(Hex.textSecondary) }
-    static var surfaceBorder: Color { color(palette.border).opacity(0.14) }
+    static var textPrimary: Color { HayReelColor.onSurface }
+    static var textSecondary: Color { HayReelColor.secondaryText }
+    static var surfaceBorder: Color { HayReelColor.outline }
 
     enum TypeScale {
         static let wordmark = Font.system(.title2, design: .rounded, weight: .semibold)
@@ -122,9 +124,9 @@ enum KyroTheme {
     }
 
     enum Motion {
-        static let reveal = Animation.easeOut(duration: 0.32)
-        static let selection = Animation.easeInOut(duration: 0.2)
-        static let artworkFade = Animation.easeOut(duration: ArtworkReveal.duration)
+        static var reveal: Animation { HayReelMetrics.Motion.reveal }
+        static var selection: Animation { HayReelMetrics.Motion.selection }
+        static var artworkFade: Animation { HayReelMetrics.Motion.artwork }
     }
 }
 

@@ -19,7 +19,7 @@ catalyst=(-target "$target" -sdk "$sdk"
   -Fsystem "$ios_support/System/Library/Frameworks"
   -I "$ios_support/usr/lib/swift" -L "$ios_support/usr/lib/swift")
 
-core=(CubbieStreamPlayerLab/Domain/*.swift CubbieStreamPlayerLab/Services/*.swift CubbieStreamPlayerLab/App/KyroTheme.swift)
+core=(CubbieStreamPlayerLab/Domain/*.swift CubbieStreamPlayerLab/Services/*.swift CubbieStreamPlayerLab/App/KyroTheme.swift CubbieStreamPlayerLab/App/HayReelUI/HayReelTokens.swift)
 for file in CubbieStreamPlayerLab/PlayerEngine/*.swift; do
   case "$(basename "$file")" in
     StreamPlaybackEngine.swift|PictureInPictureManager.swift|PlaybackCoordinator.swift|\

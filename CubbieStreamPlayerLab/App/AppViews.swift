@@ -116,24 +116,28 @@ struct CubbieStreamRootView: View {
         }
         .toolbarBackground(AppPalette.background, for: .tabBar)
         .overlay {
-            if playback.mountsVideo(.mini), let session = playback.session {
-                GeometryReader { geo in
-                    let frame = MiniPlayerLayout.frame(
-                        container: geo.size, topSafeArea: geo.safeAreaInsets.top,
-                        bottomSafeArea: geo.safeAreaInsets.bottom,
-                        leadingSafeArea: geo.safeAreaInsets.leading,
-                        trailingSafeArea: geo.safeAreaInsets.trailing,
-                        center: miniPlayerCenter)
-                    MiniPlayerView(model: session, playback: playback, center: $miniPlayerCenter,
-                                   container: geo.size, topSafeArea: geo.safeAreaInsets.top,
-                                   bottomSafeArea: geo.safeAreaInsets.bottom,
-                                   leadingSafeArea: geo.safeAreaInsets.leading,
-                                   trailingSafeArea: geo.safeAreaInsets.trailing)
-                        .frame(width: frame.width, height: frame.height)
-                        .position(x: frame.midX, y: frame.midY)
+            Group {
+                if playback.mountsVideo(.mini), let session = playback.session {
+                    GeometryReader { geo in
+                        let frame = MiniPlayerLayout.frame(
+                            container: geo.size, topSafeArea: geo.safeAreaInsets.top,
+                            bottomSafeArea: geo.safeAreaInsets.bottom,
+                            leadingSafeArea: geo.safeAreaInsets.leading,
+                            trailingSafeArea: geo.safeAreaInsets.trailing,
+                            center: miniPlayerCenter)
+                        MiniPlayerView(model: session, playback: playback, center: $miniPlayerCenter,
+                                       container: geo.size, topSafeArea: geo.safeAreaInsets.top,
+                                       bottomSafeArea: geo.safeAreaInsets.bottom,
+                                       leadingSafeArea: geo.safeAreaInsets.leading,
+                                       trailingSafeArea: geo.safeAreaInsets.trailing)
+                            .frame(width: frame.width, height: frame.height)
+                            .position(x: frame.midX, y: frame.midY)
+                    }
+                    .ignoresSafeArea()
+                    .transition(.opacity)
                 }
-                .ignoresSafeArea()
             }
+            .animation(HayReelMetrics.Motion.allowed(reduceMotion), value: playback.presentation)
             if playback.mountsVideo(.pictureInPictureHost), let session = playback.session {
                 session.engine?.surface
                     .frame(width: 2, height: 2)
@@ -151,7 +155,9 @@ struct CubbieStreamRootView: View {
             }
         }
         }
-        .sheet(isPresented: $model.isPresentingSourcePicker) { ProviderSelectionView(model: model) }
+        .sheet(isPresented: $model.isPresentingSourcePicker) {
+            ProviderSelectionView(model: model).haySheetChrome()
+        }
         .onChange(of: model.serviceGeneration) { _, _ in
             playback.close()
             homePath = []
@@ -688,7 +694,7 @@ struct SettingsView: View {
                 } label: {
                     Label(downloadsSettingsLabel, systemImage: "arrow.down.circle")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(HayReelSettingsLinkStyle())
                 NavigationLink {
                     HayReelWatchTogetherHubView(
                         store: model.watchTogether,
@@ -711,13 +717,13 @@ struct SettingsView: View {
                 } label: {
                     Label(model.watchTogether.settingsLabel, systemImage: "person.2.wave.2")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(HayReelSettingsLinkStyle())
                 NavigationLink {
                     HayReelRequestsHubView(store: model.requests)
                 } label: {
                     Label(model.requests.settingsLabel, systemImage: "plus.circle")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(HayReelSettingsLinkStyle())
                 NavigationLink {
                     HayReelListenHubView(store: model.listen) { source, title in
                         playback.start(source: source, itemID: source.url.absoluteString, title: title)
@@ -725,26 +731,26 @@ struct SettingsView: View {
                 } label: {
                     Label(model.listen.settingsLabel, systemImage: "headphones")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(HayReelSettingsLinkStyle())
                 NavigationLink {
                     HayReelNotificationsHubView(store: model.notifications)
                 } label: {
                     Label(model.notifications.settingsLabel, systemImage: "bell.badge")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(HayReelSettingsLinkStyle())
                 NavigationLink {
                     HayReelRoomsHubView(store: model.rooms)
                 } label: {
                     Label(model.rooms.settingsLabel, systemImage: "sofa.fill")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(HayReelSettingsLinkStyle())
                 NavigationLink { UniversalHomeCustomization() } label: {
                     Label("Customize Home", systemImage: "slider.horizontal.3")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(HayReelSettingsLinkStyle())
                 MediaSourcesSettingsSection(model: model)
                 NavigationLink("Connect Silo server") { NativeSiloConnectView(model: model) }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(HayReelSettingsLinkStyle())
                 if let native = model.nativeSilo.session {
                     Label("Silo · \(native.profileName)", systemImage: "checkmark.circle.fill")
                     Button("Disconnect native Silo", role: .destructive) {
@@ -773,7 +779,7 @@ struct SettingsView: View {
                     .disabled(model.libraryService.isLoading)
                 }
                 .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-                .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+                .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: HayReelMetrics.cardCornerRadius))
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     Label("PLAYBACK", systemImage: "play.rectangle.fill")
@@ -783,7 +789,7 @@ struct SettingsView: View {
                         .font(.subheadline).foregroundStyle(.white.opacity(0.65))
                 }
                 .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-                .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+                .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: HayReelMetrics.cardCornerRadius))
                 autoplaySection
                 simklSection
                 availabilityDiagnosticsSection
@@ -799,7 +805,7 @@ struct SettingsView: View {
                             .multilineTextAlignment(.leading)
                     }
                     .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+                    .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: HayReelMetrics.cardCornerRadius))
                 }
                 .buttonStyle(.plain)
                 if let error = model.libraryService.errorMessage {
@@ -831,7 +837,7 @@ struct SettingsView: View {
                     .font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
             }
             .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-            .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+            .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: HayReelMetrics.cardCornerRadius))
         }
         .buttonStyle(.plain)
     }
@@ -868,7 +874,7 @@ struct SettingsView: View {
         }
         .tint(KyroTheme.highlight)
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: HayReelMetrics.cardCornerRadius))
     }
 }
 
@@ -878,7 +884,7 @@ extension SettingsView {
             Label("APPEARANCE", systemImage: "paintpalette.fill")
                 .font(.caption.bold()).foregroundStyle(KyroTheme.highlight)
             Text("App Theme").font(.headline).foregroundStyle(KyroTheme.textPrimary)
-            Text("Choose HayReel’s color identity. Your selection stays on this device.")
+            Text("Accent for buttons and the player. Screens stay on one dark chrome. Your selection stays on this device.")
                 .font(.subheadline).foregroundStyle(KyroTheme.textSecondary)
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                 ForEach(KyroThemeID.allCases) { theme in
@@ -914,7 +920,7 @@ extension SettingsView {
             }
         }
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: HayReelMetrics.cardCornerRadius))
     }
 }
 
@@ -945,7 +951,7 @@ extension SettingsView {
                 .font(.caption).foregroundStyle(.white.opacity(0.6))
         }
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: HayReelMetrics.cardCornerRadius))
     }
 }
 
@@ -965,7 +971,7 @@ extension SettingsView {
                     .multilineTextAlignment(.leading)
             }
             .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-            .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+            .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: HayReelMetrics.cardCornerRadius))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("settings.availabilityDiagnostics")
@@ -990,7 +996,7 @@ extension SettingsView {
                 .font(.caption).foregroundStyle(.white.opacity(0.6))
         }
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: HayReelMetrics.cardCornerRadius))
         .accessibilityElement(children: .combine)
     }
 }

@@ -90,8 +90,8 @@ struct UnifiedMediaCatalogView: View {
         }
         .background(HayReelColor.background)
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $selectedItem) { item in
-            UnifiedDetailSheet(item: item, runtime: runtime)
+        .navigationDestination(item: $selectedItem) { item in
+            HayReelUnifiedDetail(item: item, runtime: runtime)
         }
         .task(id: "\(submittedSearch)|\(providerFilter?.rawValue ?? "all")|\(runtime.catalogGeneration)|\(runtime.isPreparing)") {
             await load(reset: true)
@@ -330,40 +330,19 @@ struct UnifiedMediaDetailView: View {
 }
 
 
-/// Sheet presentation of the cinematic detail pages: movies and series get the
-/// full backdrop/poster layout; episodes keep the source list.
-struct UnifiedDetailSheet: View {
+/// The same cinematic pages Movies pushes, so Home and a service list open in the current stack.
+struct HayReelUnifiedDetail: View {
     let item: UnifiedLibraryItem
     let runtime: UnifiedLibraryRuntime
-    @Environment(\.dismiss) private var dismiss
-    @Environment(PlaybackCoordinator.self) private var playback
 
     var body: some View {
-        NavigationStack {
-            Group {
-                switch item.kind {
-                case .movie:
-                    MovieCinematicDetailView(movie: item, runtime: runtime)
-                case .series:
-                    UnifiedSeriesDetailView(series: item, runtime: runtime, initialEpisode: nil)
-                case .episode:
-                    UnifiedMediaDetailView(item: item, runtime: runtime)
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(HayReelColor.secondaryText)
-                    }
-                    .accessibilityLabel("Close")
-                }
-            }
-        }
-        .presentationDragIndicator(.visible)
-        // The mini player sits under this sheet.
-        .onChange(of: playback.presentation) { _, presentation in
-            if presentation == .mini { dismiss() }
+        switch item.kind {
+        case .movie:
+            MovieCinematicDetailView(movie: item, runtime: runtime)
+        case .series:
+            UnifiedSeriesDetailView(series: item, runtime: runtime, initialEpisode: nil)
+        case .episode:
+            UnifiedMediaDetailView(item: item, runtime: runtime)
         }
     }
 }

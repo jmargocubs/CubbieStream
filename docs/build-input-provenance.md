@@ -37,6 +37,17 @@ host suite passed the 200,000-title and 26,000-channel tests and verifies that
 both rejected refreshes leave the complete index intact. No IPTV production
 limit or queue behavior was changed.
 
+iOS Release build 25 was built unsigned with artwork diagnostics enabled and
+the optional TMDB credential build setting explicitly empty. The IPA payload
+was verified as `com.cubbiestream.hayreel`, arm64, iOS 18.0 minimum. The main
+executable's nine Aether dynamic load commands and embedded framework binaries
+match the nine device slices from the checksum-verified FFmpegBuild-SPM
+archives. The payload includes `Legal/`, both package privacy manifests, the
+upstream silent Atmos activation fixture, the app icon catalog and Sports'
+`DATA_SOURCES.md`; it excludes both app debug fixture clips. The executable
+contains the redacted Playback Route Report UI label; this is a compile and
+bundle check, not an on-device UI or playback test.
+
 Engineering inventory, not legal clearance (2027-01-01). Scope: iOS Build 24 baseline
 `0d81b18`, working base `d1205a4` and this iOS workstream; tvOS `bcdac99` baseline plus
 the lead's notice-resource follow-up `60c971c`. Evidence is target membership, checked-out

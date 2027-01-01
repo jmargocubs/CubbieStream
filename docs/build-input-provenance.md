@@ -186,3 +186,12 @@ and compilation of the real IPTV views. The unbundled app-model test initially a
 system notification center initialization. The integration pass injects in-memory
 notification and credential stores for that host test; application callers retain the
 system notification scheduler and Keychain-backed credential storage.
+
+The integrated host run passed 91 suites, including `KyroXConnectionTests`, with
+three runtime failures and one platform skip (`PlaybackEngineRegistryTests`
+requires the device engine). Two failures were stale test expectations:
+`ArtworkDiagnosticsTests` still expected the old product name, and
+`HomeDiscoverTests` looked for Home in its former file. The corrected tests
+both passed on rerun. The remaining `IPTVScaleTests` failure
+(`IPTVError.unsupportedResponse`) also reproduced from an unchanged
+`0d81b18` source-only baseline, so it is not attributed to these changes.

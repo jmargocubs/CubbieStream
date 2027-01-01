@@ -33,7 +33,7 @@ struct ArtworkDiagnosticsTests {
         precondition(snap[2].contains("display-success"))
 
         let exported = ArtworkDiagnostics.exportText()
-        precondition(exported.contains("Kyro artwork diagnostics"))
+        precondition(exported.contains("HayReel artwork diagnostics"))
         precondition(exported.contains("no credentials, tokens, or full URLs"))
         precondition(!exported.contains("https://"))
         precondition(!exported.contains("AccessToken"))

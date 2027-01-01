@@ -97,11 +97,13 @@ struct HomeDiscoverTests {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let views = try String(contentsOf: root.appendingPathComponent("CubbieStreamPlayerLab/App/AppViews.swift"),
                                encoding: .utf8)
-        let home = declaration("HomeView", in: views)
+        let homeViews = try String(contentsOf: root.appendingPathComponent("CubbieStreamPlayerLab/App/HayReelHomeView.swift"),
+                                   encoding: .utf8)
+        let home = declaration("HomeView", in: homeViews)
         for forbidden in ["discoveryRows", "nextUpEpisodes", "nativeHome()", "indexedHomeShelves", "TopTenRow"] {
             precondition(!home.contains(forbidden), "Universal Home must not reference \(forbidden)")
         }
-        precondition(home.contains("preferences.visibleRows(populated: populated)"))
+        precondition(home.contains("model.rooms.visibleRows(preferences: preferences, populated: populated)"))
         precondition(home.contains("runtime.homeActivity(for:") && home.contains("runtime.universalHomeCatalog()"))
         let runtime = try String(contentsOf: root.appendingPathComponent("CubbieStreamPlayerLab/Services/UnifiedLibraryRuntime.swift"),
                                  encoding: .utf8)

@@ -571,7 +571,7 @@ struct HomeView: View {
                     } else if let items = currentChannels[row], !items.isEmpty {
                         UniversalHomeRail(title: row.title) {
                             ForEach(items) { channel in
-                                Build111LiveTVContinueCard(card: .init(channel: channel),
+                                HayReelLiveTVContinueCard(card: .init(channel: channel),
                                     epg: .init { iptv.currentProgram(for: $0, at: $1) }) { playLive(channel) }
                             }
                         }

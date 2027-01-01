@@ -145,8 +145,9 @@ This is a text comparison, not legal clearance. It does not cover structural sim
 code written in the AGPL-licensed Kyro repository (Live TV), or earlier commits and builds.
 
 iOS replaced the channel-search control and embedded guide list row with HayReel views using
-the existing binding and row contracts. This did not replace the surrounding Home, guide grid,
-watch views, or domain model ports. Jellyfin and Silo compatibility are now separate provider
+the existing binding and row contracts. That pass did not replace the surrounding Home, guide grid,
+watch views, or domain model ports. A later pass the same day did; see "Live TV presentation
+replacement" below. Jellyfin and Silo compatibility are now separate provider
 types sharing one MediaBrowser implementation, not separate playback engines or catalogs.
 Keep `Legal/Silo/` for the historical builds and unresolved current obligations.
 
@@ -156,20 +157,33 @@ Chrome surfaces, primary text, and borders now read `HayReelColor` through `Kyro
 
 Dormant story-caption code was removed. Nothing in Settings, Home, or the player presented it: `Domain/HayReelUnderstory.swift`, `App/HayReelUnderstoryHubView.swift`, `Services/HayReelUnderstoryStore.swift`, `Tests/HayReelUnderstoryTests.swift`, and the unread `AppViewModel.understory` store. Orphaned `UserDefaults` keys `hayreel.ios.understory.preferences` and `hayreel.ios.understory.lastSessionMediaID` may still exist on devices; they are unread.
 
+### Live TV presentation replacement — 2027-01-01
+
+The iOS Build 111 Live TV view and layout files listed above were removed and replaced with new HayReel sources. This is a text replacement, not legal clearance. It does not cover the tvOS checkout, `IPTVGuideModel` / `IPTVGuideBrowsing` / `LiveTVHomeModel` / `IPTVModels`, or the playback engine.
+
+Replaced on iOS (old files deleted):
+
+- Home rails, hero, categories, and continue cards: `App/HayReelLiveTVHome.swift`. `HayReelHomeView` draws `HayReelLiveTVContinueCard`.
+- Watch details and the guide under the pinned player: `App/HayReelLiveTVWatchDetailsView.swift`, `App/HayReelLiveTVWatchGuide.swift`. `PlaybackCoordinator` still owns the session.
+- Guide grid, program cells, category picker, and program detail: `App/IPTVGuideViews.swift` rewritten.
+- Guide list and its 96-entry cue cache: `App/IPTVGuideListView.swift`. Row view is `App/HayReelLiveTVGuideListRow.swift`.
+- Classic shell, browser, search, provider sheets, zap, failover banner, and now-playing strip: `App/IPTVViews.swift` rewritten. The channel watch screen is a navigation push (`navigationDestination(item:)`), not a `fullScreenCover`.
+- Home selection and category symbols: `Domain/HayReelLiveTVHomeLayout.swift`. Airings: `Domain/HayReelLiveTVWatchSchedule.swift`. Modes and the watch tab: `Domain/LiveTVClassicNavigation.swift` (`HayReelLiveTVWatchTab`).
+- Guide geometry: `Domain/IPTVGuideLayout.swift` reimplemented. Public type names, metrics (`regular` 116/64/36, `compact` 100/54/28), and the 96-cell cache capacity are unchanged.
+- Chrome: `App/HayReelLiveTVChrome.swift` keeps the `IPTVPalette` theme aliases and `HayReelLiveTVChannelSearchField`. The hashed brand gradient, separate accent palette, and inline pill were removed.
+
+`Tests/Build111LiveTVTests.swift` was removed. `Tests/HayReelLiveTVTests.swift` checks rail splits, carousel pause rules, airing selection, and that the shell pushes the channel. It does not lock the old 280×158 / 120×76 / 104×92 card sizes.
+
 ### Still compiled, not replaced
 
-Not clearance. Donor record: `docs/live-tv-restoration.md` and `docs/build-input-provenance.md` (Current donor lineage). Kyro-original Build 111 at `840a9406807043bf81a235b17f054ce6850efd02`, inside an AGPL tree, not upstream Silo UI. Playback and Silo/Jellyfin/IPTV connect were not rewritten. `Tests/Build111LiveTVTests.swift` locks the donor metrics.
+Not clearance. Donor record: `docs/live-tv-restoration.md` and `docs/build-input-provenance.md`.
 
-- `CubbieStreamPlayerLab/App/Build111LiveTVHome.swift` — Live TV Home rails, hero, categories, empty states. `HayReelHomeView` draws `Build111LiveTVContinueCard` from this file.
-- `CubbieStreamPlayerLab/App/Build111LiveTVWatchDetailsView.swift` and `App/Build111LiveTVWatchGuide.swift` — Details and embedded Guide under the pinned player. `PlaybackCoordinator` still owns the session.
-- `CubbieStreamPlayerLab/App/IPTVGuideViews.swift` — guide grid row and program cells.
-- `CubbieStreamPlayerLab/App/IPTVGuideListView.swift` — 96-row guide list cache. The row view in `Build111LiveTVGuideListRow.swift` is already a HayReel replacement.
-- `CubbieStreamPlayerLab/App/IPTVViews.swift` — Classic Home, browser, and the channel `fullScreenCover`. The cover is still a separate full-screen layer over the tab; replacing it with a push needs a device pass for zap, PiP, and dismiss-on-mini.
-- `CubbieStreamPlayerLab/Domain/Build111LiveTVHomeLayout.swift`, `Domain/Build111LiveTVWatchDetails.swift`, `Domain/LiveTVClassicNavigation.swift`, `Domain/IPTVGuideLayout.swift` — selection, airings, modes, and guide geometry, including Build 111 compact metrics. `IPTVGuideLayout.swift` is also shared with tvOS.
-- `CubbieStreamPlayerLab/App/Build111LiveTVAdapter.swift` from the accent and brand types downward — brand fallback and the inline fullscreen/PiP pill. The channel search field above that is already HayReel.
+- The tvOS checkout `~/.t3/projects/hayreel-tvos` was not edited. It still compiles its own copies of `Build111LiveTVHomeLayout.swift`, `Build111LiveTVWatchDetails.swift`, `LiveTVClassicNavigation.swift`, and `IPTVGuideLayout.swift`, and its Live TV UI still calls the Build 111 home-selection and watch-detail type names. iOS kept the `IPTVGuideLayout` public contract so that copy still matches. The other three iOS files no longer use those Build 111 type names, so the two checkouts have diverged there.
+- iOS still compiles `LiveTVHomeModel.swift` (home content state and Up Next selection), `IPTVGuideModel.swift`, `IPTVGuideBrowsing.swift`, and `IPTVModels.swift`. Those files still carry donor-adaptation comments. They were left because the tvOS target compiles the same roles and this pass did not have a safe way to retarget both apps.
+- Provider connect (`SiloMediaServerAdapter`, native Silo clients, `NativeSiloConnectView`, Jellyfin, IPTV add-provider) stays. Playback stays `PlaybackSource → PlaybackCoordinator → AetherEngine`. Cinematic loading and the fullscreen player controls were not rewritten.
 
-Legal notices in `Legal/Silo/` and `Legal/THIRD_PARTY_NOTICES.txt` stay. Provider adapters (`SiloMediaServerAdapter`, native Silo clients, `NativeSiloConnectView`) stay; they are optional server interoperability.
+Legal notices in `Legal/Silo/` and `Legal/THIRD_PARTY_NOTICES.txt` stay.
 
 ## Next
 
-Provider-backed Listen catalogs; Live TV channel watch as a push instead of `fullScreenCover` (needs a device pass); Live TV zap number entry / OSD; Sports Hub team-specific news deep link from Home. A story-caption feature, if it returns, is new HayReel work.
+Provider-backed Listen catalogs; device pass for the Live TV channel push (zap, Picture in Picture, dismiss when playback minimizes); Live TV zap number entry / OSD; Sports Hub team-specific news deep link from Home. A story-caption feature, if it returns, is new HayReel work. The tvOS Live TV domain copies named above are still the Build 111 types.

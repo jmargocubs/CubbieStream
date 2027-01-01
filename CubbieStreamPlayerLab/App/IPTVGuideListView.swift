@@ -1,43 +1,55 @@
 import SwiftUI
 
-// Adapted from Kyro-original LiveTVGuideListSupport.swift (jmargocubs/Kyro
-// @ 840a9406807043bf81a235b17f054ce6850efd02, original iOS Build 111):
-// one minute/revision-scoped, 96-row LRU and point-based
-// positioning instead of resolving offscreen row IDs.
-private final class IPTVGuideListEntryCache {
-    private var revision: Int?
-    private var minute: Int?
-    private var entries: [String: Entry] = [:]
+/// List-only cue cache. Not `IPTVGuideCellCache`. At most 96 entries, keyed by channel id.
+/// Dropped when the guide revision or the current minute changes. The least recently used entry
+/// is the oldest one evicted past 96.
+private final class GuideListCueCache {
+    static let capacity = 96
+
+    private struct Key: Equatable {
+        let revision: Int
+        let minute: Int
+    }
+
+    private var key: Key?
+    private var storage: [String: HayReelLiveTVGuideListEntry] = [:]
+    /// Most recently used first.
     private var recency: [String] = []
 
-    struct Entry {
-        var current: EPGProgram?
-        var next: EPGProgram?
-        var then: EPGProgram?
-    }
-
-    func entry(channel: IPTVChannel, revision: Int, now: Date, load: () -> [EPGProgram]) -> Entry {
-        let minute = Int(now.timeIntervalSinceReferenceDate / 60)
-        if self.revision != revision || self.minute != minute {
-            self.revision = revision
-            self.minute = minute
-            entries.removeAll(keepingCapacity: true)
+    func entry(for channel: IPTVChannel, revision: Int, now: Date,
+               programs: () -> [EPGProgram]) -> HayReelLiveTVGuideListEntry {
+        let key = Key(revision: revision, minute: Int(now.timeIntervalSince1970) / 60)
+        if key != self.key {
+            self.key = key
+            storage.removeAll(keepingCapacity: true)
             recency.removeAll(keepingCapacity: true)
         }
-        let result: Entry
-        if let cached = entries[channel.id] {
-            result = cached
-            recency.removeAll { $0 == channel.id }
-        } else {
-            let cue = HayReelLiveTVPresentation.guideNowCue(programs: load(), at: now)
-            result = Entry(current: cue.current, next: cue.upNext, then: cue.then)
-            entries[channel.id] = result
+        if let cached = storage[channel.id] {
+            touch(channel.id)
+            return cached
         }
-        recency.append(channel.id)
-        if recency.count > 96 { entries.removeValue(forKey: recency.removeFirst()) }
-        return result
+        let cue = HayReelLiveTVPresentation.guideNowCue(programs: programs(), at: now)
+        let made = HayReelLiveTVGuideListEntry(
+            currentTitle: cue.nowTitle.isEmpty ? nil : cue.nowTitle,
+            progress: cue.current == nil ? nil : cue.progress(at: now),
+            upcomingTitle: cue.upNext?.title,
+            upcomingStart: cue.upNext?.startDate,
+            thenTitle: cue.then?.title,
+            thenStart: cue.then?.startDate)
+        storage[channel.id] = made
+        touch(channel.id)
+        if storage.count > Self.capacity, let oldest = recency.popLast() {
+            storage.removeValue(forKey: oldest)
+        }
+        return made
+    }
+
+    private func touch(_ channelID: String) {
+        if let index = recency.firstIndex(of: channelID) { recency.remove(at: index) }
+        recency.insert(channelID, at: 0)
     }
 }
+
 struct IPTVGuideListView: View {
     let service: IPTVService
     let model: IPTVGuideModel
@@ -45,66 +57,94 @@ struct IPTVGuideListView: View {
     @Binding var position: ScrollPosition
     let playingChannelID: String?
     let onTune: (IPTVChannel) -> Void
-    @State private var entries = IPTVGuideListEntryCache()
+
+    @State private var cache = GuideListCueCache()
+    @State private var now = Date.now
     @State private var detail: IPTVGuideDetail?
-    @State private var pendingTune: IPTVChannel?
+    @State private var pendingWatch = IPTVGuideListPendingWatch()
 
     var body: some View {
-        let revision = service.guideRevision
-        TimelineView(.everyMinute) { context in
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(model.visibleRows) { channel in
-                        let entry = entries.entry(channel: channel, revision: revision, now: context.date) {
-                            service.programs(for: channel, from: context.date)
-                        }
-                        row(channel, entry: entry, now: context.date)
-                            .onAppear { model.rowAppeared(channel) }
+        list
+            .background(HayReelColor.background)
+            .background {
+                TimelineView(.everyMinute) { context in
+                    Color.clear.onChange(of: context.date, initial: true) { _, date in
+                        now = date
                     }
                 }
             }
-            .scrollPosition($position)
-            .scrollIndicators(.hidden)
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
-                tracker.listOffset = offset
+            .onChange(of: model.restoreRequest, initial: true) { _, request in
+                guard let request else { return }
+                Task { @MainActor in
+                    await Task.yield()
+                    guard model.restoreRequest == request else { return }
+                    tracker.restoredLeadingTime = request.leadingTime
+                    if let index = request.rowIndex {
+                        position.scrollTo(y: CGFloat(index) * LiveTVGuideRowAnchor.listHeight)
+                    }
+                    model.consumeRestore(request)
+                }
             }
-        }
-        .accessibilityIdentifier("iptv.guide.list")
-        .onChange(of: model.restoreRequest, initial: true) { _, request in
-            guard let request else { return }
-            tracker.restoredLeadingTime = request.leadingTime
-            if let index = request.rowIndex {
-                position.scrollTo(y: CGFloat(index) * LiveTVGuideRowAnchor.listHeight)
+            .sheet(item: $detail, onDismiss: tuneIfRequested) { item in
+                IPTVProgramDetailView(detail: item) {
+                    pendingWatch.channel = item.channel
+                    detail = nil
+                }
             }
-            model.consumeRestore(request)
-        }
-        .sheet(item: $detail, onDismiss: {
-            if let pendingTune { onTune(pendingTune); self.pendingTune = nil }
-        }) { detail in
-            IPTVProgramDetailView(detail: detail) {
-                pendingTune = detail.channel
-                self.detail = nil
-            }
-        }
     }
 
-    private func row(_ channel: IPTVChannel, entry: IPTVGuideListEntryCache.Entry, now: Date) -> some View {
-        Build111LiveTVEmbeddedGuideListRow(
-            channel: channel,
-            entry: Build111LiveTVEmbeddedGuideListEntry(
-                currentTitle: entry.current?.title,
-                progress: entry.current.map { IPTVGuideProgramText.progress($0, at: now) },
-                upcomingTitle: entry.next?.title,
-                upcomingStart: entry.next?.startDate,
-                thenTitle: entry.then?.title,
-                thenStart: entry.then?.startDate),
-            isPlaying: playingChannelID == channel.id, isGuideLoading: service.isLoading,
-            onTune: { onTune(channel) })
-            .equatable()
-            .frame(minHeight: LiveTVGuideRowAnchor.listHeight)
-            .contextMenu {
-                Button(model.favoriteIDs.contains(channel.id) ? "Remove from Favorites" : "Add to Favorites",
-                       systemImage: "star") { model.toggleFavorite(channel, service: service) }
+    private var list: some View {
+        let revision = service.guideRevision
+        let loading = isGuideLoading
+        return ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(model.visibleRows) { channel in
+                    let entry = cache.entry(for: channel, revision: revision, now: now) {
+                        service.programs(for: channel, from: now)
+                    }
+                    let isFavorite = model.favoriteIDs.contains(channel.id)
+                    HayReelLiveTVGuideListRow(
+                        channel: channel,
+                        entry: entry,
+                        isPlaying: playingChannelID == channel.id,
+                        isGuideLoading: loading,
+                        onTune: { onTune(channel) }
+                    )
+                    .equatable()
+                    .frame(minHeight: LiveTVGuideRowAnchor.listHeight)
+                    .contextMenu {
+                        Button {
+                            model.toggleFavorite(channel, service: service)
+                        } label: {
+                            Label(isFavorite ? "Remove Favorite" : "Add Favorite",
+                                  systemImage: isFavorite ? "star.slash" : "star")
+                        }
+                    }
+                    .onAppear { model.rowAppeared(channel) }
+                }
             }
+        }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+            tracker.listOffset = offset
+        }
+        .accessibilityIdentifier("iptv.guide.list")
     }
+
+    private var isGuideLoading: Bool {
+        if let progress = service.importProgress, progress.providerID == service.selectedProviderID, progress.guide == .loading {
+            return true
+        }
+        return service.guideStatus(for: service.selectedProviderID)?.state == .importing
+    }
+
+    private func tuneIfRequested() {
+        guard let channel = pendingWatch.channel else { return }
+        pendingWatch.channel = nil
+        onTune(channel)
+    }
+}
+
+private final class IPTVGuideListPendingWatch {
+    var channel: IPTVChannel?
 }

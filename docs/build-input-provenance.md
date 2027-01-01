@@ -100,22 +100,18 @@ the fallback iOS target's older Kyro X artwork does not supply a release tvOS ic
   `2b20c86d4706997380d14b48740f46420baf9818` and
   `db6b5d1befebc54e06f68dfcb30b66435464a7fc`, matching the two retained iOS Silo texts.
   That match does not establish permission coverage for the combined work.
-- **iOS replaced in this pass:** `Build111LiveTVAdapter.swift` search field from donor
-  `LiveTVViews.swift`, and `Build111LiveTVGuideListRow.swift` embedded list presentation
-  from donor `Guide/LiveTVGuideView.swift`. The new views use SwiftUI's rounded search
-  text field and linear progress view with existing channel artwork and HayReel EPG captions.
-  No donor source/assets were copied for these replacements. Provider paging/tuning, search
-  text/focus binding, clear/cancel, guide row identity, selected/loading states and accessibility
-  identifiers stay on the existing contracts. File/type names were retained to avoid touching callers.
-- **iOS still compiled:** `Build111LiveTVHome.swift`, `Build111LiveTVWatchDetailsView.swift`,
-  `Build111LiveTVWatchGuide.swift`, remaining branding/inline capsule pieces of
-  `Build111LiveTVAdapter.swift`, grid row/program cells in `IPTVGuideViews.swift`, list
-  support in `IPTVGuideListView.swift`, and original navigation/browse-row wiring in
-  `IPTVViews.swift`. Domain files including `Build111LiveTVHomeLayout.swift`,
-  `Build111LiveTVWatchDetails.swift`, `LiveTVClassicNavigation.swift` and embedded guide
-  geometry in `IPTVGuideLayout.swift` were not replaced. See
-  [the restoration mapping](live-tv-restoration.md). Retained watch/player-adjacent code
-  needs separate scope and focused acceptance checks; no protected player work was undertaken.
+- **iOS replaced in the 2027-01-01 search/list pass:** the channel search field and the
+  embedded guide list row. File names were kept at that time so callers did not move.
+- **iOS replaced in the later 2027-01-01 Live TV pass:** the remaining Build 111 Home,
+  watch details, watch guide, guide grid, guide list, shell, and chrome files were deleted
+  and rewritten. See [PROVENANCE.md](../PROVENANCE.md) for the new file names. Channel watch
+  is a navigation push. `IPTVGuideLayout.swift` was reimplemented with the same public types
+  and metrics. No donor tree was copied in that pass. This is not clearance.
+- **iOS still compiled with donor-adaptation comments:** `LiveTVHomeModel.swift`,
+  `IPTVGuideModel.swift`, `IPTVGuideBrowsing.swift`, and `IPTVModels.swift`. Playback,
+  cinematic loading, and player controls were not rewritten. See
+  [the restoration mapping](live-tv-restoration.md) for the historical file map; those
+  Build 111 view paths are no longer in the iOS target.
 - **Silo-derived passages in iOS:** the identified ones, including the artwork identity function
   and detail-page components, were rewritten on 2027-01-01; method and limits are in
   [PROVENANCE.md](../PROVENANCE.md). [Historical adaptation records](silo-agpl-compliance.md)
@@ -229,11 +225,11 @@ Focused iOS host command (Mac Catalyst standalone programs; no Simulator or devi
 ```sh
 scripts/run-host-tests.sh KyroXJellyfinTests KyroXConnectionTests SiloNativeAPIProbeTests \
   SiloCollectionsTests MediaServerAdapterTests KyroXEmbyTests PlaybackContractTests \
-  IPTVTests IPTVGuideTests IPTVGuideModelTests Build111LiveTVTests LiveTVClassicTests \
+  IPTVTests IPTVGuideTests IPTVGuideModelTests HayReelLiveTVTests LiveTVClassicTests \
   HayReelLiveTVPresentationTests
 ```
 
-The initial run passed 12 suites, including adapter identity and legacy credential checks
+The initial run passed 12 suites under the old `Build111LiveTVTests` name, including adapter identity and legacy credential checks
 and compilation of the real IPTV views. The unbundled app-model test initially aborted at
 system notification center initialization. The integration pass injects in-memory
 notification and credential stores for that host test; application callers retain the

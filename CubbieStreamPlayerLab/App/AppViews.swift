@@ -196,7 +196,8 @@ struct CubbieStreamRootView: View {
                 // `FullScreenPlaybackView` keeps its session in @State, which SwiftUI
                 // preserves across re-inits. A new episode is a new session, so the
                 // view must take a new identity or it keeps the stopped engine's surface.
-                FullScreenPlaybackView(model: session, playback: playback, service: model.libraryService)
+                FullScreenPlaybackView(model: session, playback: playback,
+                                       watchTogether: model.watchTogether, service: model.libraryService)
                     .id(ObjectIdentifier(session))
             }
         }
@@ -1020,8 +1021,10 @@ struct FullScreenPlaybackView: View {
     @State private var model: PlaybackViewModel
     let playback: PlaybackCoordinator
     let service: LibraryService?
+    // The cover is attached outside the tab tree's environment modifiers.
+    // Pass the existing store across the presentation boundary explicitly.
+    private let watchTogether: HayReelWatchTogetherStore
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(HayReelWatchTogetherStore.self) private var watchTogether
 #if DEBUG
     @State private var controls = PlayerControlState(delay: KyroFixtureMode.isEnabled ? .seconds(30) : .seconds(3))
 #else
@@ -1103,9 +1106,11 @@ struct FullScreenPlaybackView: View {
     @State private var seekSuppressionUntil = ContinuousClock.now
     @State private var lastObservedPlaybackTime: Double?
     @State private var upNextCountdownGeneration = 0
-    init(model: PlaybackViewModel, playback: PlaybackCoordinator, service: LibraryService? = nil) {
+    init(model: PlaybackViewModel, playback: PlaybackCoordinator,
+         watchTogether: HayReelWatchTogetherStore, service: LibraryService? = nil) {
         _model = State(initialValue: model)
         self.playback = playback
+        self.watchTogether = watchTogether
         self.service = service
     }
 

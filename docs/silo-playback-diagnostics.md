@@ -51,6 +51,17 @@ change profile selection, retry behavior, or the MediaBrowser path.
   password path remains available. This is not a temporary playback handoff;
   the separate tvOS shell does not gain a native Silo adapter from this change.
 
+### Build 27 fullscreen crash
+
+Four iPhone crash reports matched the Build 27 executable UUID. The failing
+thread traps in SwiftUICore during key-path/AttributeGraph evaluation while
+the player opens, rather than in a decoder frame. The reports do not include
+the assertion text. The fullscreen cover was attached outside the tab tree
+that supplied the non-optional Watch Together environment store. The cover
+now passes the same app-owned store explicitly to the fullscreen player.
+This removes that missing-environment trap without changing the player UI,
+engine, or session. Verification on the affected iPhone is still required.
+
 For a user-observed failure, filter the existing unified log to category
 `PlaybackTransport` (subsystem `com.cubbiestream.app`). Record one failed movie
 attempt and one failed episode attempt separately, matching the lines by time.

@@ -332,6 +332,7 @@ struct UnifiedDetailSheet: View {
     let item: UnifiedLibraryItem
     let runtime: UnifiedLibraryRuntime
     @Environment(\.dismiss) private var dismiss
+    @Environment(PlaybackCoordinator.self) private var playback
 
     var body: some View {
         NavigationStack {
@@ -356,5 +357,9 @@ struct UnifiedDetailSheet: View {
             }
         }
         .presentationDragIndicator(.visible)
+        // The mini player sits under this sheet.
+        .onChange(of: playback.presentation) { _, presentation in
+            if presentation == .mini { dismiss() }
+        }
     }
 }

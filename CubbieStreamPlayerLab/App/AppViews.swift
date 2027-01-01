@@ -25,6 +25,7 @@ struct CubbieStreamRootView: View {
     @State private var showsMode = MoviesMode.initial
     @State private var showsRootVisible = false
     @State private var showsCanMinimize = false
+    @State private var playerCovers = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -36,6 +37,15 @@ struct CubbieStreamRootView: View {
 
     private var showsStartup: Bool {
         model.selectedTab != .home && model.libraryService.isAuthenticated && !startupFinished && !hasHomeContent
+    }
+
+    /// The preparing splash stays up until the player window is opaque, so Home never flashes
+    /// through its fade. A session that has already played (expanded from mini) shows none.
+    private var splashItem: MediaItem? {
+        if let item = playback.preparingItem { return item }
+        guard playback.presentation == .fullscreen, !playerCovers,
+              playback.session?.hasPlayed != true else { return nil }
+        return playback.currentItem
     }
 
     private var unifiedSourcesKey: String {
@@ -132,7 +142,7 @@ struct CubbieStreamRootView: View {
                     .accessibilityHidden(true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            if let preparingItem = playback.preparingItem {
+            if let preparingItem = splashItem {
                 CinematicLoadingOverlay(style: .splash, item: preparingItem)
                     .ignoresSafeArea()
                     .zIndex(2)
@@ -188,19 +198,20 @@ struct CubbieStreamRootView: View {
         .task(id: notificationSyncKey) {
             await model.syncNotificationSchedules(iptv: iptv)
         }
-        .fullScreenCover(isPresented: Binding(
-            get: { playback.presentation == .fullscreen },
-            set: { if !$0 { playback.dismissFullscreen() } }
-        )) {
-            if let session = playback.session {
+        .background(PlayerWindowHost(
+            isPresented: { [playback] in playback.presentation == .fullscreen && playback.session != nil },
+            content: { [playback, model, scenePhase] in playback.session.map { session in
                 // `FullScreenPlaybackView` keeps its session in @State, which SwiftUI
                 // preserves across re-inits. A new episode is a new session, so the
                 // view must take a new identity or it keeps the stopped engine's surface.
                 FullScreenPlaybackView(model: session, playback: playback,
                                        watchTogether: model.watchTogether, service: model.libraryService)
                     .id(ObjectIdentifier(session))
-            }
-        }
+                    // The player window is a separate hierarchy, where the system value is unreliable.
+                    .environment(\.scenePhase, scenePhase)
+                    .tint(KyroTheme.highlight)
+            } },
+            onCoveredChange: { playerCovers = $0 }))
         .onChange(of: playback.currentLiveChannel?.id) { _, _ in
             syncLiveProgramSurface()
         }
@@ -1021,8 +1032,8 @@ struct FullScreenPlaybackView: View {
     @State private var model: PlaybackViewModel
     let playback: PlaybackCoordinator
     let service: LibraryService?
-    // The cover is attached outside the tab tree's environment modifiers.
-    // Pass the existing store across the presentation boundary explicitly.
+    // The player window has none of the app's environment objects.
+    // Pass the existing store across that boundary explicitly.
     private let watchTogether: HayReelWatchTogetherStore
     @Environment(\.scenePhase) private var scenePhase
 #if DEBUG

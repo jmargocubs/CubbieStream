@@ -94,6 +94,7 @@ struct HomeServiceBrowse: View {
     let cache: HomeAvailabilityCache
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(PlaybackCoordinator.self) private var playback
     @State private var selected: UnifiedLibraryItem?
     @State private var query = ""
     @State private var discovered: [UnifiedLibraryItem] = []
@@ -164,6 +165,10 @@ struct HomeServiceBrowse: View {
                 await loadBatch(generation: runtime.catalogGeneration)
             }
             .onChange(of: query) { _, _ in visibleCount = 60 }
+            // The mini player sits under this sheet.
+            .onChange(of: playback.presentation) { _, presentation in
+                if presentation == .mini { dismiss() }
+            }
         }
     }
 

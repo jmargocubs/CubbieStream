@@ -52,17 +52,15 @@ final class PlaybackCoordinator {
 
     var presentation: PlaybackPresentation { state.presentation }
 
-    /// Every presentation change goes through here so the orientation request
-    /// is issued in the same turn as the change, before the player is shown.
+    /// Orientation is not requested here: `PlayerWindowHost` rotates once its window covers the app.
     private func changePresentation(_ change: (inout PlaybackSessionState) -> Void) {
         let old = presentation
         var probe = state
         change(&probe)
         withPresentationTransaction(from: old, to: probe.presentation) { change(&state) }
-        OrientationController.shared.apply(PlayerOrientationPolicy.request(from: old, to: presentation))
     }
 
-    /// Runs a presentation change without the cover's slide when fullscreen is involved.
+    /// Runs a presentation change without implicit animation when fullscreen is involved.
     private func withPresentationTransaction(from old: PlaybackPresentation, to new: PlaybackPresentation,
                                              _ body: () -> Void) {
         guard !PresentationAnimationPolicy.animates(from: old, to: new) else { body(); return }
@@ -186,13 +184,7 @@ final class PlaybackCoordinator {
         withPresentationTransaction(from: oldPresentation, to: presentation) {
             began = state.begin(mediaID: itemID, presentation: presentation)
         }
-        guard began else {
-            OrientationController.shared.apply(
-                PlayerOrientationPolicy.request(from: oldPresentation, to: self.presentation))
-            return
-        }
-        OrientationController.shared.apply(
-            PlayerOrientationPolicy.request(from: oldPresentation, to: self.presentation))
+        guard began else { return }
         startTask?.cancel()
         session?.onRemoteStateChange = nil
         session?.stop()
@@ -245,10 +237,6 @@ final class PlaybackCoordinator {
             pictureInPictureManager.stopForInlineRestoration()
         }
         changePresentation { $0.expand() }
-    }
-
-    func dismissFullscreen() {
-        changePresentation { $0.dismissFullscreen() }
     }
 
     func refreshPictureInPicture() {

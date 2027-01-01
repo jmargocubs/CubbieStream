@@ -1243,6 +1243,10 @@ struct IPTVChannelDetailView: View {
         // Falls back to the panel's per-channel guide when the XMLTV export has nothing for this channel.
         .task(id: activeChannel.id) { await service.loadShortGuide(for: activeChannel) }
         .task(id: channel.id) { play(channel) }
+        // The mini player sits under this cover.
+        .onChange(of: playback.presentation) { _, presentation in
+            if presentation == .mini { dismiss() }
+        }
         .onDisappear {
             controlsTask?.cancel()
             if playback.presentation == .inline { playback.minimize() }

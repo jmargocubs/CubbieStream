@@ -172,6 +172,8 @@ final class AetherPlaybackEngine: StreamPlaybackEngine {
             case .ended: self.diagnostics.state = .stopped; self.diagnostics.streamPhase = .normal
             case .error:
                 self.diagnostics.streamPhase = .normal
+                PlaybackRouteReport.shared.recordEngineStateFailure(code: self.player.errorInfo?.underlyingCode,
+                                                                   ffmpegCode: self.player.errorInfo?.ffmpegErrorCode)
                 let kind = self.player.errorInfo?.kind.rawValue ?? "unknown"
                 let code = self.player.errorInfo?.underlyingCode.map { ", code \($0)" } ?? ""
                 self.diagnostics.lastError = "Playback error (\(kind)\(code))."
@@ -231,12 +233,20 @@ final class AetherPlaybackEngine: StreamPlaybackEngine {
         let isHLS = container == "hls" || container == "m3u8"
             || source.url.pathExtension.lowercased() == "m3u8"
             || source.mode == .transcoding
-        PlaybackStartupTrace.event("aether_load_route_\(isHLS ? "native_hls" : "probe")_\(container)")
-        try await player.load(url: source.url, startPosition: startPosition,
-                              options: .init(httpHeaders: source.httpHeaders,
-                                             isLive: source.isLive,
-                                             nativeRemoteHLS: isHLS,
-                                             autoplay: false))
+        let stage: PlaybackRouteReport.Stage = isHLS ? .stream_load_hls : .stream_load_probe
+        PlaybackStartupTrace.event(isHLS ? "aether_load_route_native_hls" : "aether_load_route_probe")
+        PlaybackRouteReport.shared.record(.aether, stage, .started)
+        do {
+            try await player.load(url: source.url, startPosition: startPosition,
+                                  options: .init(httpHeaders: source.httpHeaders,
+                                                 isLive: source.isLive,
+                                                 nativeRemoteHLS: isHLS,
+                                                 autoplay: false))
+            PlaybackRouteReport.shared.record(.aether, stage, .ready)
+        } catch {
+            PlaybackRouteReport.shared.recordFailure(.aether, stage, error: error)
+            throw error
+        }
     }
 
     func play() { player.play() }

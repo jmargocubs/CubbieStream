@@ -6,8 +6,6 @@ import UIKit
 @MainActor enum PlaybackStartupTrace {
     private static let logger = Logger(subsystem: "com.cubbiestream.app", category: "PlaybackStartup")
     private static var tappedAt: UInt64?
-    /// Starts a trace. Every playback start resolves its source through
-    /// `LibraryService.playbackSource(for:)`, which calls this, so all entry points are covered.
     /// Last playback phase, persisted so a hard crash during startup still
     /// leaves a breadcrumb readable in Settings → Diagnostics after relaunch.
     static var lastPhase: String? {

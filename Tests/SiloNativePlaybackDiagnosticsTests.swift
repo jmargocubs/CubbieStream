@@ -84,6 +84,25 @@ struct SiloNativePlaybackDiagnosticsTests {
         precondition(report.snapshot().first?.contains("status=408") == true)
         report.clear()
         precondition(report.snapshot().isEmpty)
+        do {
+            _ = try await report.resolveSource(kind: .movie) {
+                report.recordFailure(.silo_native_v2, .native_item_detail, error: SiloNativeCollectionsError.httpStatus(422))
+                throw JellyfinAPIError.decodingFailed(endpoint: "fixture-token", details: "secret body")
+            } as Int
+            preconditionFailure("Expected the original lookup error")
+        } catch JellyfinAPIError.decodingFailed {}
+        _ = await report.resolveSource(kind: .episode) { 1 }
+        report.record(.aether, .stream_load_probe, .started)
+        report.recordEngineStateFailure(code: -1, ffmpegCode: -2)
+        precondition(report.snapshot() == [
+            "route=app stage=source_resolution result=started kind=movie",
+            "route=silo_native_v2 stage=native_item_detail result=failed status=422",
+            "route=app stage=source_resolution result=failed problem=invalid_response",
+            "route=app stage=source_resolution result=started kind=episode",
+            "route=app stage=source_resolution result=ready",
+            "route=aether stage=stream_load_probe result=started",
+            "route=aether stage=engine_state result=failed code=-1 ffmpeg_code=-2"
+        ])
         print("Silo native playback diagnostic tests passed")
     }
 }

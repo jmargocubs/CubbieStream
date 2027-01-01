@@ -151,9 +151,13 @@ final class PlaybackCoordinator {
     func prepareSource(for item: MediaItem,
                        resolve: @MainActor () async throws -> PlaybackSource) async throws -> PlaybackSource {
         beginSourcePreparation(for: item)
+        PlaybackStartupTrace.begin(itemKind: item.kind.rawValue)
         do {
-            return try await resolve()
+            return try await PlaybackRouteReport.shared.resolveSource(kind: item.kind, resolve)
         } catch {
+            if !(error is CancellationError), !Task.isCancelled {
+                PlaybackStartupTrace.event("source_resolution_failed")
+            }
             cancelSourcePreparation(itemID: item.id)
             throw error
         }

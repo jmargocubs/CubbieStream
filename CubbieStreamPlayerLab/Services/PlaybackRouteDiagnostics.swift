@@ -2,8 +2,13 @@ import Foundation
 
 /// A separate, session-only export. No raw log lines or server-supplied strings enter it.
 final class PlaybackRouteReport: @unchecked Sendable {
-    enum Route: String { case silo_native_v2, mediabrowser_silo_compat, mediabrowser_jellyfin }
-    enum Stage: String { case capabilities_response, playback_start_response, playback_info_response }
+    enum Route: String { case app, silo_native_v2, mediabrowser_silo_compat, mediabrowser_jellyfin, aether }
+    enum Stage: String {
+        case source_resolution, native_session, native_item_detail, native_version_selection
+        case capabilities_response, playback_start_response, playback_info_response
+        case stream_load_hls, stream_load_probe, engine_state
+    }
+    enum Result: String { case started, ready, cancelled, no_playable_version }
 
     static let shared = PlaybackRouteReport()
     private let lock = NSLock()
@@ -17,6 +22,64 @@ final class PlaybackRouteReport: @unchecked Sendable {
 
     func recordNoResponse(_ route: Route, _ stage: Stage) {
         append("route=\(route.rawValue) stage=\(stage.rawValue) result=no_http_response")
+    }
+
+    func record(_ route: Route, _ stage: Stage, _ result: Result) {
+        append("route=\(route.rawValue) stage=\(stage.rawValue) result=\(result.rawValue)")
+    }
+
+    func recordFailure(_ route: Route, _ stage: Stage, error: Error) {
+        let detail: String
+        switch error {
+        case is CancellationError, URLError.cancelled:
+            record(route, stage, .cancelled)
+            return
+        case SiloNativeCollectionsError.httpStatus(let status), JellyfinAPIError.requestFailed(let status),
+             IPTVError.requestFailed(let status):
+            detail = "status=\(status)"
+        case SiloNativeCollectionsError.unauthorized, MediaServerError.unauthorized, JellyfinAPIError.unauthorized:
+            detail = "problem=unauthorized"
+        case SiloNativeCollectionsError.invalidEndpoint, JellyfinAPIError.invalidServerURL:
+            detail = "problem=invalid_endpoint"
+        case SiloNativeCollectionsError.profileRequired:
+            detail = "problem=profile_required"
+        case JellyfinAPIError.forbidden:
+            detail = "status=403"
+        case is DecodingError, SiloNativeCollectionsError.invalidResponse, JellyfinAPIError.decodingFailed:
+            detail = "problem=invalid_response"
+        case MediaServerError.unsupportedOperation:
+            detail = "problem=unsupported_operation"
+        case let network as URLError:
+            detail = "problem=network code=\(network.code.rawValue)"
+        default:
+            detail = "problem=unclassified"
+        }
+        append("route=\(route.rawValue) stage=\(stage.rawValue) result=failed \(detail)")
+    }
+
+    func recordEngineStateFailure(code: Int?, ffmpegCode: Int?) {
+        let codeField = code.map { " code=\($0)" } ?? ""
+        let ffmpegField = ffmpegCode.map { " ffmpeg_code=\($0)" } ?? ""
+        append("route=aether stage=engine_state result=failed\(codeField)\(ffmpegField)")
+    }
+
+    @MainActor
+    func resolveSource<T>(kind: MediaKind, _ resolve: @MainActor () async throws -> T) async rethrows -> T {
+        let label = switch kind {
+        case .movie: "movie"
+        case .series: "series"
+        case .episode: "episode"
+        case .live: "live"
+        }
+        append("route=app stage=source_resolution result=started kind=\(label)")
+        do {
+            let value = try await resolve()
+            record(.app, .source_resolution, .ready)
+            return value
+        } catch {
+            recordFailure(.app, .source_resolution, error: error)
+            throw error
+        }
     }
 
     private func append(_ event: String) {

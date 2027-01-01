@@ -12,6 +12,11 @@ movie or episode, then return and choose **Copy Playback Route Report** or
 **Share Playback Route Report**. Label the report movie or episode; do not include
 the title. Repeat separately for the other kind. This is the playback-only export,
 not the general diagnostic report. It stores only the latest 32 events in memory.
+The **Capture Diagnostics** switch does not control Playback Routes. Keep the
+app running between the attempt and the export. Build 25 logged only selected
+provider HTTP responses; an empty report therefore does not rule out a failure.
+The expanded report marks source lookup and stream loading, and distinguishes
+native session, item-detail, and version-selection failures before Playback Start.
 
 For a user-observed failure, filter the existing unified log to category
 `PlaybackTransport` (subsystem `com.cubbiestream.app`). Record one failed movie

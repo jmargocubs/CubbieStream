@@ -15,7 +15,8 @@ struct DiagnosticsView: View {
         let version = PlaybackTransportDiagnosticToken.version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
         let build = PlaybackTransportDiagnosticToken.version(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
         let os = ProcessInfo.processInfo.operatingSystemVersion
-        return (["HayReel Playback Route Report · \(version) (\(build)) · iOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"] + playbackRoutes)
+        let events = playbackRoutes.isEmpty ? ["No playback events recorded in this app session."] : playbackRoutes
+        return (["HayReel Playback Route Report · \(version) (\(build)) · iOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"] + events)
             .joined(separator: "\n")
     }
 
@@ -38,18 +39,11 @@ struct DiagnosticsView: View {
             }
             Section {
                 if playbackRoutes.isEmpty {
-                    Text("No provider playback responses recorded yet.")
+                    Text("No playback events recorded in this app session.")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(playbackRoutes.indices, id: \.self) { index in
                         Text(playbackRoutes[index]).font(.caption.monospaced()).textSelection(.enabled)
-                    }
-                    Button(copiedPlaybackRoutes ? "Playback Report Copied" : "Copy Playback Route Report") {
-                        UIPasteboard.general.string = playbackReport
-                        copiedPlaybackRoutes = true
-                    }
-                    ShareLink(item: playbackReport) {
-                        Label("Share Playback Route Report", systemImage: "square.and.arrow.up")
                     }
                     Button("Clear Playback Routes", role: .destructive) {
                         PlaybackRouteReport.shared.clear()
@@ -57,10 +51,18 @@ struct DiagnosticsView: View {
                         copiedPlaybackRoutes = false
                     }
                 }
+                Button(copiedPlaybackRoutes ? "Playback Report Copied" : "Copy Playback Route Report") {
+                    playbackRoutes = PlaybackRouteReport.shared.snapshot()
+                    UIPasteboard.general.string = playbackReport
+                    copiedPlaybackRoutes = true
+                }
+                ShareLink(item: playbackReport) {
+                    Label("Share Playback Route Report", systemImage: "square.and.arrow.up")
+                }
             } header: {
                 Text("Playback Routes")
             } footer: {
-                Text("For a playback error, try one movie or episode, then copy this report and say which kind you tried. Clear between attempts. Reports stay in memory and exclude titles, URLs, IDs, and credentials.")
+                Text("Playback recording is always on and separate from the capture switch below. Try one title, then copy this report without quitting the app. Reports exclude titles, URLs, IDs, and credentials.")
             }
             Section {
                 Toggle("Capture Diagnostics", isOn: $enabled)

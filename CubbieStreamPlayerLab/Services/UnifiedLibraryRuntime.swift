@@ -1344,15 +1344,38 @@ final class UnifiedLibraryRuntime {
         if let (adapter, session) = serverSessions[availability.providerID] {
             return try await adapter.playbackSource(session: session, itemID: availability.providerItemID)
         }
-        if let native = try await activeNativeSession(for: availability.providerID),
-           let url = URL(string: native.serverURL) {
-            let client = try SiloNativeCollectionsClient(serverURL: url)
-            let identity = try SiloNativeIdentity(accountID: native.accountID, profileID: native.profileID,
+        let report = PlaybackRouteReport.shared
+        let native: SiloNativeSession?
+        do {
+            native = try await activeNativeSession(for: availability.providerID)
+        } catch {
+            report.recordFailure(.silo_native_v2, .native_session, error: error)
+            throw error
+        }
+        if let native, let url = URL(string: native.serverURL) {
+            let client: SiloNativeCollectionsClient
+            let identity: SiloNativeIdentity
+            do {
+                client = try SiloNativeCollectionsClient(serverURL: url)
+                identity = try SiloNativeIdentity(accountID: native.accountID, profileID: native.profileID,
                                                   profileToken: native.profileToken)
-            let detail = try await client.detail(itemID: availability.providerItemID,
+            } catch {
+                report.recordFailure(.silo_native_v2, .native_session, error: error)
+                throw error
+            }
+            let detail: SiloNativeCollectionsClient.NativeDetail
+            do {
+                detail = try await client.detail(itemID: availability.providerItemID,
                                                  bearer: native.accessToken, identity: identity)
+            } catch {
+                report.recordFailure(.silo_native_v2, .native_item_detail, error: error)
+                throw error
+            }
             guard let version = detail.versions.first(where: { $0.fileID == detail.lastFileID }) ?? detail.versions.first
-            else { throw MediaServerError.unsupportedOperation }
+            else {
+                report.record(.silo_native_v2, .native_version_selection, .no_playable_version)
+                throw MediaServerError.unsupportedOperation
+            }
             let plan = try await client.startPlayback(fileID: version.fileID, profileID: native.profileID,
                 bearer: native.accessToken, identity: identity, startSeconds: detail.resumeSeconds)
             let reporter = NativeSiloPlaybackReporter(providerID: availability.providerID,

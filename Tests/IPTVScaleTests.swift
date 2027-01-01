@@ -135,16 +135,24 @@ struct IPTVScaleTests {
         let messy = dir.appendingPathComponent("messy.json")
         write(#"[{"stream_id":1,"name":"A"},{"stream_id":"2","name":"B"},{"stream_id":2,"name":"B dup"},{"name":"no id"},{"stream_id":3},{"stream_id":4,"name":"D"},"junk",{"stream_id":5,"name":"E"}]"#, to: messy)
         let small = IPTVVODStore(directory: dir, providerID: UUID(), kind: .movie)
-        let messySummary = try small.build(from: messy, kind: .movie, limit: 3)
-        try expect(messySummary.entries == 3 && messySummary.hitEntryLimit && messySummary.duplicatesDropped == 1
+        let messySummary = try small.build(from: messy, kind: .movie, limit: 4)
+        try expect(messySummary.entries == 4 && !messySummary.hitEntryLimit && messySummary.duplicatesDropped == 1
                      && messySummary.skippedInvalid == 2, "\(messySummary)")
         let idsBefore = try small.page(startIndex: 0, limit: 10).records.map(\.id)
-        _ = try small.build(from: messy, kind: .movie, limit: 3)
-        try expect(idsBefore == [1, 2, 4] && idsBefore == (try small.page(startIndex: 0, limit: 10).records.map(\.id)))
+        _ = try small.build(from: messy, kind: .movie, limit: 4)
+        try expect(idsBefore == [1, 2, 4, 5] && idsBefore == (try small.page(startIndex: 0, limit: 10).records.map(\.id)))
+        // A capped or unfinished import must never overwrite a complete catalog.
+        let incompleteCatalog = dir.appendingPathComponent("incomplete-catalog.json")
+        write(#"[{"stream_id":7,"name":"Not a complete catalog"},"#, to: incompleteCatalog)
+        for (source, cap) in [(messy, 3), (incompleteCatalog, 4)] {
+            do { _ = try small.build(from: source, kind: .movie, limit: cap); fatalError("partial catalog replaced the good index") }
+            catch IPTVError.unsupportedResponse { }
+            try expect(idsBefore == (try small.page(startIndex: 0, limit: 10).records.map(\.id)))
+        }
         let allInvalid = dir.appendingPathComponent("invalid.json"); write(#"[{"x":1},{"y":2}]"#, to: allInvalid)
         do { _ = try small.build(from: allInvalid, kind: .movie); fatalError("all-invalid list must not replace a good index") }
         catch IPTVError.unsupportedResponse { }
-        try expect(try small.count() == 3, "failed build leaves the previous index")
+        try expect(try small.count() == 4, "failed build leaves the previous index")
 
         // Item IDs and mapping.
         let record = first.records[0]
@@ -162,13 +170,20 @@ struct IPTVScaleTests {
 
         // MARK: XMLTV: window, wanted channels, caps, truncation
         let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMddHHmmss"
         func stamp(_ offsetHours: Double) -> String {
             let date = now.addingTimeInterval(offsetHours * 3600)
-            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(secondsFromGMT: 0)
-            f.dateFormat = "yyyyMMddHHmmss"; return f.string(from: date) + " +0000"
+            return formatter.string(from: date) + " +0000"
+        }
+        let description = String(repeating: "d", count: 600)
+        func programmeXML(_ channel: String, start: String, stop: String, title: String) -> String {
+            #"<programme start="\#(start)" stop="\#(stop)" channel="\#(channel)"><title>\#(title)</title><desc>\#(description)</desc></programme>"#
         }
         func programme(_ channel: String, _ from: Double, _ to: Double, _ title: String) -> String {
-            #"<programme start="\#(stamp(from))" stop="\#(stamp(to))" channel="\#(channel)"><title>\#(title)</title><desc>\#(String(repeating: "d", count: 600))</desc></programme>"#
+            programmeXML(channel, start: stamp(from), stop: stamp(to), title: title)
         }
         let guideFile = dir.appendingPathComponent("guide.xml")
         var xml = #"<?xml version="1.0"?><tv><channel id="a.us"><display-name>Alpha</display-name></channel><channel id="zz9"><display-name>Beta HD</display-name></channel><channel id="x.us"><display-name>Nobody</display-name></channel>"#
@@ -203,9 +218,12 @@ struct IPTVScaleTests {
         let out = try FileHandle(forWritingTo: bigGuide)
         try out.write(contentsOf: Data("<tv>".utf8))
         for channel in 0..<26_000 { try out.write(contentsOf: Data(#"<channel id="c\#(channel)"><display-name>Channel \#(channel)</display-name></channel>"#.utf8)) }
+        let schedule = (-6...24).map { stamp(Double($0)) }
         for channel in 0..<26_000 {
             var block = ""
-            for slot in 0..<30 { block += programme("c\(channel)", Double(slot) - 6, Double(slot) - 5, "P\(channel)-\(slot)") }
+            for slot in 0..<30 {
+                block += programmeXML("c\(channel)", start: schedule[slot], stop: schedule[slot + 1], title: "P\(channel)-\(slot)")
+            }
             try out.write(contentsOf: Data(block.utf8))
         }
         try out.write(contentsOf: Data("</tv>".utf8))

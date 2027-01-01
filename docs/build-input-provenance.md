@@ -30,6 +30,13 @@ not evidence of playback on a particular device or a performance result.
   release clearance: verify exact linked inputs, complete third-party notices,
   corresponding source, asset rights and relinking terms before public release.
 
+The IPTV scale failure below was a stale test: it expected a capped catalog
+to replace the index, whereas the current importer deliberately rejects a
+capped or truncated refresh to protect the last complete catalog. The updated
+host suite passed the 200,000-title and 26,000-channel tests and verifies that
+both rejected refreshes leave the complete index intact. No IPTV production
+limit or queue behavior was changed.
+
 Engineering inventory, not legal clearance (2027-01-01). Scope: iOS Build 24 baseline
 `0d81b18`, working base `d1205a4` and this iOS workstream; tvOS `bcdac99` baseline plus
 the lead's notice-resource follow-up `60c971c`. Evidence is target membership, checked-out

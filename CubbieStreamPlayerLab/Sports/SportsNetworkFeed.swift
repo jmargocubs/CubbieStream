@@ -757,9 +757,8 @@ enum SportsFeedMatcher {
                 continue
             }
             bestByChannel[channelKey] = scored
-            if bestByChannel.count >= 24 { break }
         }
-        return bestByChannel.values.sorted(by: preferredOrder)
+        return Array(bestByChannel.values.sorted(by: preferredOrder).prefix(24))
     }
 
     /// Stable Watch order: higher confidence first, then HD-like names, then channel name.
@@ -768,7 +767,12 @@ enum SportsFeedMatcher {
         let leftHD = looksEnhanced(lhs.channel.name)
         let rightHD = looksEnhanced(rhs.channel.name)
         if leftHD != rightHD { return leftHD && !rightHD }
-        return lhs.channel.name.localizedCaseInsensitiveCompare(rhs.channel.name) == .orderedAscending
+        let order = lhs.channel.name.localizedCaseInsensitiveCompare(rhs.channel.name)
+        if order != .orderedSame { return order == .orderedAscending }
+        if lhs.channel.providerID != rhs.channel.providerID {
+            return lhs.channel.providerID.uuidString < rhs.channel.providerID.uuidString
+        }
+        return lhs.channel.id < rhs.channel.id
     }
 
     private static func score(

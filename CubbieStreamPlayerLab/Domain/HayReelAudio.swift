@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Audiobooks and podcasts for HayReel on iPhone.
 /// Behavior-first Listen hub: shelves, continue listening, chapter/episode detail, favorites,
@@ -152,6 +153,192 @@ struct HayReelPodcastEpisode: Identifiable, Codable, Equatable, Sendable {
 
     var publishedLabel: String {
         publishedAt.formatted(date: .abbreviated, time: .omitted)
+    }
+}
+
+/// Parsed, public RSS podcast catalog. This is metadata ingestion only; it does not
+/// imply that a feed or enclosure is licensed, safe, or available for playback.
+struct HayReelPodcastFeedImport: Sendable {
+    let show: HayReelPodcastShow
+    let episodes: [HayReelPodcastEpisode]
+}
+
+enum HayReelPodcastFeedError: Error, Equatable {
+    case invalidFeedURL
+    case tooLarge
+    case malformedXML
+    case missingChannelTitle
+}
+
+/// Minimal RSS 2.0 parser for public podcast feeds. Bounded input and item counts
+/// keep a malformed or unexpectedly large feed from becoming unbounded app state.
+enum HayReelPodcastRSS {
+    static let maximumFeedBytes = 4 * 1024 * 1024
+    static let maximumEpisodes = 200
+
+    static func parse(_ data: Data, feedURL: URL) throws -> HayReelPodcastFeedImport {
+        guard feedURL.scheme?.lowercased() == "https", feedURL.host != nil,
+              feedURL.user == nil, feedURL.password == nil else {
+            throw HayReelPodcastFeedError.invalidFeedURL
+        }
+        guard data.count <= maximumFeedBytes else { throw HayReelPodcastFeedError.tooLarge }
+        var components = URLComponents(url: feedURL, resolvingAgainstBaseURL: false)
+        components?.fragment = nil
+        guard let feedIdentity = components?.string else { throw HayReelPodcastFeedError.invalidFeedURL }
+        let showID = "podcast-rss|\(fingerprint(feedIdentity))"
+        let delegate = ParserDelegate(showID: showID)
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        parser.shouldResolveExternalEntities = false
+        guard parser.parse(), delegate.validRSSRoot, delegate.validChannel else {
+            throw HayReelPodcastFeedError.malformedXML
+        }
+        guard let title = delegate.channelTitle?.trimmedNonempty else {
+            throw HayReelPodcastFeedError.missingChannelTitle
+        }
+        let show = HayReelPodcastShow(
+            id: showID,
+            title: String(title.prefix(500)),
+            publisher: String((delegate.channelAuthor?.trimmedNonempty ?? title).prefix(500)),
+            overview: delegate.channelDescription?.trimmedNonempty.map { String($0.prefix(4_000)) },
+            genres: [], accent: "podcast", episodeIDs: delegate.episodes.map(\.id)
+        )
+        return HayReelPodcastFeedImport(show: show, episodes: delegate.episodes)
+    }
+
+    private static func fingerprint(_ value: String) -> String {
+        SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private final class ParserDelegate: NSObject, XMLParserDelegate {
+        private struct Item {
+            var title: String?
+            var guid: String?
+            var enclosure: String?
+            var description: String?
+            var published: String?
+            var duration: String?
+        }
+
+        let showID: String
+        var validRSSRoot = false
+        var validChannel = false
+        var channelTitle: String?
+        var channelAuthor: String?
+        var channelDescription: String?
+        var episodes: [HayReelPodcastEpisode] = []
+        private var currentItem: Item?
+        private var element = ""
+        private var text = ""
+        private var stack: [String] = []
+        private var seenEpisodeIDs = Set<String>()
+
+        init(showID: String) { self.showID = showID }
+
+        func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
+                    qualifiedName qName: String?, attributes: [String: String]) {
+            element = (qName ?? name).lowercased()
+            text = ""
+            if stack.isEmpty { validRSSRoot = element == "rss" }
+            if element == "channel", stack == ["rss"] { validChannel = true }
+            stack.append(element)
+            if element == "item", stack == ["rss", "channel", "item"] { currentItem = Item() }
+            if element == "enclosure", stack == ["rss", "channel", "item", "enclosure"], var item = currentItem {
+                item.enclosure = attributes["url"]
+                currentItem = item
+            }
+        }
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) { text += string }
+        func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+            if let value = String(data: CDATABlock, encoding: .utf8) { text += value }
+        }
+
+        func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?,
+                    qualifiedName qName: String?) {
+            let key = (qName ?? name).lowercased()
+            let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let directItemField = stack.count == 4 && stack.starts(with: ["rss", "channel", "item"])
+            if key == "item", stack == ["rss", "channel", "item"], let item = currentItem {
+                finish(item)
+                currentItem = nil
+            } else if var item = currentItem, directItemField {
+                switch key {
+                case "title": item.title = value
+                case "guid": item.guid = value
+                case "description", "itunes:summary", "content:encoded":
+                    if item.description == nil { item.description = value }
+                case "pubdate": item.published = value
+                case "itunes:duration": item.duration = value
+                default: break
+                }
+                currentItem = item
+            } else if stack.count == 3 && stack.starts(with: ["rss", "channel"]) {
+                switch key {
+                case "title": if channelTitle == nil { channelTitle = value }
+                case "itunes:author", "managingeditor": if channelAuthor == nil { channelAuthor = value }
+                case "description", "itunes:summary": if channelDescription == nil { channelDescription = value }
+                default: break
+                }
+            }
+            text = ""
+            if !stack.isEmpty { stack.removeLast() }
+        }
+
+        private func finish(_ item: Item) {
+            guard episodes.count < HayReelPodcastRSS.maximumEpisodes,
+                  let title = item.title?.trimmedNonempty,
+                  let enclosureText = item.enclosure,
+                  let enclosure = URL(string: enclosureText),
+                  enclosure.scheme?.lowercased() == "https", enclosure.host != nil,
+                  enclosure.user == nil, enclosure.password == nil else { return }
+            guard let parsedDuration = Self.duration(item.duration) else { return }
+            let stableKey = item.guid?.trimmedNonempty ?? enclosure.absoluteString
+            let episodeID = "\(showID)|episode|\(HayReelPodcastRSS.fingerprint(stableKey))"
+            guard seenEpisodeIDs.insert(episodeID).inserted else { return }
+            let date = Self.date(item.published) ?? .distantPast
+            episodes.append(HayReelPodcastEpisode(
+                id: episodeID, showID: showID,
+                showTitle: String((channelTitle ?? "Podcast").prefix(500)),
+                title: String(title.prefix(500)), subtitle: "", overview: item.description.map { String($0.prefix(4_000)) },
+                publishedAt: date, durationSeconds: parsedDuration, accent: "podcast",
+                resumePositionSeconds: 0, isPlayed: false, streamURL: enclosure
+            ))
+        }
+
+        private static func date(_ string: String?) -> Date? {
+            guard let string else { return nil }
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+            return formatter.date(from: string)
+        }
+
+        private static func duration(_ string: String?) -> TimeInterval? {
+            guard let string, !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return 0 }
+            let parts = string.split(separator: ":", omittingEmptySubsequences: false)
+            let value: TimeInterval
+            if parts.count == 1 {
+                guard let seconds = TimeInterval(parts[0]), seconds.isFinite, seconds >= 0 else { return nil }
+                value = seconds
+            } else {
+                guard (2...3).contains(parts.count) else { return nil }
+                let components = parts.compactMap { TimeInterval($0) }
+                guard components.count == parts.count,
+                      components.allSatisfy({ $0.isFinite && $0 >= 0 }),
+                      components.dropFirst().allSatisfy({ $0 < 60 }) else { return nil }
+                value = components.reduce(0) { $0 * 60 + $1 }
+            }
+            return value.isFinite ? value : nil
+        }
+    }
+}
+
+private extension String {
+    var trimmedNonempty: String? {
+        let value = trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
     }
 }
 

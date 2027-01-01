@@ -125,6 +125,24 @@ final class HayReelListenStore {
         defaults.set(preview, forKey: HayReelAudioPresentation.usingPreviewKey)
     }
 
+    /// Adds or refreshes one public RSS show without replacing audiobooks or other
+    /// podcast sources. Stable RSS IDs let the existing resume/favorite stores reattach.
+    @discardableResult
+    func importPodcastFeed(data: Data, feedURL: URL) throws -> HayReelPodcastShow {
+        let imported = try HayReelPodcastRSS.parse(data, feedURL: feedURL)
+        var shows = podcastShows.filter { $0.id != imported.show.id }
+        shows.append(imported.show)
+        let episodes = podcastEpisodes.filter { $0.showID != imported.show.id } + imported.episodes
+        applyCatalog(
+            audiobooks: audiobooks,
+            podcastShows: shows,
+            podcastEpisodes: episodes,
+            preview: false
+        )
+        statusMessage = nil
+        return imported.show
+    }
+
     func toggleAudiobookFavorite(_ id: String) {
         if !favoriteAudiobookIDs.insert(id).inserted {
             favoriteAudiobookIDs.remove(id)
@@ -219,14 +237,12 @@ final class HayReelListenStore {
     }
 
     func updatePodcastProgress(episodeID: String, positionSeconds: TimeInterval) {
-        guard let index = podcastEpisodes.firstIndex(where: { $0.id == episodeID }) else { return }
+        guard positionSeconds.isFinite,
+              let index = podcastEpisodes.firstIndex(where: { $0.id == episodeID }) else { return }
         var episode = podcastEpisodes[index]
-        episode.resumePositionSeconds = min(max(positionSeconds, 0), episode.durationSeconds)
-        if episode.resumePositionSeconds >= episode.durationSeconds * 0.95 {
-            episode.isPlayed = true
-        } else {
-            episode.isPlayed = false
-        }
+        let position = max(positionSeconds, 0)
+        episode.resumePositionSeconds = episode.durationSeconds > 0 ? min(position, episode.durationSeconds) : position
+        episode.isPlayed = episode.durationSeconds > 0 && episode.resumePositionSeconds >= episode.durationSeconds * 0.95
         podcastEpisodes[index] = episode
         persistEpisodeProgress()
     }

@@ -8,6 +8,7 @@ import PackageDescription
 let modules = [
   "KyroFoundation", "KyroCredentials", "KyroIdentity", "KyroLedger", "KyroCatalog",
   "KyroMatching", "KyroPlayback", "KyroCapabilities", "KyroProviders", "KyroXProfiles",
+  "KyroFeatureData",
 ]
 
 let package = Package(
@@ -41,6 +42,7 @@ let package = Package(
     .target(
       name: "KyroXProfiles",
       dependencies: ["KyroFoundation", "KyroIdentity", "KyroCredentials"]),
+    .target(name: "KyroFeatureData"),
     .testTarget(
       name: "KyroMediaCoreTests",
       dependencies: [

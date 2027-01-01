@@ -57,11 +57,19 @@ struct SportsNetworkFeedTests {
         }
         let now = games[0].start.addingTimeInterval(1200)
         let listings = [
-            SportsListing(channel: channel("event", "NBA Boston Celtics vs Los Angeles Lakers"), programs: []),
+            SportsListing(channel: channel("event", "NBA: Boston Celtics vs Los Angeles Lakers"), programs: []),
             SportsListing(channel: channel("generic", "NBA Sports"), programs: [])
         ]
         let matched = SportsFeedMatcher.channels(for: games[0], listings: listings, now: now)
         precondition(matched.map(\.id) == ["event"], "generic broadcaster must not be inferred")
+        let weaker = (0..<24).reversed().map { index in
+            SportsListing(channel: channel(String(format: "infer-%02d", index),
+                                           "Boston Celtics and Los Angeles Lakers"), programs: [])
+        }
+        let ranked = SportsFeedMatcher.channels(for: games[0], listings: weaker + listings, now: now)
+        precondition(ranked.count == 24 && ranked.first?.id == "event",
+                     "A stronger match late in the catalog must outrank early candidates")
+        precondition(ranked.dropFirst().first?.id == "infer-00", "Tie order must be deterministic")
         let playable = games[0].withChannels(matched)
         precondition(playable.watchEvent(now: now) != nil)
 

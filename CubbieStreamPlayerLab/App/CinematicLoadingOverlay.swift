@@ -20,22 +20,47 @@ struct CinematicLoadingOverlay: View {
 
     let style: Style
     var item: MediaItem?
-    var service: LibraryService?
+    var artwork: PlaybackCoordinator.SplashArtwork?
 
-    @State private var backdrop: UIImage?
+    @State private var painted: (itemID: String, image: UIImage)?
     @State private var isSlow = false
     @State private var backdropSettled = false
     @State private var artworkPaths: TMDBArtworkPaths?
     @State private var deadlinePassed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(style: Style, item: MediaItem? = nil, service: LibraryService? = nil) {
+    init(style: Style, item: MediaItem? = nil, artwork: PlaybackCoordinator.SplashArtwork? = nil) {
         self.style = style
         self.item = item
-        self.service = service
+        self.artwork = artwork
     }
 
     private var backdropURL: URL? { TMDBImage.url(path: artworkPaths?.backdropPath, size: .backdrop) }
+    private var providerURLs: [URL] {
+        artwork.map { HayReelArtworkPlan.backdropCandidates(for: $0.item) } ?? []
+    }
+    private var providerLoader: HayReelArtworkLoader? { artwork.map { $0.loader.scoped(to: $0.item) } }
+
+    /// Any provider derivative already decoded (detail hero, card, page wash), best candidate first.
+    private var decodedBackdrop: (url: URL, image: UIImage)? {
+        guard let providerLoader else { return nil }
+        for url in providerURLs {
+            // Some servers key each requested size separately, so probe the sizes other screens use.
+            for width: CGFloat in [1200, 768, 420] {
+                if let key = providerLoader.key(at: url, width: width),
+                   let variant = ArtworkDecoding.cachedVariant(for: key) { return (url, variant.image) }
+            }
+        }
+        return nil
+    }
+
+    /// What can be painted right now.
+    private var availableBackdrop: UIImage? {
+        if let painted, painted.itemID == item?.id { return painted.image }
+        return decodedBackdrop?.image ?? backdropURL.flatMap {
+            TMDBImageLoader.shared.cached($0, maxPixel: TMDBImage.Size.backdrop.maxPixel)
+        }
+    }
 
     var body: some View {
         Group {
@@ -59,15 +84,34 @@ struct CinematicLoadingOverlay: View {
         }
         // Artwork never gates playback: these run beside the engine and only
         // paint when a decoded image arrives. A decoded-cache hit shows at once.
-        .task(id: style == .splash ? "\(item?.kind.rawValue ?? ""):" + String(item?.tmdbID ?? 0) : nil) {
-            guard style == .splash, let item, let id = item.tmdbID else { return }
+        .task(id: style == .splash ? "\(item?.id ?? "")|\(item?.tmdbID ?? 0)|\(providerURLs.hashValue)" : nil) {
+            guard style == .splash, let item else { return }
+            backdropSettled = false
+            artworkPaths = nil
+            let decoded = decodedBackdrop
+            if let decoded { painted = (item.id, decoded.image) }
+            if let providerLoader {
+                for url in providerURLs {
+                    if let key = providerLoader.key(at: url, width: 1200) {
+                        let variant = ArtworkDecoding.cachedVariant(for: key)
+                        let image: UIImage?
+                        if let variant, variant.sufficient { image = variant.image }
+                        else { image = await providerLoader.image(for: key) }
+                        guard !Task.isCancelled else { return }
+                        if let image { painted = (item.id, image); backdropSettled = true; return }
+                    }
+                    // Keep what is already on screen rather than swapping to a lesser candidate.
+                    if url == decoded?.url { backdropSettled = true; return }
+                }
+            }
+            guard let id = item.tmdbID else { backdropSettled = true; return }
             let kind: TrendingKind = item.kind == .movie ? .movie : .tv
             artworkPaths = await TMDBArtworkCatalog.shared.paths(kind: kind, id: id)
             guard let url = backdropURL else { backdropSettled = true; return }
-            if let cached = TMDBImageLoader.shared.cached(url, maxPixel: TMDBImage.Size.backdrop.maxPixel) { backdrop = cached; backdropSettled = true; return }
+            if let cached = TMDBImageLoader.shared.cached(url, maxPixel: TMDBImage.Size.backdrop.maxPixel) { painted = (item.id, cached); backdropSettled = true; return }
             let image = await TMDBImageLoader.shared.image(for: url, maxPixel: TMDBImage.Size.backdrop.maxPixel)
             guard !Task.isCancelled else { return }
-            backdrop = image
+            if let image { painted = (item.id, image) }
             backdropSettled = true
         }
     }
@@ -76,11 +120,9 @@ struct CinematicLoadingOverlay: View {
     /// short deadline), so the backdrop never appears alone first. Images already
     /// in the decoded cache count as settled on the first frame.
     private var composed: Bool {
-        let cachedBackdrop = backdrop != nil || backdropURL.map {
-            TMDBImageLoader.shared.cached($0, maxPixel: TMDBImage.Size.backdrop.maxPixel) != nil
-        } == true
-        return PlaybackLoadingPolicy.isSplashComposed(
-            hasBackdropRequest: item?.tmdbID != nil, backdropSettled: backdropSettled || cachedBackdrop,
+        PlaybackLoadingPolicy.isSplashComposed(
+            hasBackdropRequest: item?.tmdbID != nil || !providerURLs.isEmpty,
+            backdropSettled: backdropSettled || availableBackdrop != nil,
             hasLogoRequest: false, logoSettled: true,
             deadlinePassed: deadlinePassed)
     }
@@ -93,17 +135,16 @@ struct CinematicLoadingOverlay: View {
     }
 
     private var splash: some View {
-        let shownBackdrop = composed ? (backdrop ?? backdropURL.flatMap {
-            TMDBImageLoader.shared.cached($0, maxPixel: TMDBImage.Size.backdrop.maxPixel)
-        }) : nil
+        let shownBackdrop = composed ? availableBackdrop : nil
         let shownLogo: UIImage? = nil
         let hasArtwork = shownBackdrop != nil || shownLogo != nil
         return ZStack {
             Color.black
             if let backdrop = shownBackdrop {
-                Image(uiImage: backdrop)
-                    .resizable()
-                    .scaledToFill()
+                // An overlay, so the filled image cannot widen the player's layout.
+                Color.clear
+                    .overlay { Image(uiImage: backdrop).resizable().scaledToFill() }
+                    .clipped()
                     .transition(.opacity)
             }
             if shownBackdrop != nil {

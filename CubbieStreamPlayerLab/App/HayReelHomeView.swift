@@ -794,7 +794,11 @@ struct HomeView: View {
         guard let availability = runtime.displayAvailability(for: item) else { return }
         let media = runtime.mediaItem(item, availability: availability)
         do {
-            let source = try await playback.prepareSource(for: media) {
+            // Same loader as the Home cards, so restored snapshot artwork resolves too.
+            let source = try await playback.prepareSource(
+                for: media, artwork: runtime.seededMediaItem(item, availability: availability),
+                loader: .home(runtime, item: item,
+                              snapshotNativeProvider: model.nativeSilo.session.map(nativeSiloProviderID))) {
                 try await runtime.playbackSource(for: availability)
             }
             playback.start(source: source, itemID: media.id, title: media.title, item: media) {

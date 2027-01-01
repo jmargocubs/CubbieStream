@@ -162,7 +162,7 @@ private struct MoviesFixtureSource: UnifiedLibraryProviderSource {
         precondition(movies.contains("case .recommended:") && movies.contains("case .browse:") && movies.contains("case .collections:"))
         precondition(movies.contains("MovieShelfRoute") && movies.contains("runtime.movieCount()"))
         precondition(movies.contains("No matching movies") && movies.contains("No movies available"))
-        precondition(detail.contains("HayReelDetailHero(") && detail.contains("playback.prepareSource(for: item)"))
+        precondition(detail.contains("HayReelDetailHero(") && detail.contains("playback.prepareSource(for: item, artwork: display, loader: loader)"))
         precondition(detail.contains("UnifiedPlaybackFallbackController(") && detail.contains(".navigationTitle(\"Sources\")"))
         precondition(detail.contains("begin(intent, selected: source)") && detail.contains("runtime.playbackSource(for: source)"))
     }

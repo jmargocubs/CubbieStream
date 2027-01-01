@@ -143,7 +143,8 @@ struct CubbieStreamRootView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             if let preparingItem = splashItem {
-                CinematicLoadingOverlay(style: .splash, item: preparingItem)
+                CinematicLoadingOverlay(style: .splash, item: preparingItem,
+                                        artwork: playback.splashArtwork(for: preparingItem))
                     .ignoresSafeArea()
                     .zIndex(2)
                     .accessibilityLabel("Preparing \(preparingItem.title) for playback")
@@ -548,7 +549,7 @@ struct DiscoverView: View {
               confirmed.scope == model.libraryService.artworkScope else { return }
         if playback.isCurrent(itemID: confirmed.item.id) { playback.expand(); return }
         do {
-            let source = try await playback.prepareSource(for: confirmed.item) {
+            let source = try await playback.prepareSource(for: confirmed.item, loader: .library(model.libraryService)) {
                 try await model.libraryService.playbackSource(for: confirmed.item)
             }
             defer { playback.cancelSourcePreparation(itemID: confirmed.item.id) }
@@ -1483,7 +1484,7 @@ struct FullScreenPlaybackView: View {
                 CinematicLoadingOverlay(
                     style: .splash,
                     item: model.mediaItem ?? playback.currentItem,
-                    service: service)
+                    artwork: playback.splashArtwork(for: model.mediaItem ?? playback.currentItem))
                     .transition(.opacity)
             case .compact:
                 // Top-center, so the buffering badge never covers the centered transport.
@@ -2343,7 +2344,7 @@ struct FullScreenPlaybackView: View {
         }
         let source: PlaybackSource
         do {
-            source = try await playback.prepareSource(for: fresh) {
+            source = try await playback.prepareSource(for: fresh, loader: .library(service)) {
                 try await service.playbackSource(for: fresh)
             }
         }
@@ -2394,7 +2395,7 @@ struct FullScreenPlaybackView: View {
         Task {
             defer { isPreparingEpisodeSelection = false }
             do {
-                let source = try await playback.prepareSource(for: episode) {
+                let source = try await playback.prepareSource(for: episode, loader: .library(service)) {
                     try await service.playbackSource(for: episode)
                 }
                 defer { playback.cancelSourcePreparation(itemID: episode.id) }

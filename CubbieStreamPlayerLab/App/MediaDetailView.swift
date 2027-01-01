@@ -575,7 +575,7 @@ struct MediaDetailView: View {
             playback.cancelSourcePreparation(itemID: playableItem.id)
         }
         do {
-            let source = try await playback.prepareSource(for: playableItem) {
+            let source = try await playback.prepareSource(for: playableItem, loader: .library(service)) {
                 if let local = downloads.localPlaybackSource(mediaID: playableItem.id, providerScope: sessionScope) {
                     return local
                 }

@@ -209,7 +209,7 @@ struct TrendingDetailView: View {
         isPreparing = true
         defer { isPreparing = false }
         do {
-            let source = try await playback.prepareSource(for: confirmed.item) {
+            let source = try await playback.prepareSource(for: confirmed.item, loader: .library(service)) {
                 try await service.playbackSource(for: confirmed.item)
             }
             defer { playback.cancelSourcePreparation(itemID: confirmed.item.id) }

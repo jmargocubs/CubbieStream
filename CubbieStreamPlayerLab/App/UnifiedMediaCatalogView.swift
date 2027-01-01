@@ -287,7 +287,10 @@ struct UnifiedMediaDetailView: View {
         let itemModel = runtime.mediaItem(controller.playable, availability: availability)
         Task {
             do {
-                let source = try await playback.prepareSource(for: itemModel) {
+                let source = try await playback.prepareSource(
+                    for: itemModel,
+                    artwork: runtime.seededMediaItem(controller.playable, availability: availability),
+                    loader: .unified(runtime, providerID: availability.providerID)) {
                     try await runtime.playbackSource(for: availability)
                 }
                 runtime.recordStart(providerID: availability.providerID, succeeded: true)

@@ -503,7 +503,7 @@ struct MovieCinematicDetailView: View {
         let item = runtime.mediaItem(movie, availability: (resumePosition(source) > 0 ? intent : .startOver).availability(source))
         Task {
             do {
-                let resolved = try await playback.prepareSource(for: item) { try await runtime.playbackSource(for: source) }
+                let resolved = try await playback.prepareSource(for: item, artwork: display, loader: loader) { try await runtime.playbackSource(for: source) }
                 runtime.recordStart(providerID: source.providerID, succeeded: true)
                 starting = false
                 playback.start(source: resolved, itemID: sessionID, title: movie.title, item: item) { reason in

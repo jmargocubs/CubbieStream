@@ -204,7 +204,7 @@ enum HayReelDirectPlayback {
         guard item.kind == .movie || item.kind == .episode else { return }
         if playback.isCurrent(itemID: item.id) { playback.expand(); return }
         let scope = service.artworkScope
-        let source = try await playback.prepareSource(for: item) { try await service.playbackSource(for: item) }
+        let source = try await playback.prepareSource(for: item, loader: .library(service)) { try await service.playbackSource(for: item) }
         defer { playback.cancelSourcePreparation(itemID: item.id) }
         guard scope == service.artworkScope else { return }
         playback.start(source: source, itemID: item.id, title: item.title, item: item)

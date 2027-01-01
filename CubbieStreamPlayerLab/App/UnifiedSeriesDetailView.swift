@@ -362,7 +362,7 @@ struct UnifiedSeriesDetailView: View {
         let sessionID = "shows|\(episode.id)|\(source.id)"
         Task {
             do {
-                let resolved = try await playback.prepareSource(for: item) { try await runtime.playbackSource(for: source) }
+                let resolved = try await playback.prepareSource(for: item, artwork: display, loader: loader) { try await runtime.playbackSource(for: source) }
                 guard attemptID == token else { return }
                 runtime.recordStart(providerID: source.providerID, succeeded: true)
                 starting = false

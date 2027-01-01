@@ -317,7 +317,7 @@ struct IPTVVODDetailView: View {
         isPreparingPlayback = true; playbackError = nil
         defer { isPreparingPlayback = false }
         do {
-            let source = try await playback.prepareSource(for: playable) {
+            let source = try await playback.prepareSource(for: playable, artwork: shown, loader: .publicURL) {
                 try await browse.playbackSource(for: playable)
             }
             defer { playback.cancelSourcePreparation(itemID: playable.id) }

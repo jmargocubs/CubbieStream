@@ -13,6 +13,7 @@ final class PlaybackCoordinator {
     /// cinematic splash used during engine startup, then `start` transfers presentation to
     /// the player without an artificial delay.
     private(set) var preparingItem: MediaItem?
+    private var preparedArtwork: SplashArtwork?
     private(set) var currentLiveChannel: IPTVChannel?
     private(set) var liveChannels: [IPTVChannel] = []
     /// EPG listings for `currentLiveChannel`, pushed by the Live TV owner (IPTVService).
@@ -140,16 +141,30 @@ final class PlaybackCoordinator {
         publishNowPlaying(for: session)
     }
 
+    /// Artwork remembered for the splash. Keyed by the prepared item, so a start without
+    /// preparation (downloads, direct URLs) never shows a previous title's art.
+    struct SplashArtwork {
+        let itemID: String
+        let item: MediaItem
+        let loader: HayReelArtworkLoader
+    }
+
+    func splashArtwork(for item: MediaItem?) -> SplashArtwork? {
+        preparedArtwork?.itemID == item?.id ? preparedArtwork : nil
+    }
+
     func beginSourcePreparation(for item: MediaItem) {
         preparingItem = item
     }
 
     /// Exposes source resolution through the app-wide cinematic overlay. The overlay is removed
     /// on a failed/cancelled lookup; on success it stays until `start` transfers to the player.
-    func prepareSource(for item: MediaItem,
+    func prepareSource(for item: MediaItem, artwork: MediaItem? = nil,
+                       loader: HayReelArtworkLoader,
                        resolve: @MainActor () async throws -> PlaybackSource) async throws -> PlaybackSource {
         let startedAt = DispatchTime.now().uptimeNanoseconds
         beginSourcePreparation(for: item)
+        preparedArtwork = SplashArtwork(itemID: item.id, item: artwork ?? item, loader: loader)
         PlaybackStartupTrace.begin(itemKind: item.kind.rawValue)
         do {
             var source = try await PlaybackRouteReport.shared.resolveSource(kind: item.kind, resolve)
@@ -286,6 +301,7 @@ final class PlaybackCoordinator {
     func close() {
         ArtworkDecoding.setPlaybackActive(false)
         preparingItem = nil
+        preparedArtwork = nil
         pictureInPictureManager.reset()
         pictureInPictureMessage = nil
         changePresentation { $0.close() }

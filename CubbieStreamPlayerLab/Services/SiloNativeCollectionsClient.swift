@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 // Independently implemented against the native v2 wire contract observed in Kyro Build 111.
 // Native content IDs are deliberately never presented as MediaBrowser playback IDs.
@@ -79,6 +80,7 @@ struct SiloNativeMember: Equatable, Sendable {
 /// an explicit native bearer AND an explicit profile identity from the same account for every read.
 /// No native identifiers are ever cast to compatibility identifiers here.
 struct SiloNativeCollectionsClient: Sendable {
+    private static let playbackLogger = Logger(subsystem: "com.cubbiestream.app", category: "PlaybackTransport")
     struct HomeSection: Sendable {
         let id: String
         let title: String
@@ -187,12 +189,24 @@ struct SiloNativeCollectionsClient: Sendable {
 
     func startPlayback(fileID: String, profileID: String, bearer: String,
                        identity: SiloNativeIdentity, startSeconds: Double?) async throws -> PlaybackPlan {
-        let capabilities = try decode(PlaybackCapabilities.self,
-            await request("/api/v2/playback/capabilities", bearer: bearer, identity: identity))
-        guard capabilities.allowed, capabilities.protocolVersions.contains(3),
-              capabilities.features.contains("playback_plan_v3") else {
+        let appVersion = PlaybackTransportDiagnosticToken.version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        let capabilities: PlaybackCapabilities
+        do {
+            capabilities = try decodePlayback(PlaybackCapabilities.self,
+                from: await request("/api/v2/playback/capabilities", bearer: bearer, identity: identity),
+                stage: "capabilities")
+        } catch {
+            Self.playbackLogger.error("route=silo_native_v2 stage=capabilities app_version=\(appVersion, privacy: .public) result=failed error=\(Self.playbackErrorToken(error), privacy: .public)")
+            throw error
+        }
+        let missingCapabilities = SiloNativePlaybackDiagnostics.missingCapabilityInputs(
+            allowed: capabilities.allowed, protocolV3: capabilities.protocolVersions.contains(3),
+            feature: capabilities.features.contains("playback_plan_v3"))
+        guard missingCapabilities.isEmpty else {
+            Self.playbackLogger.error("route=silo_native_v2 stage=capabilities app_version=\(appVersion, privacy: .public) result=unsupported missing=\(missingCapabilities.joined(separator: ","), privacy: .public)")
             throw SiloNativeCollectionsError.invalidResponse
         }
+        Self.playbackLogger.info("route=silo_native_v2 stage=capabilities app_version=\(appVersion, privacy: .public) result=accepted protocol_v3=true feature=playback_plan_v3")
         let subtitles: [String: Any] = ["embedded_text": true, "sidecar_text": true,
             "ass_styling": true, "embedded_bitmap": true, "sidecar_bitmap": false,
             "font_attachments": true]
@@ -219,18 +233,53 @@ struct SiloNativeCollectionsClient: Sendable {
             "client_playback_context": context]
         if let startSeconds, startSeconds > 0 { body["start_position"] = startSeconds }
         let payload = try JSONSerialization.data(withJSONObject: body)
-        let response = try decode(PlaybackDecision.self,
-            await request("/api/v2/playback/start", method: "POST", body: payload,
-                          bearer: bearer, identity: identity))
-        guard response.outcome == "playable", let plan = response.playbackPlan,
-              let sessionID = response.sessionId ?? plan.sessionId,
-              let url = URL(string: plan.stream.url, relativeTo: serverURL)?.absoluteURL,
-              ["https", "http"].contains(url.scheme?.lowercased() ?? "") else {
+        let response: PlaybackDecision
+        do {
+            response = try decodePlayback(PlaybackDecision.self,
+                from: await request("/api/v2/playback/start", method: "POST", body: payload,
+                              bearer: bearer, identity: identity), stage: "playback_start")
+        } catch {
+            Self.playbackLogger.error("route=silo_native_v2 stage=playback_start app_version=\(appVersion, privacy: .public) result=failed error=\(Self.playbackErrorToken(error), privacy: .public)")
+            throw error
+        }
+        let proposedURL = response.playbackPlan.flatMap { URL(string: $0.stream.url, relativeTo: serverURL)?.absoluteURL }
+        let validURL = proposedURL.map { ["https", "http"].contains($0.scheme?.lowercased() ?? "") } ?? false
+        let missingPlan = SiloNativePlaybackDiagnostics.missingPlanInputs(
+            outcome: response.outcome, hasPlan: response.playbackPlan != nil,
+            hasSession: response.sessionId != nil || response.playbackPlan?.sessionId != nil,
+            validStreamURL: validURL)
+        guard missingPlan.isEmpty, let plan = response.playbackPlan,
+              let sessionID = response.sessionId ?? plan.sessionId, let url = proposedURL else {
+            Self.playbackLogger.error("route=silo_native_v2 stage=playback_start app_version=\(appVersion, privacy: .public) result=invalid_plan missing=\(missingPlan.joined(separator: ","), privacy: .public)")
             throw SiloNativeCollectionsError.invalidResponse
         }
+        Self.playbackLogger.info("route=silo_native_v2 stage=playback_start app_version=\(appVersion, privacy: .public) result=playable")
         return PlaybackPlan(sessionID: sessionID, installationID: capabilities.installationId,
             url: url, headers: plan.stream.headers, container: plan.stream.container ?? "—",
             delivery: plan.delivery)
+    }
+
+    private static func playbackErrorToken(_ error: Error) -> String {
+        switch error {
+        case SiloNativeCollectionsError.unauthorized: "unauthorized"
+        case SiloNativeCollectionsError.httpStatus(let status): "http_\(status)"
+        case SiloNativeCollectionsError.invalidResponse: "invalid_response"
+        case SiloNativeCollectionsError.invalidEndpoint: "invalid_endpoint"
+        case SiloNativeCollectionsError.incompletePage: "incomplete_response"
+        default: "decode_or_transport"
+        }
+    }
+
+    private func decodePlayback<T: Decodable>(_ type: T.Type, from data: Data, stage: String) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        do { return try decoder.decode(type, from: data) }
+        catch DecodingError.keyNotFound(let key, _) {
+            let field = PlaybackTransportDiagnosticToken.fieldName(key.stringValue)
+            Self.playbackLogger.error("route=silo_native_v2 stage=\(stage, privacy: .public) result=decode_failed missing=\(field, privacy: .public)")
+            throw SiloNativeCollectionsError.invalidResponse
+        }
+        catch { throw SiloNativeCollectionsError.invalidResponse }
     }
 
     func progress(sessionID: String, installationID: String, sequence: Int,
@@ -606,6 +655,10 @@ struct SiloNativeCollectionsClient: Sendable {
         guard let http = response as? HTTPURLResponse,
               http.url?.scheme == serverURL.scheme, http.url?.host == serverURL.host,
               http.url?.port == serverURL.port else { throw SiloNativeCollectionsError.invalidResponse }
+        if path == "/api/v2/playback/capabilities" || path == "/api/v2/playback/start" {
+            let fields = PlaybackTransportDiagnosticToken.validationFields(status: http.statusCode, data: data)
+            Self.playbackLogger.log(level: http.statusCode < 400 ? .info : .error, "route=silo_native_v2 stage=\(path.hasSuffix("/start") ? "playback_start_response" : "capabilities_response", privacy: .public) status=\(http.statusCode, privacy: .public) validation_fields=\(fields, privacy: .public)")
+        }
         guard (200..<300).contains(http.statusCode) else {
             if http.statusCode == 401 || http.statusCode == 403 { throw SiloNativeCollectionsError.unauthorized }
             throw SiloNativeCollectionsError.httpStatus(http.statusCode)

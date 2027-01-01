@@ -1,0 +1,54 @@
+# Silo and Jellyfin playback diagnostics
+
+The native Silo and MediaBrowser-compatible playback routes are intentionally
+separate. Native Silo uses `SiloNativeCollectionsClient` (`/api/v2/playback/*`);
+Silo compatibility and Jellyfin use `JellyfinAPIClient` (`Items/{id}/PlaybackInfo`).
+Do not substitute IDs between them or probe a production server to diagnose playback.
+
+## Safe report
+
+For a user-observed failure, filter the existing unified log to category
+`PlaybackTransport` (subsystem `com.cubbiestream.app`). Record one failed movie
+attempt and one failed episode attempt separately, matching the lines by time.
+If no safe log is already available, the alternative is an authorized isolated
+Silo test instance with a playable movie and episode and account access through
+the app. Do not send access credentials in the report. Report only:
+
+- Whether the title was a movie or episode (do not include its title or IDs).
+- App version and provider route (`silo_native_v2`, `mediabrowser_silo_compat`,
+  or `mediabrowser_jellyfin`).
+- The logged `stage`, HTTP status/error token, and `missing` or `validation_fields`.
+- The app/device OS version if known, plus the server product/version if already
+  visible in the app's existing connection information.
+
+Never attach raw request/response bodies, URLs, query strings, headers, credentials,
+profile/account identifiers, stream/session identifiers, or full unfiltered logs.
+Do not run a playback probe, trigger a transcode, or make a test account/session on
+a production server for this report. If an authorized isolated fixture is not
+available, rely on the existing host-side tests and sanitized logs only.
+
+## Diagnostic fields
+
+`PlaybackTransport` emits only route/stage, HTTP status or a bounded error token,
+app version, source count and a sanitized error code, or an allowlisted set of
+missing native playback capability/plan inputs. It never logs request URLs, item
+identifiers, response messages, or tokens. For HTTP 422, it reads only exact
+allowlisted field names from a small JSON `errors` object, never its values.
+A successfully decoded MediaBrowser
+response still needs an appropriate playable source; the existing playback
+selection diagnostics report booleans and codec/container labels without URLs.
+
+Native stages are `capabilities` and `playback_start`. Their validation keys are
+`allowed`, `protocol_version_3`, `playback_plan_v3`, `outcome_playable`,
+`playback_plan`, `session_id`, and `stream_url`. MediaBrowser stages are
+`playback_info_transport`, `playback_info_response`, and
+`playback_info_validation`; `missing` is either a schema field name from the
+decoder or the generic `response_body` token. Native schema decoding similarly
+reports only a bounded missing-field name (or `none`), never the rejected body.
+
+## Current verification boundary
+
+Host fixture tests validate route construction, response parsing, source selection,
+and the allowlisted validation fields. They do not establish that a particular
+movie or episode plays on a deployed Silo/Jellyfin server. That requires an
+authorized isolated fixture or user-observed physical-device acceptance.

@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 enum JellyfinAPIError: LocalizedError {
     case invalidServerURL
@@ -52,6 +53,7 @@ struct MediaBrowserClientIdentity: Equatable, Sendable {
 /// established Silo wire format (`X-Emby-Authorization: MediaBrowser Token=…`). With an identity
 /// it speaks genuine Jellyfin (`Authorization: MediaBrowser Client=…, DeviceId=…, Token=…`).
 struct JellyfinAPIClient {
+    private static let playbackLogger = Logger(subsystem: "com.cubbiestream.app", category: "PlaybackTransport")
     var serverURL: URL
     var accessToken: String?
     var clientIdentity: MediaBrowserClientIdentity?
@@ -446,13 +448,39 @@ struct JellyfinAPIClient {
         var request = try makeRequest(path: "Items/\(itemID)/PlaybackInfo?UserId=\(userID)", method: "POST")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(JellyfinPlaybackInfoRequest(userID: userID, deviceProfile: profile))
-        let (data, response) = try await session.data(for: request)
+        let route = clientIdentity == nil ? "silo_compat" : "jellyfin"
+        let appVersion = PlaybackTransportDiagnosticToken.version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch is CancellationError {
+            Self.playbackLogger.info("route=mediabrowser_\(route, privacy: .public) stage=playback_info_transport app_version=\(appVersion, privacy: .public) result=cancelled")
+            throw CancellationError()
+        } catch {
+            Self.playbackLogger.error("route=mediabrowser_\(route, privacy: .public) stage=playback_info_transport app_version=\(appVersion, privacy: .public) result=transport_failed")
+            throw error
+        }
         let endpoint = "POST /Items/\(itemID)/PlaybackInfo"
-        guard let http = response as? HTTPURLResponse else { throw JellyfinAPIError.decodingFailed(endpoint: endpoint, details: "Missing HTTP response.") }
+        guard let http = response as? HTTPURLResponse else {
+            Self.playbackLogger.error("route=mediabrowser_\(route, privacy: .public) stage=playback_info_response app_version=\(appVersion, privacy: .public) status=0 missing=http_response")
+            throw JellyfinAPIError.decodingFailed(endpoint: endpoint, details: "Missing HTTP response.")
+        }
         guard (200..<300).contains(http.statusCode) else {
+            let fields = PlaybackTransportDiagnosticToken.validationFields(status: http.statusCode, data: data)
+            Self.playbackLogger.error("route=mediabrowser_\(route, privacy: .public) stage=playback_info_response app_version=\(appVersion, privacy: .public) status=\(http.statusCode, privacy: .public) validation_fields=\(fields, privacy: .public)")
             throw Self.failure(forStatus: http.statusCode)
         }
-        return try decode(JellyfinPlaybackInfo.self, from: data, endpoint: endpoint)
+        do {
+            let info = try decode(JellyfinPlaybackInfo.self, from: data, endpoint: endpoint)
+            Self.playbackLogger.info("route=mediabrowser_\(route, privacy: .public) stage=playback_info_validation status=\(http.statusCode, privacy: .public) app_version=\(appVersion, privacy: .public) sources=\(info.mediaSources.count, privacy: .public) error=\(PlaybackTransportDiagnosticToken.errorCode(info.errorCode), privacy: .public)")
+            return info
+        } catch let error as JellyfinAPIError {
+            let missing: String
+            if case .decodingFailed(_, let details) = error { missing = PlaybackTransportDiagnosticToken.field(details) }
+            else { missing = "response_body" }
+            Self.playbackLogger.error("route=mediabrowser_\(route, privacy: .public) stage=playback_info_validation status=\(http.statusCode, privacy: .public) app_version=\(appVersion, privacy: .public) missing=\(missing, privacy: .public)")
+            throw error
+        }
     }
 
     func reportPlayback(_ event: PlaybackReportEvent, itemID: String, mediaSourceID: String,

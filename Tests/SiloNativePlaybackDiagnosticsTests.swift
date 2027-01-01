@@ -1,0 +1,77 @@
+import Foundation
+
+private final class PlaybackHTTPFixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url, url.host == "fixture.invalid" else {
+            preconditionFailure("Unexpected fixture origin")
+        }
+        let status: Int
+        let body: String
+        switch (request.httpMethod, url.path) {
+        case ("GET", "/api/v2/playback/capabilities"):
+            status = 200
+            body = #"{"installation_id":"fixture-install","allowed":true,"protocol_versions":[3],"features":["playback_plan_v3"]}"#
+        case ("POST", "/api/v2/playback/start"), ("POST", "/Items/episode-fixture/PlaybackInfo"):
+            status = 422
+            body = #"{"errors":{"file_id":["opaqueCredential"],"opaqueCredential":["wrong"]}}"#
+        default: preconditionFailure("Unexpected playback fixture route")
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+@main
+struct SiloNativePlaybackDiagnosticsTests {
+    static func main() async throws {
+        precondition(PlaybackTransportDiagnosticToken.errorCode("NoCompatibleStream") == "NoCompatibleStream")
+        precondition(PlaybackTransportDiagnosticToken.errorCode("opaqueCredential") == "redacted")
+        precondition(PlaybackTransportDiagnosticToken.field("missing field 'MediaSources' at root") == "MediaSources")
+        precondition(PlaybackTransportDiagnosticToken.field("missing field 'opaqueCredential'") == "response_body")
+        precondition(PlaybackTransportDiagnosticToken.field("arbitrary body text") == "response_body")
+        let validation = Data(#"{"errors":{"file_id":["opaqueCredential"],"opaqueCredential":["wrong"],"start_position":[]},"detail":"private"}"#.utf8)
+        precondition(PlaybackTransportDiagnosticToken.validationFields(status: 422, data: validation) == "file_id,start_position")
+        precondition(PlaybackTransportDiagnosticToken.validationFields(status: 500, data: validation) == "none")
+        precondition(PlaybackTransportDiagnosticToken.validationFields(status: 422, data: Data(repeating: 0, count: 16_385)) == "none")
+        precondition(PlaybackTransportDiagnosticToken.version("1.2.3-beta") == "1.2.3-beta")
+        precondition(PlaybackTransportDiagnosticToken.version("https://private.invalid") == "unknown")
+        precondition(SiloNativePlaybackDiagnostics.missingCapabilityInputs(
+            allowed: true, protocolV3: true, feature: true).isEmpty)
+        precondition(SiloNativePlaybackDiagnostics.missingCapabilityInputs(
+            allowed: false, protocolV3: false, feature: false)
+            == ["allowed", "protocol_version_3", "playback_plan_v3"])
+        precondition(SiloNativePlaybackDiagnostics.missingCapabilityInputs(
+            allowed: true, protocolV3: true, feature: false) == ["playback_plan_v3"])
+        precondition(SiloNativePlaybackDiagnostics.missingPlanInputs(
+            outcome: "playable", hasPlan: true, hasSession: true, validStreamURL: true).isEmpty)
+        precondition(SiloNativePlaybackDiagnostics.missingPlanInputs(
+            outcome: "unsupported", hasPlan: false, hasSession: false, validStreamURL: false)
+            == ["outcome_playable", "playback_plan", "session_id", "stream_url"])
+        precondition(SiloNativePlaybackDiagnostics.missingPlanInputs(
+            outcome: "playable", hasPlan: true, hasSession: false, validStreamURL: true)
+            == ["session_id"])
+
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PlaybackHTTPFixture.self]
+        let session = URLSession(configuration: configuration)
+        let server = URL(string: "https://fixture.invalid")!
+        let native = try SiloNativeCollectionsClient(serverURL: server, session: session)
+        let identity = try SiloNativeIdentity(accountID: "fixture-account", profileID: "fixture-profile")
+        do {
+            _ = try await native.startPlayback(fileID: "movie-fixture", profileID: "fixture-profile",
+                                                bearer: "fixture-token", identity: identity, startSeconds: 10)
+            preconditionFailure("Expected native HTTP 422")
+        } catch SiloNativeCollectionsError.httpStatus(422) {}
+        let compatibility = JellyfinAPIClient(serverURL: server, accessToken: "fixture-token", session: session)
+        do {
+            _ = try await compatibility.playbackInfo(itemID: "episode-fixture", userID: "fixture-account")
+            preconditionFailure("Expected compatibility HTTP 422")
+        } catch JellyfinAPIError.requestFailed(422) {}
+        print("Silo native playback diagnostic tests passed")
+    }
+}

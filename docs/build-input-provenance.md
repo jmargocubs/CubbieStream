@@ -48,6 +48,13 @@ upstream silent Atmos activation fixture, the app icon catalog and Sports'
 contains the redacted Playback Route Report UI label; this is a compile and
 bundle check, not an on-device UI or playback test.
 
+The tvOS Release build also passed. `com.cubbiestream.hayreel.tvos` and its
+Top Shelf extension are arm64, with tvOS 26.0 minimum for the app. The nine
+embedded dynamic framework binaries match the tvOS package slices; the app
+also embeds the pinned engine's privacy manifest and silent activation fixture
+and the updated `Legal/` notices. The tvOS AppIcon placeholder still emits an
+asset-catalog warning. Neither product was launched on a device or simulator.
+
 Engineering inventory, not legal clearance (2027-01-01). Scope: iOS Build 24 baseline
 `0d81b18`, working base `d1205a4` and this iOS workstream; tvOS `bcdac99` baseline plus
 the lead's notice-resource follow-up `60c971c`. Evidence is target membership, checked-out
